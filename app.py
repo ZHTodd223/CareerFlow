@@ -8,9 +8,11 @@ from config import settings
 from memory.conversation import Conversation
 
 st.title("职序 · CareerFlow")
+# Streamlit 在交互后重新执行脚本，session_state 用来保存当前浏览器的选择和 Agent。
 store = Conversation()
 sessions = store.sessions("local")
 if "current" not in st.session_state:
+    # 首次访问选择文件中最后出现的会话，没有历史则使用 default。
     st.session_state.current = next(reversed(sessions), "default")
 if st.sidebar.button("新建对话"):
     st.session_state.current = uuid4().hex
@@ -24,6 +26,7 @@ for turn in sessions.get(current, []):
 
 try:
     if "agent" not in st.session_state:
+        # 只在当前浏览器会话首次使用时创建模型和工具。
         st.session_state.agent = ReactAgent(conversation=store)
 except ValueError as exc:
     st.warning(str(exc))
@@ -37,4 +40,5 @@ if question := st.chat_input("输入问题"):
     except Exception as exc:
         st.error(f"本轮未完成（{type(exc).__name__}），请检查服务配置和存储。")
     else:
+        # ask 已保存完整问答，重跑后从 JSONL 读取并展示新历史。
         st.rerun()

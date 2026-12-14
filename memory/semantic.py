@@ -5,6 +5,11 @@ from langchain_core.tools import tool
 
 
 def memory_tools(store, user: str, k: int):
+    """返回绑定指定用户的保存和召回工具。
+
+    store 是偏好向量集合，k 是最多召回的条数。嵌套函数通过闭包保留这些对象，
+    因此模型只需填写 content 或 query，不会获得切换用户的参数。
+    """
     # 闭包绑定可信的 user，模型只能给出记忆内容和检索词。
     @tool
     def save_memory(content: str) -> str:
@@ -13,6 +18,7 @@ def memory_tools(store, user: str, k: int):
         if not content:
             return "内容为空，未保存"
         uid = sha256(f"{user}\0{content}".encode()).hexdigest()
+        # 用户和正文共同决定稳定 ID，同一用户的相同内容不会重复嵌入。
         if store.get(ids=[uid])["ids"]:
             return "偏好已经存在"
         store.add_texts([content], ids=[uid], metadatas=[{"user": user}])
@@ -22,6 +28,7 @@ def memory_tools(store, user: str, k: int):
     def recall_memory(query: str) -> str:
         """根据问题查询当前用户曾明确保存的偏好。"""
         hits = store.similarity_search(query, k=k, filter={"user": user})
+        # filter 限定用户范围；向量相似度只用于排序，没有额外的相关性阈值。
         return "\n".join(doc.page_content for doc in hits) or "暂无记忆"
 
     return [save_memory, recall_memory]

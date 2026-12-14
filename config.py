@@ -8,6 +8,11 @@ ROOT = Path(__file__).resolve().parent
 
 
 class Settings(BaseSettings):
+    """集中声明配置字段，由 Pydantic 加载并校验类型。
+
+    相对项目根目录定位 .env，避免从不同工作目录启动时读错文件。
+    未声明的环境文件字段会被忽略。
+    """
     model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore")
 
     chat_api_key: SecretStr = SecretStr("")
@@ -23,6 +28,10 @@ class Settings(BaseSettings):
 
     @property
     def vectors_enabled(self) -> bool:
+        """检查嵌入配置，完整返回 True，全空返回 False，部分填写则报错。
+
+        property 使调用方式为 settings.vectors_enabled，每次访问时执行检查。
+        """
         fields = (self.embedding_api_key.get_secret_value(), self.embedding_base_url,
                   self.embedding_model_name)
         if any(fields) and not all(fields):

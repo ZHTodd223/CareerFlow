@@ -17,18 +17,23 @@ from rag.vector_store import index_documents, open_store
 
 
 class ScriptedModel(FakeMessagesListChatModel):
+    """依次返回预设消息，让测试可以确定地触发工具调用或最终回答。"""
+
     def bind_tools(self, tools, **kwargs):
+        """接收框架的工具绑定请求，直接返回自身，不调用真实模型。"""
         return self
 
 
 class CoreTests(unittest.TestCase):
     def setUp(self):
+        """每个测试使用独立临时目录，并在结束后清理。"""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.history = Conversation(self.root / "turns.jsonl")
 
     def test_session_limit_and_restart(self):
+        """验证重新创建存储对象后，历史仍按用户、会话和轮数筛选。"""
         for user, sid, question in [("a", "1", "old"), ("a", "1", "new"),
                                     ("a", "2", "else"), ("b", "1", "other")]:
             self.history.save(user, sid, question, "ok")
@@ -37,6 +42,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(len(restored.history("a", "1", 9)), 4)
 
     def test_tool_result_is_not_answer(self):
+        """真实运行框架工具循环，确认只保存最终助手正文。"""
         calls = []
 
         @tool
@@ -55,6 +61,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(self.history.sessions("local")["s"][0]["answer"], "最终回答")
 
     def test_no_partial_save(self):
+        """空回答属于失败，不应生成一轮完整历史。"""
         agent = ReactAgent(model=ScriptedModel(responses=[AIMessage(content="")]),
                            tools=[], conversation=self.history)
         with self.assertRaises(RuntimeError):
@@ -62,6 +69,7 @@ class CoreTests(unittest.TestCase):
         self.assertFalse(self.history.path.exists())
 
     def test_memory_scope_and_duplicate(self):
+        """相同内容去重，同用户能召回，其他用户无法召回。"""
         db = open_store("prefs", DeterministicFakeEmbedding(size=16), self.root)
         self.addCleanup(db._client.close)
         save, recall = memory_tools(db, "a", 3)
@@ -71,6 +79,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(memory_tools(db, "b", 3)[1].invoke("成都"), "暂无记忆")
 
     def test_index_and_summary(self):
+        """覆盖空库、重复入库、来源改名、重新建库和工具总结路径。"""
         folder = self.root / "docs"
         folder.mkdir()
         path = folder / "a.txt"
@@ -93,6 +102,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(index_documents(rebuilt, folder), 1)
 
     def test_blank_pdf(self):
+        """扫描件或空白 PDF 无文本时明确失败，避免静默建立空索引。"""
         writer = PdfWriter()
         writer.add_blank_page(width=100, height=100)
         writer.write(self.root / "blank.pdf")

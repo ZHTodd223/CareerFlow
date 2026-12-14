@@ -6,6 +6,11 @@ from agent.react_agent import ReactAgent
 
 
 def main():
+    """解析命令行参数，选择建库或进入多轮聊天。
+
+    --index 建库后退出，--session 指定历史所属会话。
+    循环中复用同一 Agent，每次 ask 自己加载历史，入口无需维护消息列表。
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("--index", action="store_true")
     parser.add_argument("--session", default="default")
