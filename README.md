@@ -1,0 +1,40 @@
+# 职序 · CareerFlow
+
+从 [agent_demo](https://github.com/ZHTodd223/agent_demo/tree/db9a8bd) 精简的单用户本地学习版。保留对话、工具调用、会话恢复、长期偏好和知识库。简历匹配、投递、邮箱和日程规划将由学习者实现。
+
+## 运行
+
+使用 Python 3.12 和 uv，在仓库根目录执行。离线测试无需 API Key，使用脚本模型、确定性测试向量和本地 Chroma。
+
+```powershell
+uv sync --locked
+uv run python -m unittest discover -s tests -v
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+填写 .env 中三项 CHAT 参数。沿用原项目的 OpenAI 兼容服务即可，模型名也要填写。基础对话可留空所有 EMBEDDING 项。
+
+```powershell
+uv run python main.py --session demo
+uv run streamlit run app.py --server.address 127.0.0.1
+```
+
+命令行空行退出。同一会话 ID 可恢复历史。两个入口共享 local 用户，避免同时写同一会话。仅供本机学习，无鉴权。若要指定临时目录，请先将 TEMP、TMP 和 uv 缓存指向允许写入的工作盘。
+
+## 启用向量能力
+
+补全三项 EMBEDDING 参数，停止现有进程后执行 `uv run python main.py --index`，再启动一个入口。更换嵌入模型时使用新的索引目录。知识库读取 data/knowledge 下的 UTF-8 TXT 和文本 PDF，重建会更新同名片段并移除已删除的来源。仅放可共享的合成资料。没有 OCR。
+
+1. 问“请查资料，青禾实验室每周至少到岗几天？”并核对 demo.txt。工具执行依赖模型支持 Tool Calling。
+2. 说“请记住我偏好成都实习”，新建会话，问“请查询之前保存的城市偏好”。
+3. 观察命令行工具日志。向量召回只代表相似，不能保证相关性。
+
+## 读代码
+
+- main.py 和 app.py 共用 agent/react_agent.py 的 ask。由 invoke 等待最终输出，去掉原先拼接状态快照和模拟逐字显示的做法。
+- config.py 替代原 YAML 加载器和 settings.py。model/factory.py 按需创建两个模型。
+- agent/middleware.py 观察模型与工具。原客服报告分支、CSV 和随机工具已移出。
+- memory/conversation.py 按用户及会话读取 JSONL，每行一轮。memory/semantic.py 绑定当前用户的两个记忆工具。rag/vector_store.py 与 rag/rag_service.py 管理另一个集合。
+- 本地记录位于 .runtime，未加密。请求可能把输入、历史及检索片段交给配置的模型服务。仅用脱敏样例，不提交 .env、私人文档或运行数据。
+
+学习阶段及验收见 [AGENT_LEARNING_ROADMAP.md](AGENT_LEARNING_ROADMAP.md)。
