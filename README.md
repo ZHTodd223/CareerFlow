@@ -38,3 +38,7 @@ uv run streamlit run app.py --server.address 127.0.0.1
 - 本地记录位于 .runtime，未加密。请求可能把输入、历史及检索片段交给配置的模型服务。仅用脱敏样例，不提交 .env、私人文档或运行数据。
 
 学习阶段及验收见 [AGENT_LEARNING_ROADMAP.md](AGENT_LEARNING_ROADMAP.md)。
+
+## 简历管理（P2-01）
+
+启动 `uv run streamlit run app.py --server.address 127.0.0.1`，在左侧导航选择“简历管理”。支持文本型 PDF（最大 5 MB、20 页）和粘贴纯文本；不包含 OCR。流程、模块职责、扩展方式和真实/模拟测试说明见 [P2-01 开发与使用说明](docs/P2-01.md)。简历、草稿和确认快照只保存在当前 Streamlit 会话中，关闭或重启会话后不恢复，不会写入聊天历史或 Chroma。
