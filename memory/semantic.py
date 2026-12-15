@@ -17,11 +17,13 @@ def memory_tools(store, user: str, k: int):
         content = content.strip()
         if not content:
             return "内容为空，未保存"
-        uid = sha256(f"{user}\0{content}".encode()).hexdigest()
+        memory_key = f"{user}\0{content}"
+        preference_id = sha256(memory_key.encode()).hexdigest()
         # 用户和正文共同决定稳定 ID，同一用户的相同内容不会重复嵌入。
-        if store.get(ids=[uid])["ids"]:
+        existing = store.get(ids=[preference_id])
+        if existing["ids"]:
             return "偏好已经存在"
-        store.add_texts([content], ids=[uid], metadatas=[{"user": user}])
+        store.add_texts([content], ids=[preference_id], metadatas=[{"user": user}])
         return "已保存偏好"
 
     @tool
@@ -29,6 +31,13 @@ def memory_tools(store, user: str, k: int):
         """根据问题查询当前用户曾明确保存的偏好。"""
         hits = store.similarity_search(query, k=k, filter={"user": user})
         # filter 限定用户范围；向量相似度只用于排序，没有额外的相关性阈值。
-        return "\n".join(doc.page_content for doc in hits) or "暂无记忆"
+        contents = []
+        for doc in hits:
+            contents.append(doc.page_content)
+
+        result = "\n".join(contents)
+        if not result:
+            return "暂无记忆"
+        return result
 
     return [save_memory, recall_memory]

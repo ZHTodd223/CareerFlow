@@ -12,9 +12,12 @@ def log_before_model(state, runtime):
     """每次请求模型前记录消息数，包括工具循环中的再次请求。
 
     state 保存当前图状态，runtime 提供运行上下文。这里没有修改状态，
-    因而隐式返回 None，让框架继续正常执行。
+    因而返回 None，让框架继续正常执行。
     """
-    log.info("模型输入消息数=%d", len(state["messages"]))
+    messages = state["messages"]
+    message_count = len(messages)
+    log.info("模型输入消息数=%d", message_count)
+    return None
 
 
 @wrap_tool_call
@@ -28,9 +31,12 @@ def monitor_tool(request, handler):
     status = "error"
     try:
         result = handler(request)
+        # 框架的结果对象可能带有业务状态；没有时按成功处理。
         status = getattr(result, "status", "success")
         return result
     finally:
         # 成功或抛异常都会走到这里，便于定位失败发生在哪个工具。
-        log.info("工具=%s 状态=%s 耗时=%.2fs", request.tool_call["name"],
-                 status, monotonic() - start)
+        tool_call = request.tool_call
+        tool_name = tool_call["name"]
+        elapsed_seconds = monotonic() - start
+        log.info("工具=%s 状态=%s 耗时=%.2fs", tool_name, status, elapsed_seconds)

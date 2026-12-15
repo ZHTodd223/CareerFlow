@@ -32,11 +32,16 @@ class Settings(BaseSettings):
 
         property 使调用方式为 settings.vectors_enabled，每次访问时执行检查。
         """
-        fields = (self.embedding_api_key.get_secret_value(), self.embedding_base_url,
-                  self.embedding_model_name)
-        if any(fields) and not all(fields):
+        has_api_key = bool(self.embedding_api_key.get_secret_value())
+        has_base_url = bool(self.embedding_base_url)
+        has_model_name = bool(self.embedding_model_name)
+
+        has_any_field = has_api_key or has_base_url or has_model_name
+        has_all_fields = has_api_key and has_base_url and has_model_name
+        # 部分填写通常是配置遗漏，明确报错比静默退回基础对话更容易排查。
+        if has_any_field and not has_all_fields:
             raise ValueError("请补全或同时留空三项 EMBEDDING 配置")
-        return all(fields)
+        return has_all_fields
 
 
 settings = Settings()

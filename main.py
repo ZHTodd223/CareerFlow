@@ -20,9 +20,12 @@ def main():
         from model.factory import get_embedding_model
         from rag.vector_store import index_documents, open_store
 
-        store = open_store("knowledge", get_embedding_model())
-        print("知识片段数", index_documents(store))
+        embedding = get_embedding_model()
+        store = open_store("knowledge", embedding)
+        chunk_count = index_documents(store)
+        print("知识片段数", chunk_count)
         return
+
     agent = ReactAgent()
     while True:
         try:
@@ -32,7 +35,8 @@ def main():
         if not question:
             break
         try:
-            print(agent.ask(question, args.session))
+            answer = agent.ask(question, args.session)
+            print(answer)
         except Exception as exc:
             print(f"本轮失败：{type(exc).__name__}，请检查模型、工具或本地存储。")
 

@@ -13,9 +13,14 @@ def open_store(name, embedding, directory=ROOT / ".runtime" / "chroma"):
     from chromadb.config import Settings
     from langchain_chroma import Chroma
 
-    return Chroma(collection_name=name, embedding_function=embedding,
-                  persist_directory=str(directory),
-                  client_settings=Settings(anonymized_telemetry=False, is_persistent=True))
+    persist_directory = str(directory)
+    client_settings = Settings(anonymized_telemetry=False, is_persistent=True)
+    return Chroma(
+        collection_name=name,
+        embedding_function=embedding,
+        persist_directory=persist_directory,
+        client_settings=client_settings,
+    )
 
 
 def read_text(path: Path):
@@ -27,7 +32,15 @@ def read_text(path: Path):
     if path.suffix.lower() == ".pdf":
         from pypdf import PdfReader
 
-        return "\n".join(page.extract_text() or "" for page in PdfReader(path).pages)
+        reader = PdfReader(path)
+        page_texts = []
+        for page in reader.pages:
+            page_text = page.extract_text()
+            # 无文本的页保留为空串，连接时仍能体现原有页序。
+            if not page_text:
+                page_text = ""
+            page_texts.append(page_text)
+        return "\n".join(page_texts)
     return path.read_text(encoding="utf-8-sig")
 
 
@@ -42,20 +55,35 @@ def index_documents(store, folder=ROOT / "data" / "knowledge"):
 
     splitter = RecursiveCharacterTextSplitter(chunk_size=200, chunk_overlap=20)
     # 这里按字符切分，重叠部分帮助保留分块边界附近的上下文。
-    current = set()
+    current_ids = set()
     for path in sorted(folder.iterdir()):
-        if not path.is_file() or path.suffix.lower() not in {".txt", ".pdf"}:
+        if not path.is_file():
             continue
-        chunks = splitter.split_text(read_text(path))
+        if path.suffix.lower() not in {".txt", ".pdf"}:
+            continue
+
+        text = read_text(path)
+        chunks = splitter.split_text(text)
         if not chunks:
             raise ValueError(f"{path.name} 未提取到文本，请检查文件或先做 OCR")
-        ids = [f"{path.name}:{i}" for i in range(len(chunks))]
-        store.add_texts(chunks, ids=ids, metadatas=[{"source": path.name} for _ in ids])
-        current.update(ids)
-    if not current:
+
+        # 用文件名和分块序号组成稳定 ID，重复建库时可以覆盖同名片段。
+        ids = []
+        metadatas = []
+        for index in range(len(chunks)):
+            chunk_id = f"{path.name}:{index}"
+            ids.append(chunk_id)
+            metadatas.append({"source": path.name})
+        store.add_texts(chunks, ids=ids, metadatas=metadatas)
+        current_ids.update(ids)
+
+    if not current_ids:
         raise ValueError("知识目录没有可用资料，未清空已有索引")
-    stale = set(store.get()["ids"]) - current
+
+    stored = store.get()
+    existing_ids = set(stored["ids"])
+    stale_ids = existing_ids - current_ids
     # 文件被删除、改名或内容缩短时，这些旧片段不应继续参与检索。
-    if stale:
-        store.delete(ids=list(stale))
-    return len(current)
+    if stale_ids:
+        store.delete(ids=list(stale_ids))
+    return len(current_ids)
