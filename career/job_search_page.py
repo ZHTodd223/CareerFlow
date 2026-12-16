@@ -16,6 +16,7 @@ from career.jobs import (
     RecruitType,
 )
 from career.jobs.service import SOURCE_LABELS
+from career.jobs.snapshot_update import SnapshotStatus, read_snapshot_status
 
 SOURCE_OPTIONS = ("job_radar", "offerdao")
 TYPE_OPTIONS = (
@@ -53,6 +54,7 @@ RESULT_STATUS_LABELS = {
     JobSearchStatus.UNAVAILABLE: "当前不可用（unavailable）",
 }
 BADGE_COLORS = {"job_radar": "blue", "offerdao": "green"}
+UPDATE_LABELS = {"success": "更新成功", "no_update": "无需更新", "failed": "更新失败"}
 DEFAULT_PER_SOURCE_LIMIT = 20
 _MARKDOWN_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-.!|>~])")
 
@@ -334,6 +336,36 @@ def _render_form(service) -> None:
     )
 
 
+def _render_radar_status() -> None:
+    """只读本地状态；刷新、重跑和展开不会检查远端版本或启动更新。"""
+    try:
+        status = read_snapshot_status()
+    except Exception as error:
+        st.warning(f"无法读取 Job Radar 快照状态（{type(error).__name__}）；不影响岗位查询入口。")
+        return
+    with st.container(border=True):
+        st.markdown("### Job Radar 本地快照")
+        if status.available:
+            st.caption(f"数据截至（UTC）：{status.data_as_of or '未提供'} ｜ 活动版本：{status.active_version or '未记录'}")
+        else:
+            st.warning(status.message)
+        run = status.last_run
+        if run is None:
+            st.caption("最近更新：暂无记录。定时更新由独立进程执行；可手动运行调度器命令。")
+        else:
+            outcome = run["outcome"]
+            label = UPDATE_LABELS.get(outcome, outcome)
+            text = f"最近更新：{label}（{outcome}） ｜ 结束于 {run['finished_at']} UTC"
+            if outcome == "failed":
+                st.warning(text + f"；{run['message']}")
+            else:
+                st.caption(text)
+                st.caption(run["message"])
+            if outcome == "failed" and not status.available:
+                st.warning("快照当前不可用；请查看本地更新记录并手动处理。")
+        st.caption("页面只读取本地快照与更新记录，不检查远端、不下载。下载时间不等于岗位观测时间；定时任务仅在独立调度进程运行时生效。")
+
+
 def render_job_search_page() -> None:
     """岗位搜索入口：表单提交只发起一次搜索，展示和展开仅读 session_state。"""
     st.session_state.setdefault("job_search_state", None)
@@ -358,6 +390,7 @@ def render_job_search_page() -> None:
         "listed / recent 只是来源记录状态与观测时效，不等于确认在招；未知的薪资、学历、届次、"
         "截止日期或链接保持未提供，不推断。"
     )
+    _render_radar_status()
 
     _render_form(service)
     state = st.session_state.job_search_state

@@ -17,6 +17,7 @@ from career.jobs import (
     JobStatus,
     RecruitType,
 )
+from career.jobs.snapshot_update import SnapshotStatus, UpdateResult
 from career.job_search_page import SubmittedJobSearch, parse_cities
 
 PAGE_SCRIPT = (
@@ -147,6 +148,33 @@ class PagedOfferSource(FakeSearchSource):
 
 
 class JobSearchPageTests(unittest.TestCase):
+    def status(self, **updates):
+        fields = {
+            "home": "synthetic-home",
+            "available": True,
+            "active_version": "a" * 32,
+            "data_as_of": "2026-12-15T10:00:00Z",
+            "message": "活动快照可读。",
+            "last_run": None,
+        }
+        fields.update(updates)
+        return SnapshotStatus(**fields)
+
+    def last_run(self, outcome, message="合成更新结果"):
+        return UpdateResult(
+            outcome, message, "2026-12-16T00:00:00Z", "2026-12-16T00:00:05Z",
+            "a" * 32, "2026-12-15T10:00:00Z", "b" * 32, "c" * 20,
+        )
+
+    def rendered_status(self, status):
+        # 与 read_state 返回的本地 JSON last_run 形状一致（而非 dataclass）。
+        return {
+            "outcome": status.outcome, "message": status.message,
+            "started_at": status.started_at, "finished_at": status.finished_at,
+            "active_version": status.active_version, "data_as_of": status.data_as_of,
+            "previous_version": status.previous_version, "remote_version": status.remote_version,
+        }
+
     def setUp(self):
         self.radar = PagedRadarSource()
         self.offer = PagedOfferSource()
@@ -156,6 +184,13 @@ class JobSearchPageTests(unittest.TestCase):
         )
         self.patcher = patcher.start()
         self.addCleanup(patcher.stop)
+        # 既有 D 页面回归不依赖机器上的 .env / JOBRADAR_HOME 或真实快照。
+        status_patch = patch(
+            "career.job_search_page.read_snapshot_status",
+            return_value=self.status(),
+        )
+        self.status_reader = status_patch.start()
+        self.addCleanup(status_patch.stop)
         self.at = AppTest.from_string(PAGE_SCRIPT).run(timeout=20)
         self.assertEqual(list(self.at.exception), [])
 
@@ -494,6 +529,112 @@ class JobSearchPageTests(unittest.TestCase):
         self.assertEqual(self.at.session_state["job_search_state"].query.limit, 1)
         self.assertEqual(len(self.radar.calls), 1)
         self.assertEqual(len(self.offer.calls), 1)
+
+    def test_status_area_shows_data_as_of_and_success_without_calling_sources(self):
+        run = self.rendered_status(self.last_run("success", "快照完整性已校验并激活。"))
+        self.status_reader.return_value = self.status(
+            active_version="d" * 32, data_as_of="2026-12-15T12:34:56Z", last_run=run,
+        )
+        self.rerun()
+        text = texts(self.at)
+        self.assertIn("Job Radar 本地快照", text)
+        self.assertIn("数据截至（UTC）：2026-12-15T12:34:56Z", text)
+        self.assertIn("活动版本：" + "d" * 32, text)
+        self.assertIn("最近更新：更新成功（success）", text)
+        self.assertIn("结束于 2026-12-16T00:00:05Z UTC", text)
+        self.assertIn("快照完整性已校验并激活。", text)
+        self.assertIn("页面只读取本地快照与更新记录，不检查远端、不下载", text)
+        self.assertEqual(self.radar.calls, [])
+        self.assertEqual(self.offer.calls, [])
+        # 页面说明中允许提“Job Radar 本地快照”；状态区域标题唯一。
+        self.assertEqual(text.count("### Job Radar 本地快照"), 1)
+        self.assertGreaterEqual(self.status_reader.call_count, 2)
+
+    def test_status_area_renders_no_update_and_no_record_states(self):
+        run = self.rendered_status(self.last_run("no_update", "远端摘要与活动快照一致。"))
+        self.status_reader.return_value = self.status(last_run=run)
+        self.rerun()
+        text = texts(self.at)
+        self.assertIn("最近更新：无需更新（no_update）", text)
+        self.assertIn("远端摘要与活动快照一致。", text)
+        self.assertEqual(list(self.at.warning), [])
+        self.status_reader.return_value = self.status(last_run=None)
+        self.rerun()
+        self.assertIn("最近更新：暂无记录", texts(self.at))
+        self.assertIn("定时更新由独立进程执行", texts(self.at))
+
+    def test_status_area_failure_is_readable_and_keeps_search_and_old_snapshot_status(self):
+        run = self.rendered_status(self.last_run("failed", "下载失败（TimeoutError）；保留原活动快照。"))
+        self.status_reader.return_value = self.status(last_run=run)
+        self.rerun()
+        warnings = " ".join(x.value for x in self.at.warning)
+        self.assertIn("最近更新：更新失败（failed）", warnings)
+        self.assertIn("下载失败（TimeoutError）；保留原活动快照。", warnings)
+        self.assertIn("数据截至（UTC）：2026-12-15T10:00:00Z", texts(self.at))
+        self.assertEqual(list(self.at.error), [])
+        self.submit(keyword="仍可搜索", limit=1)
+        self.assertEqual(len(self.radar.calls), 1)
+        self.assertIn("合成雷达岗位0", texts(self.at))
+
+    def test_status_area_shows_unavailable_snapshot_without_using_search_as_recovery(self):
+        for run, expected in (
+            (None, "最近更新：暂无记录"),
+            (self.rendered_status(self.last_run("failed", "候选库校验失败；保留原活动快照。")),
+             "最近更新：更新失败（failed）"),
+        ):
+            with self.subTest(has_run=run is not None):
+                self.status_reader.return_value = SnapshotStatus(
+                    "synthetic-home", False, None, None, "Job Radar 活动快照不可用（合成测试）。", run,
+                )
+                self.rerun()
+                text = texts(self.at)
+                warnings = " ".join(x.value for x in self.at.warning)
+                self.assertIn("Job Radar 活动快照不可用（合成测试）。", warnings)
+                self.assertIn(expected, text)
+                if run:
+                    self.assertIn("候选库校验失败；保留原活动快照。", warnings)
+                    self.assertIn("快照当前不可用；请查看本地更新记录并手动处理。", warnings)
+                self.assertEqual(list(self.at.error), [])
+                self.assertEqual(self.radar.calls, [])
+                self.assertEqual(self.offer.calls, [])
+
+    def test_status_area_reader_exception_shows_safe_warning_and_keeps_form(self):
+        self.status_reader.side_effect = RuntimeError("synthetic private-state path detail")
+        self.rerun()
+        warnings = " ".join(x.value for x in self.at.warning)
+        self.assertIn("无法读取 Job Radar 快照状态（RuntimeError）", warnings)
+        self.assertNotIn("synthetic private-state path detail", warnings)
+        self.assertIn("岗位搜索", texts(self.at))
+        self.assertEqual(list(self.at.error), [])
+        self.submit(keyword="异常仍可查", limit=1)
+        self.assertEqual(len(self.radar.calls), 1)
+
+    def test_actual_status_reader_does_not_query_remote_update_or_activate(self):
+        import tempfile
+        from pathlib import Path
+        from career.jobs import snapshot_update
+        from tests.test_job_radar_update import _build_home
+
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            _build_home(home)
+            read = lambda: snapshot_update.read_snapshot_status(home)
+            self.status_reader.side_effect = read
+            with patch("jobradar.local.remote_digests",
+                       side_effect=AssertionError("页面不得检查远端版本")), \
+                 patch("jobradar.local.activate",
+                       side_effect=AssertionError("页面不得激活快照")):
+                self.rerun()
+            text = texts(self.at)
+            self.assertIn("数据截至（UTC）：2026-12-14T10:07:01Z", text)
+            self.assertIn("活动版本：" + "1" * 32, text)
+            self.assertIn("最近更新：暂无记录", text)
+            self.assertEqual(list(self.at.exception), [])
+            self.assertEqual(list(self.at.error), [])
+            self.assertFalse((home / "job_radar_update_state.json").exists())
+            self.assertEqual(self.radar.calls, [])
+            self.assertEqual(self.offer.calls, [])
+            self.status_reader.side_effect = None
 
     def test_navigation_defines_existing_pages_plus_job_search_without_breaking_chat_or_resume(self):
         # 不完整执行 app.py（会启动聊天模型、读取本地记忆），只核对新增 st.Page 注册。

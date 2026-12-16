@@ -1,13 +1,13 @@
 """Job Radar 官方本地快照适配器。
 
 只使用已安装的 jobsearchradar 官方本地查询层：``local`` 定位活动快照并管理
-读租约，``search_jobs`` 筛选/排序，``get_job`` 仅为最终要返回的岗位读取正文。
-不调用更新/下载，不新建搜索索引，也不在本地保存查询结果。
+读租约，``search_jobs`` 筛选/排序，``get_job`` 按返回窗口读取正文（同源内容
+去重用）。不调用更新/下载，不新建搜索索引，也不在本地保存查询结果。
 """
 import os
 import sqlite3
 import threading
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -224,6 +224,44 @@ def row_to_job(row: dict) -> Job:
     )
 
 
+def resolve_jobradar_home(home: str | Path | None = None) -> str | None:
+    """解析官方数据根目录（非 snapshots/<代>）；不创建或访问网络。"""
+    if isinstance(home, str) and not home.strip():
+        home = None
+    if home is None:
+        from config import settings
+
+        home = settings.jobradar_home.strip() or os.environ.get("JOBRADAR_HOME", "").strip() or None
+    if home is None:
+        return None
+    path = Path(home).expanduser()
+    if not path.is_absolute():
+        from config import ROOT
+
+        path = ROOT / path
+    return str(path.resolve())
+
+
+@contextmanager
+def official_jobradar_environment(home: str):
+    """仅在受锁保护的同步代码块内切换官方 SDK 的进程环境根目录。
+
+    官方 3.0.0 的 local/update 接口没有显式 home 参数。查询、更新和状态读
+    共用此锁，避免同进程线程看到彼此的根目录；跨进程更新由官方快照文件锁
+    保护，查询继续持有官方读租约。不要在这个同步上下文里递归进入同一锁。
+    """
+    with _ENVIRONMENT_LOCK:
+        previous = os.environ.get("JOBRADAR_HOME")
+        os.environ["JOBRADAR_HOME"] = str(home)
+        try:
+            yield
+        finally:
+            if previous is None:
+                os.environ.pop("JOBRADAR_HOME", None)
+            else:
+                os.environ["JOBRADAR_HOME"] = previous
+
+
 class JobRadarProvider(JobProvider):
     """从人工准备好的官方快照查询，不下载、不改写快照或数据库。"""
 
@@ -233,24 +271,8 @@ class JobRadarProvider(JobProvider):
         未显式传入时先读项目 Settings 的 ``JOBRADAR_HOME``，没有时再看进程环境变量。
         相对路径按项目根目录解析；这里只在搜索时检查目录，不创建或下载数据。
         """
-        if isinstance(home, str) and not home.strip():
-            home = None
-        if home is None:
-            from config import settings
-
-            # 沿用项目 Settings：先读配置（包括 .env / 进程启动时的环境变量），
-            # 没有声明值时才兼容直接设置官方 JOBRADAR_HOME 的情况。
-            home = settings.jobradar_home.strip() or os.environ.get("JOBRADAR_HOME", "").strip() or None
-        if home is None:
-            self.home = None
-        else:
-            path = Path(home).expanduser()
-            if not path.is_absolute():
-                # 配置里的相对路径以项目根目录为基准，与 .env 的定位方式一致。
-                from config import ROOT
-
-                path = ROOT / path
-            self.home = str(path.resolve())
+        resolved = resolve_jobradar_home(home)
+        self.home = resolved
 
     def _unavailable(self, message: str) -> JobSearchResult:
         return JobSearchResult(source=SOURCE, status=JobSearchStatus.UNAVAILABLE, message=message)
@@ -307,15 +329,12 @@ class JobRadarProvider(JobProvider):
         # 不改写进程级配置，也不影响创建前的值。查询上下文不接受 snapshots/<代> 子目录。
         # 仅在查询本机快照时持锁（配置/参数校验在锁外）。官方 3.0.0 没有显式根目录
         # 参数，环境变量切换、选代、查询和恢复需要作为一个整体。
-        with _ENVIRONMENT_LOCK:
-            previous = os.environ.get("JOBRADAR_HOME")
+        with official_jobradar_environment(self.home):
             previous_index = os.environ.get("JOBRADAR_BUILD_SEARCH_INDEX")
             try:
-                # 两个变量在进入官方上下文前一起设置，整个选代和查询都在锁内。
-                os.environ["JOBRADAR_HOME"] = self.home
                 # local.snapshot 由官方维护读租约和活动代选择；它可能写锁文件，
                 # 但本适配器自己打开的 jobs/text 连接都是只读。显式关闭官方建索引，
-                # 不因运行环境碰巧设置了开关而在搜索中创建索引。
+                # 不因运行环境碰巧设置了开关而在搜索时创建索引。
                 os.environ["JOBRADAR_BUILD_SEARCH_INDEX"] = "0"
                 with local.snapshot():
                     return self._query_snapshot(query)
@@ -324,11 +343,6 @@ class JobRadarProvider(JobProvider):
                     os.environ.pop("JOBRADAR_BUILD_SEARCH_INDEX", None)
                 else:
                     os.environ["JOBRADAR_BUILD_SEARCH_INDEX"] = previous_index
-                if previous is None:
-                    os.environ.pop("JOBRADAR_HOME", None)
-                else:
-                    os.environ["JOBRADAR_HOME"] = previous
-
     def _query_snapshot(self, query: JobQuery) -> JobSearchResult:
         selected: list[dict] = []
         # 在完整候选窗口上做身份与内容去重，再计数 offset。不同 offset 必须

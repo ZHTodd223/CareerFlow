@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     top_k: int = Field(default=3, ge=1)
     # Job Radar 官方数据根目录（其 SDK 读取 JOBRADAR_HOME）。留空表示未配置。
     jobradar_home: str = ""
+    # 独立快照调度进程的每日执行时间（北京时间，24 小时制）。只影响调度，不改变查询。
+    jobradar_update_hour: int = Field(default=6, ge=0, le=23)
+    jobradar_update_minute: int = Field(default=0, ge=0, le=59)
+    # 进程休眠/短暂卡顿后，错过的执行允许延迟多少秒；更大的误点不追补。
+    jobradar_update_misfire_grace_seconds: int = Field(default=300, ge=0, le=86400)
     # OfferDao 个人 API Key；空白表示未配置，不发送请求。SecretStr 避免默认打印泄露。
     offerdao_api_key: SecretStr = SecretStr("")
 
