@@ -6,6 +6,7 @@
 """
 import os
 import sqlite3
+import threading
 from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
@@ -44,6 +45,9 @@ FRESHNESS_MAP = {
 LISTED_AVAILABILITY = ("observed_recently", "unconfirmed_stale", "unconfirmed_not_seen")
 # SQLite 完整性/权限等只读故障与上游查询/数据错误分开返回。
 UNAVAILABLE_ERRORS = (local.NoData, sqlite3.DatabaseError, OSError)
+# 官方 3.0.0 从进程环境变量 JOBRADAR_HOME 选根目录，没有显式路径入口；
+# 临时切换到查询结束必须作为一个整体，防止同进程其他 Provider 查询看到错的根目录。
+_ENVIRONMENT_LOCK = threading.Lock()
 
 
 def _parse_datetime(value: object, field: str) -> datetime | None:
@@ -252,27 +256,29 @@ class JobRadarProvider(JobProvider):
 
         # 官方 home() 从环境变量 JOBRADAR_HOME 读取根目录；在容器内临时设置并在结束时恢复，
         # 不改写进程级配置，也不影响创建前的值。查询上下文不接受 snapshots/<代> 子目录。
-        previous = os.environ.get("JOBRADAR_HOME")
-        os.environ["JOBRADAR_HOME"] = self.home
-        try:
-            with local.snapshot():
+        # 仅在查询本机快照时持锁（配置/参数校验在锁外）。官方 3.0.0 没有显式根目录
+        # 参数，环境变量切换、选代、查询和恢复需要作为一个整体。
+        with _ENVIRONMENT_LOCK:
+            previous = os.environ.get("JOBRADAR_HOME")
+            previous_index = os.environ.get("JOBRADAR_BUILD_SEARCH_INDEX")
+            try:
+                # 两个变量在进入官方上下文前一起设置，整个选代和查询都在锁内。
+                os.environ["JOBRADAR_HOME"] = self.home
                 # local.snapshot 由官方维护读租约和活动代选择；它可能写锁文件，
                 # 但本适配器自己打开的 jobs/text 连接都是只读。显式关闭官方建索引，
                 # 不因运行环境碰巧设置了开关而在搜索中创建索引。
-                previous_index = os.environ.get("JOBRADAR_BUILD_SEARCH_INDEX")
                 os.environ["JOBRADAR_BUILD_SEARCH_INDEX"] = "0"
-                try:
+                with local.snapshot():
                     return self._query_snapshot(query)
-                finally:
-                    if previous_index is None:
-                        os.environ.pop("JOBRADAR_BUILD_SEARCH_INDEX", None)
-                    else:
-                        os.environ["JOBRADAR_BUILD_SEARCH_INDEX"] = previous_index
-        finally:
-            if previous is None:
-                os.environ.pop("JOBRADAR_HOME", None)
-            else:
-                os.environ["JOBRADAR_HOME"] = previous
+            finally:
+                if previous_index is None:
+                    os.environ.pop("JOBRADAR_BUILD_SEARCH_INDEX", None)
+                else:
+                    os.environ["JOBRADAR_BUILD_SEARCH_INDEX"] = previous_index
+                if previous is None:
+                    os.environ.pop("JOBRADAR_HOME", None)
+                else:
+                    os.environ["JOBRADAR_HOME"] = previous
 
     def _query_snapshot(self, query: JobQuery) -> JobSearchResult:
         selected: list[dict] = []
@@ -308,7 +314,9 @@ class JobRadarProvider(JobProvider):
                         skipped += 1
                         continue
                     selected.append(row)
-                    if len(selected) >= need:
+                    # need 是“跳过 offset 后还要取的窗口终点”，不是最终返回数量。
+                    # 扩大上游候选窗口后，selected 可能包含需整体跳过的前 offset 条。
+                    if len(selected) >= query.limit:
                         break
 
             for bucket in type_buckets:

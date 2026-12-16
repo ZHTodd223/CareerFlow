@@ -8,8 +8,9 @@ import json
 import os
 import sqlite3
 import tempfile
+import threading
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,10 +21,12 @@ from jobradar.core import queries as radar_queries
 from jobradar.store.migrate import connect
 
 from career.jobs import (
+    Job,
     JobFreshness,
     JobQuery,
     JobRadarProvider,
     JobSearchStatus,
+    JobSearchResult,
     JobStatus,
     RecruitType,
 )
@@ -713,6 +716,32 @@ class MockedOfficialFunctionTests(unittest.TestCase):
         self.assertEqual([job.source_job_id for job in result.jobs], all_ids[:3])
         self.assertEqual([call["limit"] for call in self.calls], [3, 7])
 
+    def test_expanded_duplicate_window_with_offset_pages_has_no_overflow_or_gaps(self):
+        # 上游有序流含重复：先看到 a、b 各两次，去重后只剩 2 条，必须扩大窗口才能满足窗口。
+        suffixes = ["a", "a", "b", "b", "c", "d", "e", "f", "e", "f"]
+        stream = [f"synthetic-source:{suffix}" for suffix in suffixes]
+        rows = [self._row(job_id) for job_id in stream]
+
+        def responder(kwargs):
+            return rows[: kwargs["limit"]], len(rows)
+
+        collected = []
+        for offset in (0, 2, 4):
+            result = self._run(JobQuery(recruit_types=["intern"], limit=2, offset=offset), responder)
+            self.assertEqual(result.status, JobSearchStatus.OK)
+            ids = [job.source_job_id for job in result.jobs]
+            self.assertLessEqual(len(ids), 2)
+            self.assertEqual(len(ids), len(set(ids)))
+            collected.extend(ids)
+
+        expected = [f"synthetic-source:{suffix}" for suffix in ("a", "b", "c", "d", "e", "f")]
+        self.assertEqual(collected, expected)
+        # 三页都触发了截断扩大；首轮大小是 offset+limit，扩大后读完合成来源。
+        # 每次扩到 max(上一窗口*2, 上游 total=10)，第三页初窗 6→12（不超过读取上限）。
+        self.assertEqual([call["limit"] for call in self.calls], [2, 10, 4, 10, 6, 12])
+        # 每页只加载该页岗位详情，各唯一岗位恰好一次。
+        self.assertEqual(self.detail_ids, expected)
+
     def test_truncated_beyond_maximum_fails_instead_of_partial_result(self):
         def responder(kwargs):
             return [self._row("synthetic-source:a")], MAX_BATCH + 1
@@ -786,6 +815,146 @@ class MockedOfficialFunctionTests(unittest.TestCase):
         self.assertEqual(result.status, JobSearchStatus.UNAVAILABLE)
         self.assertIn("OperationalError", result.message)
         self.assertEqual(result.jobs, [])
+
+
+class EnvironmentLockTests(unittest.TestCase):
+    """官方 3.0.0 只从环境变量取根目录；验证同进程调用不会互相踩到临时配置。"""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def _home(self, name):
+        home = self.root / name
+        home.mkdir()
+        (home / "jobs.db").write_bytes(b"")
+        return home
+
+    @staticmethod
+    def _result(home):
+        return JobSearchResult(
+            source=SOURCE,
+            status=JobSearchStatus.OK,
+            jobs=[Job(
+                source=SOURCE,
+                source_job_id=Path(home).name,
+                title="合成并发岗位",
+                company="合成公司",
+            )],
+        )
+
+    def test_concurrent_provider_searches_do_not_share_environment(self):
+        home_a = self._home("home-a")
+        home_b = self._home("home-b")
+        providers = (JobRadarProvider(home=home_a), JobRadarProvider(home=home_b))
+        a_entered = threading.Event()
+        b_entered = threading.Event()
+        release_a = threading.Event()
+        entries = []
+        results = {}
+        failures = []
+
+        @contextmanager
+        def controlled_snapshot():
+            home = os.environ.get("JOBRADAR_HOME")
+            entries.append(("enter", home, os.environ.get("JOBRADAR_BUILD_SEARCH_INDEX")))
+            if home == str(home_a):
+                a_entered.set()
+                release_a.wait(5)
+            elif home == str(home_b):
+                b_entered.set()
+            try:
+                yield
+            finally:
+                entries.append(("exit", home, os.environ.get("JOBRADAR_BUILD_SEARCH_INDEX")))
+
+        def fake_query(provider, query):
+            home = os.environ.get("JOBRADAR_HOME")
+            entries.append(("query", home, os.environ.get("JOBRADAR_BUILD_SEARCH_INDEX")))
+            return self._result(home)
+
+        def worker(name, provider):
+            try:
+                results[name] = provider.search(JobQuery(limit=1))
+            except BaseException as error:
+                failures.append(error)
+
+        threads = [
+            threading.Thread(target=worker, args=("a", providers[0]), daemon=True),
+            threading.Thread(target=worker, args=("b", providers[1]), daemon=True),
+        ]
+        baseline = {"JOBRADAR_HOME": "synthetic-prior-home", "JOBRADAR_BUILD_SEARCH_INDEX": "1"}
+        with (
+            patch.object(job_radar.local, "snapshot", controlled_snapshot),
+            patch.object(JobRadarProvider, "_query_snapshot", fake_query),
+            patch.dict(os.environ, baseline, clear=False),
+        ):
+            try:
+                threads[0].start()
+                self.assertTrue(a_entered.wait(2), "第一查询没有进入官方快照上下文")
+                threads[1].start()
+                # 第一查询仍停在快照内的屏障上，第二查询不能改走另一个 JOBRADAR_HOME。
+                self.assertFalse(b_entered.wait(0.2), "两个查询同时进入了受环境变量影响的区域")
+                # 第一查询可能正在官方上下文内运行：环境变量测试应在 barrier 内（测试替身）
+                # 确认这一事实，不应在上下文外断言它仍然保留临时值。
+                self.assertTrue(a_entered.is_set())
+                self.assertFalse(b_entered.is_set())
+            finally:
+                release_a.set()
+                for thread in threads:
+                    if thread.ident is not None:
+                        thread.join(timeout=3)
+
+            self.assertEqual(failures, [])
+            self.assertFalse(any(thread.is_alive() for thread in threads))
+            self.assertTrue(b_entered.is_set())
+            self.assertEqual(results["a"].jobs[0].source_job_id, "home-a")
+            self.assertEqual(results["b"].jobs[0].source_job_id, "home-b")
+            self.assertEqual(
+                entries,
+                [
+                    ("enter", str(home_a), "0"), ("query", str(home_a), "0"), ("exit", str(home_a), "0"),
+                    ("enter", str(home_b), "0"), ("query", str(home_b), "0"), ("exit", str(home_b), "0"),
+                ],
+            )
+            self.assertEqual(os.environ["JOBRADAR_HOME"], baseline["JOBRADAR_HOME"])
+            self.assertEqual(os.environ["JOBRADAR_BUILD_SEARCH_INDEX"], baseline["JOBRADAR_BUILD_SEARCH_INDEX"])
+            self.assertFalse(job_radar._ENVIRONMENT_LOCK.locked())
+
+    def test_query_error_restores_environment_and_releases_lock(self):
+        home = self._home("home-error")
+        provider = JobRadarProvider(home=home)
+        baseline = {"JOBRADAR_HOME": "synthetic-prior-home", "JOBRADAR_BUILD_SEARCH_INDEX": "1"}
+        attempts = 0
+
+        def fake_query(provider, query):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise RuntimeError("合成查询错误")
+            return self._result(os.environ["JOBRADAR_HOME"])
+
+        with (
+            patch.object(job_radar.local, "snapshot", nullcontext),
+            patch.object(JobRadarProvider, "_query_snapshot", fake_query),
+            patch.dict(os.environ, baseline, clear=False),
+        ):
+            failed = provider.search(JobQuery(limit=1))
+            self.assertEqual(failed.status, JobSearchStatus.FAILED)
+            self.assertIn("合成查询错误", failed.message)
+            self.assertEqual(os.environ["JOBRADAR_HOME"], baseline["JOBRADAR_HOME"])
+            self.assertEqual(os.environ["JOBRADAR_BUILD_SEARCH_INDEX"], baseline["JOBRADAR_BUILD_SEARCH_INDEX"])
+            self.assertFalse(job_radar._ENVIRONMENT_LOCK.locked())
+
+            # 异常后锁没有遗留，下一次查询仍可成功并恢复环境变量。
+            recovered = provider.search(JobQuery(limit=1))
+            self.assertEqual(recovered.status, JobSearchStatus.OK)
+            self.assertEqual(recovered.jobs[0].source_job_id, "home-error")
+            self.assertEqual(os.environ["JOBRADAR_HOME"], baseline["JOBRADAR_HOME"])
+            self.assertEqual(os.environ["JOBRADAR_BUILD_SEARCH_INDEX"], baseline["JOBRADAR_BUILD_SEARCH_INDEX"])
+            self.assertFalse(job_radar._ENVIRONMENT_LOCK.locked())
+        self.assertEqual(attempts, 2)
 
 
 class RowMappingTests(unittest.TestCase):
