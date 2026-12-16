@@ -1,0 +1,1686 @@
+{
+  "queries": [
+    {
+      "name": "keyword_only_java",
+      "params": {
+        "q": "Java",
+        "limit": 5,
+        "offset": 0
+      },
+      "status": 200,
+      "elapsed_seconds": 1.387,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Date": "Wed, 16 Dec 2026 01:59:27 GMT",
+        "Ratelimit": "\"api\";r=1190;t=42, \"search\";r=50;t=42",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "50",
+        "X-Ratelimit-Reset": "42"
+      },
+      "error": null,
+      "total": 31,
+      "limit": 5,
+      "offset": 0,
+      "returned": 5,
+      "top_level_type_counts": {
+        "正式": 3,
+        "实习": 2
+      },
+      "rows": [
+        {
+          "posting_id": "agent_ax99kzsrtntvva",
+          "organization": "SpringBrand",
+          "role": "产品市场经理",
+          "employment_type": [
+            "正式"
+          ],
+          "location": "上海 / 远程 / 海外",
+          "published_at": "2026-11-01",
+          "published_ts": "1793544598",
+          "valid_period": null,
+          "explicit_intern": false,
+          "positions_count": 7,
+          "subposition_intern_exists": true,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "manual_9exdb5bstmsmqn",
+          "organization": "kapibala AI",
+          "role": "AI全栈开发工程师",
+          "employment_type": [
+            "正式"
+          ],
+          "location": "远程 / base迪拜",
+          "published_at": "2026-10-12",
+          "published_ts": "1791806495",
+          "valid_period": "招满即止",
+          "explicit_intern": false,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": true
+        },
+        {
+          "posting_id": "agent_0g7g6zwwtmmgyb",
+          "organization": "Paradoox AI",
+          "role": "AI 评测工程师",
+          "employment_type": [
+            "正式"
+          ],
+          "location": "广州 / 深圳",
+          "published_at": "2026-10-09",
+          "published_ts": "1791519059",
+          "valid_period": null,
+          "explicit_intern": false,
+          "positions_count": 3,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_ldfirw8ltjouvw",
+          "organization": "阿里巴巴",
+          "role": "Agent 应用实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "杭州",
+          "published_at": "2026-09-14",
+          "published_ts": "1789357044",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_k4pbaz0ttkq82q",
+          "organization": "ForthAI",
+          "role": "AI 产品工程师（实习）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "广州 / 远程",
+          "published_at": "2026-09-08",
+          "published_ts": "1788843064",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        }
+      ]
+    },
+    {
+      "name": "keyword_backend_intern",
+      "params": {
+        "q": "后端",
+        "employment_type": "实习",
+        "limit": 5,
+        "offset": 0
+      },
+      "status": 200,
+      "elapsed_seconds": 0.806,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Date": "Wed, 16 Dec 2026 01:59:28 GMT",
+        "Ratelimit": "\"api\";r=1189;t=40, \"search\";r=49;t=40",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "49",
+        "X-Ratelimit-Reset": "40"
+      },
+      "error": null,
+      "total": 29,
+      "limit": 5,
+      "offset": 0,
+      "returned": 5,
+      "top_level_type_counts": {
+        "实习": 5,
+        "正式": 2,
+        "兼职": 1,
+        "校招": 1
+      },
+      "rows": [
+        {
+          "posting_id": "manual_25ks38hytp3wsx",
+          "organization": "VAST（三启万物）",
+          "role": "AI 全栈研发实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2026-11-30",
+          "published_ts": "1796010032",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": true
+        },
+        {
+          "posting_id": "manual_a4w01uqktnlyjn",
+          "organization": "北京有向智元信息科技有限公司",
+          "role": "AI产品优化工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2026-10-28",
+          "published_ts": "1793174819",
+          "valid_period": "长期有效",
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_k4pbaz0ttkq82q",
+          "organization": "ForthAI",
+          "role": "AI 产品工程师（实习）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "广州 / 远程",
+          "published_at": "2026-09-08",
+          "published_ts": "1788843064",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_hxgd18fytj8i35",
+          "organization": "Drinkinn",
+          "role": "全栈技术合伙人（偏移动端 / React Native）",
+          "employment_type": [
+            "正式",
+            "兼职",
+            "实习"
+          ],
+          "location": "上海",
+          "published_at": "2026-08-28",
+          "published_ts": "1787916280",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_kei26x90tk6mv4",
+          "organization": "小红书",
+          "role": "全栈工程师（AI-Native）- Lab 1327",
+          "employment_type": [
+            "实习",
+            "校招"
+          ],
+          "location": "上海",
+          "published_at": "2026-08-28",
+          "published_ts": "1787916269",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        }
+      ]
+    },
+    {
+      "name": "location_成都_intern",
+      "params": {
+        "location": "成都",
+        "employment_type": "实习",
+        "limit": 5,
+        "offset": 0
+      },
+      "status": 200,
+      "elapsed_seconds": 1.126,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Date": "Wed, 16 Dec 2026 01:59:30 GMT",
+        "Ratelimit": "\"api\";r=1188;t=39, \"search\";r=48;t=39",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "48",
+        "X-Ratelimit-Reset": "39"
+      },
+      "error": null,
+      "total": 4,
+      "limit": 5,
+      "offset": 0,
+      "returned": 4,
+      "top_level_type_counts": {
+        "正式": 1,
+        "兼职": 1,
+        "实习": 4
+      },
+      "rows": [
+        {
+          "posting_id": "agent_zha4tmdnto7u7v",
+          "organization": "WaytoAGI（通往AGI之路）",
+          "role": "AI 品牌视觉设计师",
+          "employment_type": [
+            "正式",
+            "兼职",
+            "实习"
+          ],
+          "location": "杭州 / 成都 / 远程",
+          "published_at": "2026-11-09",
+          "published_ts": "1794195643",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 5,
+          "subposition_intern_exists": true,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_5qfvtxk9titm35",
+          "organization": "咪咕音乐",
+          "role": "AI产品实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "成都",
+          "published_at": "2026-07-27",
+          "published_ts": "1785133841",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_t4wf2dnxthy5gk",
+          "organization": "Brix",
+          "role": "Growth 实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "远程 / 上海 / 成都",
+          "published_at": "2026-07-14",
+          "published_ts": "1784029368",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 3,
+          "subposition_intern_exists": true,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_iisy7zvbtgpn48",
+          "organization": "月之暗面（Kimi）",
+          "role": "AI Practical/Creative Writing 数据实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "成都",
+          "published_at": "2026-06-16",
+          "published_ts": "1781589320",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": true,
+          "has_contact_link": false
+        }
+      ]
+    },
+    {
+      "name": "location_重庆_intern",
+      "params": {
+        "location": "重庆",
+        "employment_type": "实习",
+        "limit": 5,
+        "offset": 0
+      },
+      "status": 200,
+      "elapsed_seconds": 1.873,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Date": "Wed, 16 Dec 2026 01:59:33 GMT",
+        "Ratelimit": "\"api\";r=1187;t=36, \"search\";r=47;t=36",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "47",
+        "X-Ratelimit-Reset": "36"
+      },
+      "error": null,
+      "total": 0,
+      "limit": 5,
+      "offset": 0,
+      "returned": 0,
+      "top_level_type_counts": {},
+      "rows": []
+    },
+    {
+      "name": "published_30d",
+      "params": {
+        "employment_type": "实习",
+        "published_within_days": 30,
+        "limit": 5,
+        "offset": 0
+      },
+      "status": 200,
+      "elapsed_seconds": 2.683,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Date": "Wed, 16 Dec 2026 01:59:35 GMT",
+        "Ratelimit": "\"api\";r=1186;t=33, \"search\";r=46;t=33",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "46",
+        "X-Ratelimit-Reset": "33"
+      },
+      "error": null,
+      "total": 15,
+      "limit": 5,
+      "offset": 0,
+      "returned": 5,
+      "top_level_type_counts": {
+        "正式": 1,
+        "实习": 5
+      },
+      "rows": [
+        {
+          "posting_id": "agent_jwge6fdztq1ocd",
+          "organization": "小红书",
+          "role": "AllSpark - AI Agent 算法工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "北京 / 上海",
+          "published_at": "2026-12-15",
+          "published_ts": "1797267325",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 2,
+          "subposition_intern_exists": true,
+          "has_description": true,
+          "has_requirements": false,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_23m2askotq1o7g",
+          "organization": "Converge.AI",
+          "role": "AIGC 动态视觉设计实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "杭州",
+          "published_at": "2026-12-15",
+          "published_ts": "1797267148",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "manual_2q4uyhphtptd8i",
+          "organization": "万维智转枢",
+          "role": "用户运营",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "上海",
+          "published_at": "2026-12-10",
+          "published_ts": "1796879682",
+          "valid_period": "招满即止",
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_x2ypc7dltpgrrr",
+          "organization": "MiniMax",
+          "role": "招聘与文化运营实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "上海",
+          "published_at": "2026-12-03",
+          "published_ts": "1796291991",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_wt586pnltpgrqw",
+          "organization": "Kimi（月之暗面）",
+          "role": "大模型产品评测实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2026-12-03",
+          "published_ts": "1796291960",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        }
+      ]
+    },
+    {
+      "name": "published_7d",
+      "params": {
+        "employment_type": "实习",
+        "published_within_days": 7,
+        "limit": 5,
+        "offset": 0
+      },
+      "status": 200,
+      "elapsed_seconds": 0.798,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Date": "Wed, 16 Dec 2026 01:59:37 GMT",
+        "Ratelimit": "\"api\";r=1185;t=31, \"search\";r=45;t=31",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "45",
+        "X-Ratelimit-Reset": "31"
+      },
+      "error": null,
+      "total": 3,
+      "limit": 5,
+      "offset": 0,
+      "returned": 3,
+      "top_level_type_counts": {
+        "正式": 1,
+        "实习": 3
+      },
+      "rows": [
+        {
+          "posting_id": "agent_jwge6fdztq1ocd",
+          "organization": "小红书",
+          "role": "AllSpark - AI Agent 算法工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "北京 / 上海",
+          "published_at": "2026-12-15",
+          "published_ts": "1797267325",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 2,
+          "subposition_intern_exists": true,
+          "has_description": true,
+          "has_requirements": false,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_23m2askotq1o7g",
+          "organization": "Converge.AI",
+          "role": "AIGC 动态视觉设计实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "杭州",
+          "published_at": "2026-12-15",
+          "published_ts": "1797267148",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "manual_2q4uyhphtptd8i",
+          "organization": "万维智转枢",
+          "role": "用户运营",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "上海",
+          "published_at": "2026-12-10",
+          "published_ts": "1796879682",
+          "valid_period": "招满即止",
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        }
+      ]
+    },
+    {
+      "name": "type_实习",
+      "params": {
+        "employment_type": "实习",
+        "limit": 5,
+        "offset": 0
+      },
+      "status": 200,
+      "elapsed_seconds": 1.067,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Date": "Wed, 16 Dec 2026 01:59:39 GMT",
+        "Ratelimit": "\"api\";r=1184;t=30, \"search\";r=44;t=30",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "44",
+        "X-Ratelimit-Reset": "30"
+      },
+      "error": null,
+      "total": 492,
+      "limit": 5,
+      "offset": 0,
+      "returned": 5,
+      "top_level_type_counts": {
+        "正式": 1,
+        "实习": 5
+      },
+      "rows": [
+        {
+          "posting_id": "agent_jwge6fdztq1ocd",
+          "organization": "小红书",
+          "role": "AllSpark - AI Agent 算法工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "北京 / 上海",
+          "published_at": "2026-12-15",
+          "published_ts": "1797267325",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 2,
+          "subposition_intern_exists": true,
+          "has_description": true,
+          "has_requirements": false,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_23m2askotq1o7g",
+          "organization": "Converge.AI",
+          "role": "AIGC 动态视觉设计实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "杭州",
+          "published_at": "2026-12-15",
+          "published_ts": "1797267148",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "manual_2q4uyhphtptd8i",
+          "organization": "万维智转枢",
+          "role": "用户运营",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "上海",
+          "published_at": "2026-12-10",
+          "published_ts": "1796879682",
+          "valid_period": "招满即止",
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_x2ypc7dltpgrrr",
+          "organization": "MiniMax",
+          "role": "招聘与文化运营实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "上海",
+          "published_at": "2026-12-03",
+          "published_ts": "1796291991",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_wt586pnltpgrqw",
+          "organization": "Kimi（月之暗面）",
+          "role": "大模型产品评测实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2026-12-03",
+          "published_ts": "1796291960",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        }
+      ]
+    },
+    {
+      "name": "type_正式",
+      "params": {
+        "employment_type": "正式",
+        "limit": 5,
+        "offset": 0
+      },
+      "status": 200,
+      "elapsed_seconds": 0.819,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Date": "Wed, 16 Dec 2026 01:59:41 GMT",
+        "Ratelimit": "\"api\";r=1183;t=28, \"search\";r=43;t=28",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "43",
+        "X-Ratelimit-Reset": "28"
+      },
+      "error": null,
+      "total": 304,
+      "limit": 5,
+      "offset": 0,
+      "returned": 5,
+      "top_level_type_counts": {
+        "正式": 5,
+        "实习": 1,
+        "Agent": 1,
+        "harness": 1,
+        "LLM": 1
+      },
+      "rows": [
+        {
+          "posting_id": "agent_jwge6fdztq1ocd",
+          "organization": "小红书",
+          "role": "AllSpark - AI Agent 算法工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "北京 / 上海",
+          "published_at": "2026-12-15",
+          "published_ts": "1797267325",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 2,
+          "subposition_intern_exists": true,
+          "has_description": true,
+          "has_requirements": false,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "manual_8n4p3tbutpocs2",
+          "organization": "字节",
+          "role": "大模型推理调度编排专家",
+          "employment_type": [
+            "正式"
+          ],
+          "location": "上海",
+          "published_at": "2026-12-07",
+          "published_ts": "1796645810",
+          "valid_period": "招满即止",
+          "explicit_intern": false,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "manual_i89p1r9gtoxvz9",
+          "organization": "演语科技",
+          "role": "视频生成算法研究员（后训练）",
+          "employment_type": [
+            "正式"
+          ],
+          "location": "北京 / 上海",
+          "published_at": "2026-11-30",
+          "published_ts": "1796010035",
+          "valid_period": "长期有效",
+          "explicit_intern": false,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "manual_gzadwzzltlp1y7",
+          "organization": "Corepass",
+          "role": "Harness工程师",
+          "employment_type": [
+            "正式",
+            "Agent",
+            "harness",
+            "LLM"
+          ],
+          "location": "武汉 / 远程 / 上海 / 海外",
+          "published_at": "2026-11-25",
+          "published_ts": "1795573532",
+          "valid_period": "招满即止",
+          "explicit_intern": false,
+          "positions_count": 3,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_8k6gyfwitoxv6p",
+          "organization": "阿里巴巴",
+          "role": "AI搜索模型与算法研发",
+          "employment_type": [
+            "正式"
+          ],
+          "location": "杭州 / 北京",
+          "published_at": "2026-11-23",
+          "published_ts": "1795409953",
+          "valid_period": null,
+          "explicit_intern": false,
+          "positions_count": 2,
+          "subposition_intern_exists": true,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        }
+      ]
+    },
+    {
+      "name": "invalid_type",
+      "params": {
+        "employment_type": "intern",
+        "limit": 5,
+        "offset": 0
+      },
+      "status": 200,
+      "elapsed_seconds": 0.786,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Date": "Wed, 16 Dec 2026 01:59:42 GMT",
+        "Ratelimit": "\"api\";r=1182;t=26, \"search\";r=42;t=26",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "42",
+        "X-Ratelimit-Reset": "26"
+      },
+      "error": null,
+      "total": 0,
+      "limit": 5,
+      "offset": 0,
+      "returned": 0,
+      "top_level_type_counts": {},
+      "rows": []
+    },
+    {
+      "name": "offset_check",
+      "params": {
+        "q": "Java",
+        "employment_type": "实习",
+        "limit": 2,
+        "offset": 0
+      },
+      "status": 200,
+      "elapsed_seconds": 0.784,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Date": "Wed, 16 Dec 2026 01:59:43 GMT",
+        "Ratelimit": "\"api\";r=1181;t=25, \"search\";r=41;t=25",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "41",
+        "X-Ratelimit-Reset": "25"
+      },
+      "error": null,
+      "total": 12,
+      "limit": 2,
+      "offset": 0,
+      "returned": 2,
+      "top_level_type_counts": {
+        "实习": 2
+      },
+      "rows": [
+        {
+          "posting_id": "agent_ldfirw8ltjouvw",
+          "organization": "阿里巴巴",
+          "role": "Agent 应用实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "杭州",
+          "published_at": "2026-09-14",
+          "published_ts": "1789357044",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_k4pbaz0ttkq82q",
+          "organization": "ForthAI",
+          "role": "AI 产品工程师（实习）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "广州 / 远程",
+          "published_at": "2026-09-08",
+          "published_ts": "1788843064",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        }
+      ]
+    },
+    {
+      "name": "offset_check_next",
+      "params": {
+        "q": "Java",
+        "employment_type": "实习",
+        "limit": 2,
+        "offset": 2
+      },
+      "status": 200,
+      "elapsed_seconds": 1.383,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Date": "Wed, 16 Dec 2026 01:59:45 GMT",
+        "Ratelimit": "\"api\";r=1180;t=23, \"search\";r=40;t=23",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "40",
+        "X-Ratelimit-Reset": "23"
+      },
+      "error": null,
+      "total": 12,
+      "limit": 2,
+      "offset": 2,
+      "returned": 2,
+      "top_level_type_counts": {
+        "实习": 2,
+        "正式": 1
+      },
+      "rows": [
+        {
+          "posting_id": "agent_45lxowjwtkq8ko",
+          "organization": "美团",
+          "role": "Visual Coding 基座模型实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2026-09-02",
+          "published_ts": "1788336208",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "manual_vjc2rjpstj0p2j",
+          "organization": "猴子说话（武汉）科技有限公司",
+          "role": "AI全栈开发工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "武汉",
+          "published_at": "2026-07-31",
+          "published_ts": "1785464299",
+          "valid_period": "长期有效",
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        }
+      ]
+    },
+    {
+      "name": "offset_out_of_range",
+      "params": {
+        "q": "Java",
+        "employment_type": "实习",
+        "limit": 2,
+        "offset": 100000
+      },
+      "status": 400,
+      "elapsed_seconds": 2.636,
+      "headers": {
+        "Cache-Control": "public, max-age=0, must-revalidate",
+        "Date": "Wed, 16 Dec 2026 01:59:47 GMT",
+        "Ratelimit": "\"api\";r=1179;t=21, \"search\";r=39;t=21",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "39",
+        "X-Ratelimit-Reset": "21"
+      },
+      "error": "offset_too_large",
+      "total": null,
+      "limit": null,
+      "offset": null,
+      "returned": 0,
+      "top_level_type_counts": {},
+      "rows": []
+    },
+    {
+      "name": "page_too_large",
+      "params": {
+        "q": "Java",
+        "employment_type": "实习",
+        "limit": 101
+      },
+      "status": 200,
+      "elapsed_seconds": 1.612,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Date": "Wed, 16 Dec 2026 01:59:50 GMT",
+        "Ratelimit": "\"api\";r=1178;t=18, \"search\";r=38;t=18",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "38",
+        "X-Ratelimit-Reset": "18"
+      },
+      "error": null,
+      "total": 12,
+      "limit": 30,
+      "offset": 0,
+      "returned": 12,
+      "top_level_type_counts": {
+        "实习": 12,
+        "正式": 4
+      },
+      "rows": [
+        {
+          "posting_id": "agent_ldfirw8ltjouvw",
+          "organization": "阿里巴巴",
+          "role": "Agent 应用实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "杭州",
+          "published_at": "2026-09-14",
+          "published_ts": "1789357044",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_k4pbaz0ttkq82q",
+          "organization": "ForthAI",
+          "role": "AI 产品工程师（实习）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "广州 / 远程",
+          "published_at": "2026-09-08",
+          "published_ts": "1788843064",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_45lxowjwtkq8ko",
+          "organization": "美团",
+          "role": "Visual Coding 基座模型实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2026-09-02",
+          "published_ts": "1788336208",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "manual_vjc2rjpstj0p2j",
+          "organization": "猴子说话（武汉）科技有限公司",
+          "role": "AI全栈开发工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "武汉",
+          "published_at": "2026-07-31",
+          "published_ts": "1785464299",
+          "valid_period": "长期有效",
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_w73f8ayeti0sq0",
+          "organization": "哈啰",
+          "role": "AI全栈开发实习生（Vibe Coding方向）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "上海",
+          "published_at": "2026-07-16",
+          "published_ts": "1784207184",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_ojs1zeb5tgztsu",
+          "organization": "数灵科技 Digients Tech",
+          "role": "算法实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京 · 上海 · 深圳 · / · 长沙",
+          "published_at": "2026-06-22",
+          "published_ts": "1782064542",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 3,
+          "subposition_intern_exists": true,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_66iupycltgyw6v",
+          "organization": "OpenJobs AI",
+          "role": "Agent开发实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2026-06-21",
+          "published_ts": "1782020983",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_b1n3tnc7tgri4x",
+          "organization": "AI 初创",
+          "role": "AI Native 产品工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "珠海 · 北京",
+          "published_at": "2026-06-17",
+          "published_ts": "1781676177",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": true,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "manual_ry80v08gtg249o",
+          "organization": "字节跳动",
+          "role": "AI Agent开发实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京 · 上海 · 杭州",
+          "published_at": "2026-06-03",
+          "published_ts": "1780491804",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "6a0c26ab0000000035032048",
+          "organization": "追觅 (Dreame)",
+          "role": "测开工程师实习生 / 硬件产品经理实习生 / 全栈工程师实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "苏州 / 深圳",
+          "published_at": "2026-05-19",
+          "published_ts": "1779181200",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": true,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "693fb0a0000000001b030c4f",
+          "organization": "Unia AI",
+          "role": "产品经理实习生 / AI 工程师 / 后端工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "杭州 / 远程",
+          "published_at": "2026-02-26",
+          "published_ts": "1772035200",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": true,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "68aeeb4c000000001c005407",
+          "organization": "Looki",
+          "role": "AI Agent 产品负责人 / iOS & Android 开发工程师 / 海外 AI 内容运营（正式+实习）/ 后端研发实习生",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2025-09-11",
+          "published_ts": "1757520000",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": true,
+          "has_contact_link": false
+        }
+      ]
+    },
+    {
+      "name": "sort_fetched_desc",
+      "params": {
+        "employment_type": "实习",
+        "limit": 3,
+        "offset": 0,
+        "sort_by": "fetched",
+        "order": "desc"
+      },
+      "status": 200,
+      "elapsed_seconds": 1.028,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Date": "Wed, 16 Dec 2026 01:59:52 GMT",
+        "Ratelimit": "\"api\";r=1177;t=16, \"search\";r=37;t=16",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "37",
+        "X-Ratelimit-Reset": "16"
+      },
+      "error": null,
+      "total": 492,
+      "limit": 3,
+      "offset": 0,
+      "returned": 3,
+      "top_level_type_counts": {
+        "正式": 1,
+        "实习": 3
+      },
+      "rows": [
+        {
+          "posting_id": "agent_jwge6fdztq1ocd",
+          "organization": "小红书",
+          "role": "AllSpark - AI Agent 算法工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "北京 / 上海",
+          "published_at": "2026-12-15",
+          "published_ts": "1797267325",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 2,
+          "subposition_intern_exists": true,
+          "has_description": true,
+          "has_requirements": false,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_23m2askotq1o7g",
+          "organization": "Converge.AI",
+          "role": "AIGC 动态视觉设计实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "杭州",
+          "published_at": "2026-12-15",
+          "published_ts": "1797267148",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "manual_2q4uyhphtptd8i",
+          "organization": "万维智转枢",
+          "role": "用户运营",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "上海",
+          "published_at": "2026-12-10",
+          "published_ts": "1796879682",
+          "valid_period": "招满即止",
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        }
+      ]
+    },
+    {
+      "name": "sort_fetched_asc",
+      "params": {
+        "employment_type": "实习",
+        "limit": 3,
+        "offset": 0,
+        "sort_by": "fetched",
+        "order": "asc"
+      },
+      "status": 200,
+      "elapsed_seconds": 2.242,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Date": "Wed, 16 Dec 2026 01:59:54 GMT",
+        "Ratelimit": "\"api\";r=1176;t=14, \"search\";r=36;t=14",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "36",
+        "X-Ratelimit-Reset": "14"
+      },
+      "error": null,
+      "total": 492,
+      "limit": 3,
+      "offset": 0,
+      "returned": 3,
+      "top_level_type_counts": {
+        "实习": 3,
+        "正式": 1
+      },
+      "rows": [
+        {
+          "posting_id": "6a0577490000000038035397",
+          "organization": "Stealth Startup",
+          "role": "AI Native Agent 实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "上海",
+          "published_at": "2026-05-14",
+          "published_ts": "1778743080",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": true,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "6a0464c0000000003700fdd3",
+          "organization": "Apple 中国",
+          "role": "AI 产品经理实习生（AI PM Intern）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "",
+          "published_at": "2026-05-14",
+          "published_ts": "1778751134",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": true,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "69d32b0100000000200399bb",
+          "organization": "Kira Art",
+          "role": "AI产品经理 / 全栈开发实习生",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "上海张江",
+          "published_at": "2026-04-06",
+          "published_ts": "1775404800",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": true,
+          "has_contact_link": false
+        }
+      ]
+    },
+    {
+      "name": "sort_published_desc",
+      "params": {
+        "employment_type": "实习",
+        "limit": 3,
+        "offset": 0,
+        "sort_by": "published",
+        "order": "desc"
+      },
+      "status": 200,
+      "elapsed_seconds": 1.054,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Date": "Wed, 16 Dec 2026 01:59:57 GMT",
+        "Ratelimit": "\"api\";r=1175;t=11, \"search\";r=35;t=11",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "35",
+        "X-Ratelimit-Reset": "11"
+      },
+      "error": null,
+      "total": 492,
+      "limit": 3,
+      "offset": 0,
+      "returned": 3,
+      "top_level_type_counts": {
+        "正式": 1,
+        "实习": 3
+      },
+      "rows": [
+        {
+          "posting_id": "agent_jwge6fdztq1ocd",
+          "organization": "小红书",
+          "role": "AllSpark - AI Agent 算法工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "北京 / 上海",
+          "published_at": "2026-12-15",
+          "published_ts": "1797267325",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 2,
+          "subposition_intern_exists": true,
+          "has_description": true,
+          "has_requirements": false,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "agent_23m2askotq1o7g",
+          "organization": "Converge.AI",
+          "role": "AIGC 动态视觉设计实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "杭州",
+          "published_at": "2026-12-15",
+          "published_ts": "1797267148",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "manual_2q4uyhphtptd8i",
+          "organization": "万维智转枢",
+          "role": "用户运营",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "上海",
+          "published_at": "2026-12-10",
+          "published_ts": "1796879682",
+          "valid_period": "招满即止",
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": false,
+          "has_contact_link": false
+        }
+      ]
+    },
+    {
+      "name": "sort_published_asc",
+      "params": {
+        "employment_type": "实习",
+        "limit": 3,
+        "offset": 0,
+        "sort_by": "published",
+        "order": "asc"
+      },
+      "status": 200,
+      "elapsed_seconds": 2.49,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Date": "Wed, 16 Dec 2026 02:00:00 GMT",
+        "Ratelimit": "\"api\";r=1174;t=8, \"search\";r=34;t=8",
+        "Ratelimit-Policy": "\"api\";q=1200;w=60, \"search\";q=60;w=60",
+        "X-Api-Version": "v1",
+        "X-Ratelimit-Remaining": "34",
+        "X-Ratelimit-Reset": "8"
+      },
+      "error": null,
+      "total": 492,
+      "limit": 3,
+      "offset": 0,
+      "returned": 3,
+      "top_level_type_counts": {
+        "正式": 2,
+        "实习": 3
+      },
+      "rows": [
+        {
+          "posting_id": "68aeeb4c000000001c005407",
+          "organization": "Looki",
+          "role": "AI Agent 产品负责人 / iOS & Android 开发工程师 / 海外 AI 内容运营（正式+实习）/ 后端研发实习生",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2025-09-11",
+          "published_ts": "1757520000",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": true,
+          "has_contact_link": false
+        },
+        {
+          "posting_id": "693cd23b000000001e0148ea",
+          "organization": "清华大学交叉信息研究院（IIIS）",
+          "role": "PhD（2027 入学） / 联培博士生（2026 入学） / 国际博士生（2026 入学） / 科研实习生",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2025-12-13",
+          "published_ts": "1765555200",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": true,
+          "has_contact_link": true
+        },
+        {
+          "posting_id": "693fc458000000001e002721",
+          "organization": "字节跳动 Seed-LLM-Code",
+          "role": "实习生（Code Agent 方向）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2025-12-15",
+          "published_ts": "1765728000",
+          "valid_period": null,
+          "explicit_intern": true,
+          "positions_count": 0,
+          "subposition_intern_exists": false,
+          "has_description": true,
+          "has_requirements": true,
+          "has_source_url": true,
+          "has_contact_link": false
+        }
+      ]
+    }
+  ]
+}

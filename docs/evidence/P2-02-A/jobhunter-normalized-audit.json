@@ -1,0 +1,144 @@
+{
+  "腾讯": {
+    "returned": 10,
+    "normalized": 10,
+    "field_counts": {
+      "job_title": 10,
+      "location": 10,
+      "salary": 0,
+      "education": 0,
+      "publish_date": 0,
+      "job_desc": 10,
+      "job_url": 10
+    },
+    "types": {
+      "graduate": 10
+    },
+    "sample": {
+      "job_title": "AI全栈工程师",
+      "company_name": "腾讯",
+      "location": "深圳总部 北京 上海 广州 成都 杭州 ",
+      "salary": "",
+      "job_type": "graduate",
+      "education": "",
+      "publish_date": "",
+      "job_desc": "<public JD omitted from evidence; length was 5 characters>",
+      "job_url": "https://join.qq.com/post.html?query=/22444",
+      "source": "官网"
+    }
+  },
+  "美团": {
+    "returned": 10,
+    "normalized": 10,
+    "field_counts": {
+      "job_title": 10,
+      "location": 0,
+      "salary": 0,
+      "education": 0,
+      "publish_date": 0,
+      "job_desc": 0,
+      "job_url": 10
+    },
+    "types": {
+      "graduate": 10
+    },
+    "sample": {
+      "job_title": "搜索后端开发工程师",
+      "company_name": "美团",
+      "location": "",
+      "salary": "",
+      "job_type": "graduate",
+      "education": "",
+      "publish_date": "",
+      "job_desc": "<public JD omitted from evidence; length was 0 characters>",
+      "job_url": "4937877426",
+      "source": "官网"
+    }
+  },
+  "快手": {
+    "returned": 20,
+    "normalized": 20,
+    "field_counts": {
+      "job_title": 20,
+      "location": 0,
+      "salary": 0,
+      "education": 0,
+      "publish_date": 20,
+      "job_desc": 20,
+      "job_url": 20
+    },
+    "types": {
+      "graduate": 7,
+      "intern": 13
+    },
+    "sample": {
+      "job_title": "移动端视频播放器SDK开发工程师",
+      "company_name": "快手",
+      "location": "",
+      "salary": "",
+      "job_type": "graduate",
+      "education": "",
+      "publish_date": "2026-08-09 17:59:47",
+      "job_desc": "<public JD omitted from evidence; length was 132 characters>",
+      "job_url": "0c48d90ecf004961b713a35d08712ece",
+      "source": "官网"
+    }
+  },
+  "网易": {
+    "returned": 10,
+    "normalized": 10,
+    "field_counts": {
+      "job_title": 10,
+      "location": 10,
+      "salary": 0,
+      "education": 10,
+      "publish_date": 10,
+      "job_desc": 10,
+      "job_url": 10
+    },
+    "types": {
+      "graduate": 9,
+      "intern": 1
+    },
+    "sample": {
+      "job_title": "客户端开发-玩法开发",
+      "company_name": "网易",
+      "location": "杭州市",
+      "salary": "",
+      "job_type": "graduate",
+      "education": "不限",
+      "publish_date": "1796810266000",
+      "job_desc": "<public JD omitted from evidence; length was 97 characters>",
+      "job_url": "https://hr.163.com/job-list.html?workType=1/79337",
+      "source": "官网"
+    }
+  },
+  "科大讯飞": {
+    "returned": 10,
+    "normalized": 10,
+    "field_counts": {
+      "job_title": 10,
+      "location": 0,
+      "salary": 0,
+      "education": 0,
+      "publish_date": 10,
+      "job_desc": 10,
+      "job_url": 0
+    },
+    "types": {
+      "graduate": 10
+    },
+    "sample": {
+      "job_title": "【星火X计划】面向超长程任务的大模型智能体技术研究(J14511)",
+      "company_name": "科大讯飞",
+      "location": "",
+      "salary": "",
+      "job_type": "graduate",
+      "education": "",
+      "publish_date": "0001-01-01T00:00:00",
+      "job_desc": "<public JD omitted from evidence; length was 926 characters>",
+      "job_url": "",
+      "source": "官网"
+    }
+  }
+}

@@ -1,0 +1,424 @@
+{
+  "limitations": "Convenience sitemap sample of 10 public detail pages, NOT API search results; not random; no Chengdu/Chongqing; no real resumes or applications.",
+  "pages": 10,
+  "cards": 18,
+  "items": [
+    {
+      "page": "public-page-00.html",
+      "title": "AllSpark - AI Agent 算法工程师",
+      "organization": "小红书",
+      "employment_type": [
+        "FULL_TIME",
+        "INTERN"
+      ],
+      "location": "北京 / 上海",
+      "datePosted": "2026-12-15",
+      "has_salary": false,
+      "description_chars": 344,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/agent_jwge6fdztq1ocd"
+    },
+    {
+      "page": "public-page-00.html",
+      "title": "AllSpark - 基础大模型算法专家",
+      "organization": "小红书",
+      "employment_type": [
+        "FULL_TIME",
+        "INTERN"
+      ],
+      "location": "北京 / 上海",
+      "datePosted": "2026-12-15",
+      "has_salary": false,
+      "description_chars": 352,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/agent_jwge6fdztq1ocd"
+    },
+    {
+      "page": "public-page-01.html",
+      "title": "AIGC 动态视觉设计实习生",
+      "organization": "Converge.AI",
+      "employment_type": [
+        "INTERN"
+      ],
+      "location": "杭州",
+      "datePosted": "2026-12-15",
+      "has_salary": false,
+      "description_chars": 873,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/agent_23m2askotq1o7g"
+    },
+    {
+      "page": "public-page-02.html",
+      "title": "用户运营",
+      "organization": "万维智转枢",
+      "employment_type": [
+        "INTERN"
+      ],
+      "location": "上海",
+      "datePosted": "2026-12-10",
+      "has_salary": false,
+      "description_chars": 67,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/manual_2q4uyhphtptd8i"
+    },
+    {
+      "page": "public-page-03.html",
+      "title": "大模型推理调度编排专家",
+      "organization": "字节",
+      "employment_type": [
+        "FULL_TIME"
+      ],
+      "location": "上海",
+      "datePosted": "2026-12-07",
+      "has_salary": false,
+      "description_chars": 987,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/manual_8n4p3tbutpocs2"
+    },
+    {
+      "page": "public-page-04.html",
+      "title": "招聘与文化运营实习生",
+      "organization": "MiniMax",
+      "employment_type": [
+        "INTERN"
+      ],
+      "location": "上海",
+      "datePosted": "2026-12-03",
+      "has_salary": false,
+      "description_chars": 586,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/agent_x2ypc7dltpgrrr"
+    },
+    {
+      "page": "public-page-05.html",
+      "title": "大模型产品评测实习生",
+      "organization": "Kimi（月之暗面）",
+      "employment_type": [
+        "INTERN"
+      ],
+      "location": "北京",
+      "datePosted": "2026-12-03",
+      "has_salary": false,
+      "description_chars": 881,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/agent_wt586pnltpgrqw"
+    },
+    {
+      "page": "public-page-06.html",
+      "title": "大模型算法实习生（Agent / Self-Evolution / RL方向）",
+      "organization": "滴滴",
+      "employment_type": [
+        "INTERN"
+      ],
+      "location": "北京",
+      "datePosted": "2026-12-02",
+      "has_salary": false,
+      "description_chars": 445,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/agent_3x09f8xetpegjv"
+    },
+    {
+      "page": "public-page-07.html",
+      "title": "Research Intern（大模型 / AI搜索）",
+      "organization": "微软",
+      "employment_type": [
+        "INTERN"
+      ],
+      "location": "北京 / 苏州 / 远程",
+      "datePosted": "2026-12-02",
+      "has_salary": false,
+      "description_chars": 566,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "jobLocationType",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/agent_e6w07hdotpeger"
+    },
+    {
+      "page": "public-page-08.html",
+      "title": "Agent算法实习生（RSI方向）",
+      "organization": "淘天",
+      "employment_type": [
+        "INTERN"
+      ],
+      "location": "杭州",
+      "datePosted": "2026-12-02",
+      "has_salary": false,
+      "description_chars": 394,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/agent_qk82qrymtpegcf"
+    },
+    {
+      "page": "public-page-08.html",
+      "title": "Agent算法实习生（Deep Research / GEO方向）",
+      "organization": "淘天",
+      "employment_type": [
+        "INTERN"
+      ],
+      "location": "杭州",
+      "datePosted": "2026-12-02",
+      "has_salary": false,
+      "description_chars": 390,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/agent_qk82qrymtpegcf"
+    },
+    {
+      "page": "public-page-09.html",
+      "title": "Infra实习生（校招）",
+      "organization": "Sand.ai",
+      "employment_type": [
+        "INTERN"
+      ],
+      "location": "北京 / 上海",
+      "datePosted": "2026-12-02",
+      "has_salary": false,
+      "description_chars": 408,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/agent_q09bfwqntpeg9d"
+    },
+    {
+      "page": "public-page-09.html",
+      "title": "内容创意实习生（AIGC方向）",
+      "organization": "Sand.ai",
+      "employment_type": [
+        "INTERN"
+      ],
+      "location": "北京 / 上海",
+      "datePosted": "2026-12-02",
+      "has_salary": false,
+      "description_chars": 435,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/agent_q09bfwqntpeg9d"
+    },
+    {
+      "page": "public-page-09.html",
+      "title": "AI产品经理实习生（客诉方向）",
+      "organization": "Sand.ai",
+      "employment_type": [
+        "INTERN"
+      ],
+      "location": "北京 / 上海",
+      "datePosted": "2026-12-02",
+      "has_salary": false,
+      "description_chars": 448,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/agent_q09bfwqntpeg9d"
+    },
+    {
+      "page": "public-page-09.html",
+      "title": "AI产品实习生（创新视频Agent方向）",
+      "organization": "Sand.ai",
+      "employment_type": [
+        "INTERN"
+      ],
+      "location": "北京 / 上海",
+      "datePosted": "2026-12-02",
+      "has_salary": false,
+      "description_chars": 423,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/agent_q09bfwqntpeg9d"
+    },
+    {
+      "page": "public-page-09.html",
+      "title": "多模态模型运营实习生（数据运营）",
+      "organization": "Sand.ai",
+      "employment_type": [
+        "INTERN"
+      ],
+      "location": "北京 / 上海",
+      "datePosted": "2026-12-02",
+      "has_salary": false,
+      "description_chars": 395,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/agent_q09bfwqntpeg9d"
+    },
+    {
+      "page": "public-page-09.html",
+      "title": "多模态模型训练数据实习生",
+      "organization": "Sand.ai",
+      "employment_type": [
+        "INTERN"
+      ],
+      "location": "北京 / 上海",
+      "datePosted": "2026-12-02",
+      "has_salary": false,
+      "description_chars": 449,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/agent_q09bfwqntpeg9d"
+    },
+    {
+      "page": "public-page-09.html",
+      "title": "品牌设计实习生",
+      "organization": "Sand.ai",
+      "employment_type": [
+        "INTERN"
+      ],
+      "location": "北京 / 上海",
+      "datePosted": "2026-12-02",
+      "has_salary": false,
+      "description_chars": 429,
+      "json_ld_fields": [
+        "@type",
+        "datePosted",
+        "description",
+        "employmentType",
+        "hiringOrganization",
+        "jobLocation",
+        "title",
+        "url"
+      ],
+      "page_url": "https://offerdao.ai/j/agent_q09bfwqntpeg9d"
+    }
+  ]
+}

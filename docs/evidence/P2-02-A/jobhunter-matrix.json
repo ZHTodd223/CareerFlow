@@ -1,0 +1,2478 @@
+{
+  "collected_at": "2026-12-15T22:26:12+0800",
+  "queries": [
+    {
+      "source": "kuaishou",
+      "term": "Java",
+      "url": "https://campus.kuaishou.cn/recruit/campus/e/api/v1/open/positions/simple",
+      "http_status": 200,
+      "elapsed_seconds": 0.64,
+      "content_type": "application/json",
+      "reported_total": 5,
+      "returned": 5,
+      "raw_nature_counts": {
+        "fulltime": 2,
+        "intern": 3
+      },
+      "raw_type_field": "positionNatureCode",
+      "records": [
+        {
+          "title": "【快Star实习】大模型Data Infra工程师-C++/Java",
+          "raw_nature": "intern",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-03-10 18:00:47",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/0e486d8041994e6693265a70b886977b",
+          "mentions_term": true,
+          "title_has_intern_word": true,
+          "title_has_dev_word": true,
+          "structured_intern": true
+        },
+        {
+          "title": "【留用实习】安全工程师-Java开发方向",
+          "raw_nature": "intern",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-03-06 20:21:50",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/f5e96aabbdce421c949c2f4d52aae532",
+          "mentions_term": true,
+          "title_has_intern_word": true,
+          "title_has_dev_word": true,
+          "structured_intern": true
+        },
+        {
+          "title": "【留用实习】Java开发工程师",
+          "raw_nature": "intern",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-03-06 20:21:50",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/018d6030cc6444fd9c0b2a327bcbc6bb",
+          "mentions_term": true,
+          "title_has_intern_word": true,
+          "title_has_dev_word": true,
+          "structured_intern": true
+        },
+        {
+          "title": "Java开发工程师",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-08-09 17:59:47",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/0bbb7f5f711d432da213b877d4e8c3a6",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "Java开发工程师",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2025-07-11 10:58:43",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/3b2f676660184c50b680ac26cbbd45b6",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        }
+      ],
+      "structured_intern_count": 3,
+      "structured_intern_relevant_count": 3,
+      "structured_intern_cities": [
+        "北京"
+      ],
+      "target_city_structured_intern_counts": {
+        "成都": 0,
+        "重庆": 0
+      },
+      "sample_titles": [
+        "【快Star实习】大模型Data Infra工程师-C++/Java",
+        "【留用实习】安全工程师-Java开发方向",
+        "【留用实习】Java开发工程师",
+        "Java开发工程师",
+        "Java开发工程师"
+      ]
+    },
+    {
+      "source": "kuaishou",
+      "term": "Agent",
+      "url": "https://campus.kuaishou.cn/recruit/campus/e/api/v1/open/positions/simple",
+      "http_status": 200,
+      "elapsed_seconds": 0.69,
+      "content_type": "application/json",
+      "reported_total": 19,
+      "returned": 19,
+      "raw_nature_counts": {
+        "fulltime": 17,
+        "intern": 2
+      },
+      "raw_type_field": "positionNatureCode",
+      "records": [
+        {
+          "title": "AI Agent产品设计工程师-PDE",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-08-14 11:42:25",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/a187235cdd9f4a32bbc952f540fd32a3",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "【留用实习】AI Agent产品经理",
+          "raw_nature": "intern",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-03-06 20:21:50",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/6dc8236b17ef4caaa9b9af9d0156ef4d",
+          "mentions_term": true,
+          "title_has_intern_word": true,
+          "title_has_dev_word": false,
+          "structured_intern": true
+        },
+        {
+          "title": "AI Agent 全栈工程师-音视频方向",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-08-09 17:59:47",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/7746933f8afa43bb9708bc47f621ae3d",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "AI Agent算法工程师-智能创作",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京",
+            "杭州"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-08-11 15:15:21",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/36948d2684954b3f97cad9296fc6ccef",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "【留用实习】AI测试Agent开发工程师",
+          "raw_nature": "intern",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-06-08 15:18:08",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/b74750a420f640188877543b8331e4f7",
+          "mentions_term": true,
+          "title_has_intern_word": true,
+          "title_has_dev_word": true,
+          "structured_intern": true
+        },
+        {
+          "title": "【快Star】AI Agent大模型算法工程师",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-05-26 00:49:40",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/212d9782d6314d1ba170511ca5e8e78b",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "智能Agent开发工程师-安全方向",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-08-19 18:00:27",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/e177bb46d2004d3999d788ef2e172f5b",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "大模型 AI Agent 开发工程师",
+          "raw_nature": "fulltime",
+          "cities": [
+            "杭州",
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-08-09 17:59:47",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/029b10e68bec40d190d0379d40223c5f",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "【快Star】Data Agent研发工程师",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-05-26 23:05:14",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/d30d1acd84a84251811134eb72139c33",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "Agent研发工程师-基础设施方向",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-09-24 09:25:35",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/6259412d2a914930b92e6e68fdc2a24f",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "【快Star】Agent智能创作算法研究员-【可灵AI】",
+          "raw_nature": "fulltime",
+          "cities": [
+            "深圳",
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-05-25 20:13:24",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/c816e25af44140d89ff96919871187b3",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "AI Agent 产品经理",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-08-09 18:03:16",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/496a71064a2a4cc29b5f7c227c3350ec",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "【快Star】游戏广告Agent算法工程师",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-05-26 00:43:24",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/1ac5a1ad428441e489864cd0af57bcff",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "【快Star】广告Agent算法工程师",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-05-26 00:35:56",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/55c0c05d542e449da93f734da23627aa",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "【快Star】安全工程师-安全攻防Agentic AI方向",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-07-02 11:00:26",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/d209ff95796440028c36fcbbe74e8cf5",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "AI Agent 全栈工程师-Agent 应用研发方向",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-08-17 10:53:03",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/0f93d69bcf1143aaaaff2f6de0a769ec",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "【快Star】AI Agent算法专家-智能创作-【可灵AI专项】",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-07-16 14:53:29",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/1dddaaacbd73462d810e0b69a5ff2e75",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "【快Star】大模型Agent算法工程师-短视频推荐方向",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2026-07-14 20:16:40",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/e99c476084fc41d3bb4401584f546c3d",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "AI Agent 产品经理",
+          "raw_nature": "fulltime",
+          "cities": [
+            "北京"
+          ],
+          "recruit_project": "schoolr",
+          "release_time": "2025-12-26 19:12:58",
+          "url": "https://campus.kuaishou.cn/recruit/campus/e/#/campus/job-info/2c8efbae1e1e4d6989b0a134e84ebdfc",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        }
+      ],
+      "structured_intern_count": 2,
+      "structured_intern_relevant_count": 1,
+      "structured_intern_cities": [
+        "北京"
+      ],
+      "target_city_structured_intern_counts": {
+        "成都": 0,
+        "重庆": 0
+      },
+      "sample_titles": [
+        "AI Agent产品设计工程师-PDE",
+        "【留用实习】AI Agent产品经理",
+        "AI Agent 全栈工程师-音视频方向",
+        "AI Agent算法工程师-智能创作",
+        "【留用实习】AI测试Agent开发工程师",
+        "【快Star】AI Agent大模型算法工程师",
+        "智能Agent开发工程师-安全方向",
+        "大模型 AI Agent 开发工程师"
+      ]
+    },
+    {
+      "source": "kuaishou",
+      "term": "Python",
+      "url": "https://campus.kuaishou.cn/recruit/campus/e/api/v1/open/positions/simple",
+      "http_status": 200,
+      "elapsed_seconds": 0.397,
+      "content_type": "application/json",
+      "reported_total": 0,
+      "returned": 0,
+      "raw_nature_counts": {},
+      "raw_type_field": "positionNatureCode",
+      "records": [],
+      "structured_intern_count": 0,
+      "structured_intern_relevant_count": 0,
+      "structured_intern_cities": [],
+      "target_city_structured_intern_counts": {
+        "成都": 0,
+        "重庆": 0
+      },
+      "sample_titles": []
+    },
+    {
+      "source": "tencent",
+      "term": "Java",
+      "url": "https://join.qq.com/api/v1/position/searchPosition",
+      "http_status": 200,
+      "elapsed_seconds": 0.229,
+      "content_type": "application/json;charset=UTF-8",
+      "reported_total": null,
+      "returned": 20,
+      "raw_label_counts": {
+        "应届实习": 3,
+        "应届毕业生": 17
+      },
+      "raw_type_field": "recruitLabelName",
+      "records": [
+        {
+          "title": "技术研究-基础架构方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22479",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "后台开发",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州",
+            "成都",
+            "杭州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22433",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "移动客户端开发",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "广州",
+            "成都"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22434",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "算法-机器学习方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州",
+            "成都"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22435",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "算法-多媒体处理方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22445",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "算法-自然语言处理方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22447",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "算法-数据科学方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州",
+            "成都"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22448",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "算法-推荐算法方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22467",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "测试开发",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州",
+            "成都"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22476",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "运营开发",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22477",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "数据工程",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22480",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "AI安全技术工程师",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22481",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "算法-计算机图形学方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22494",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "算法-其他方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22503",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "SRE",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22517",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "技术运营",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22521",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "财经线培训生-AI应用开发",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22537",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "后台开发",
+          "raw_label": "应届实习",
+          "raw_project": "应届实习",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州",
+            "成都",
+            "杭州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/21417",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": true
+        },
+        {
+          "title": "算法-自然语言处理方向",
+          "raw_label": "应届实习",
+          "raw_project": "应届实习",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州",
+            "成都"
+          ],
+          "url": "https://join.qq.com/post.html?query=/21418",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": true
+        },
+        {
+          "title": "测试开发",
+          "raw_label": "应届实习",
+          "raw_project": "应届实习",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "成都"
+          ],
+          "url": "https://join.qq.com/post.html?query=/21438",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": true
+        }
+      ],
+      "structured_intern_count": 3,
+      "structured_intern_relevant_count": 0,
+      "structured_intern_cities": [
+        "上海",
+        "北京",
+        "广州",
+        "成都",
+        "杭州",
+        "深圳总部"
+      ],
+      "target_city_structured_intern_counts": {
+        "成都": 3,
+        "重庆": 0
+      },
+      "sample_titles": [
+        "技术研究-基础架构方向",
+        "后台开发",
+        "移动客户端开发",
+        "算法-机器学习方向",
+        "算法-多媒体处理方向",
+        "算法-自然语言处理方向",
+        "算法-数据科学方向",
+        "算法-推荐算法方向"
+      ]
+    },
+    {
+      "source": "tencent",
+      "term": "Agent",
+      "url": "https://join.qq.com/api/v1/position/searchPosition",
+      "http_status": 200,
+      "elapsed_seconds": 0.228,
+      "content_type": "application/json;charset=UTF-8",
+      "reported_total": null,
+      "returned": 20,
+      "raw_label_counts": {
+        "应届实习": 1,
+        "应届毕业生": 1,
+        "应届毕业生 青云计划": 18
+      },
+      "raw_type_field": "recruitLabelName",
+      "records": [
+        {
+          "title": "Agent开发工程师",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州",
+            "成都"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22441",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "Agent开发工程师",
+          "raw_label": "应届实习",
+          "raw_project": "应届实习",
+          "cities": [
+            "深圳总部",
+            "杭州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22748",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": true
+        },
+        {
+          "title": "腾讯营销—基于大模型Agent的腾讯电商广告推荐研究",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "上海"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22025",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "腾讯营销—多模态大模型与强化学习驱动的广告投放Agent",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "上海"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22026",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "混元多模态-全模态Agentic Model研究",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "北京"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22056",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "游戏AI-面向UGC游戏的Vibe Gaming Agent",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "深圳总部"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22096",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "游戏AI-基于多模态大语言模型的游戏Agent：感知、决策与交流一体化研究",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "深圳总部"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22097",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "游戏AI-Agentic AI在游戏场景的探索：感知，推理，决策",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "深圳总部"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22098",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "混元基座模型-Agent前沿评测研究",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "北京"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22129",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "WXG-WeLM Agentic 系统",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "北京"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22150",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "微信-WeLM多模态大模型Agentic RL研究",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "上海"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22153",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "微信-有价值信息主动挖掘和梳理的Agent技术研究",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "深圳总部"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22154",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "微信小游戏-多模态交互式 GUI Agent 研究",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "深圳总部"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22178",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "微信小游戏-基于游戏研发管线的Agentic Coding 研究",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "深圳总部"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22179",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "微信小程序Agent-基于大语言模型的小程序功能组件（Skill）生成式编译技术研究",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "北京"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22182",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "微信小微-基于微信复杂生态的Agentic后训练研究",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "北京"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22268",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "腾讯营销—大规模语义理解的 agent  数据和知识问答",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "深圳总部"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22286",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "腾讯营销—基于Agentic AI的自主进化广告审核专家Agent构建",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "深圳总部"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22287",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "混元基座模型-Agent评测方法与评测体系研究",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "北京"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22325",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "混元基座模型-多模态Agent评测研究",
+          "raw_label": "应届毕业生 青云计划",
+          "raw_project": "青云计划-应届生",
+          "cities": [
+            "北京"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22326",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        }
+      ],
+      "structured_intern_count": 1,
+      "structured_intern_relevant_count": 1,
+      "structured_intern_cities": [
+        "杭州",
+        "深圳总部"
+      ],
+      "target_city_structured_intern_counts": {
+        "成都": 0,
+        "重庆": 0
+      },
+      "sample_titles": [
+        "Agent开发工程师",
+        "Agent开发工程师",
+        "腾讯营销—基于大模型Agent的腾讯电商广告推荐研究",
+        "腾讯营销—多模态大模型与强化学习驱动的广告投放Agent",
+        "混元多模态-全模态Agentic Model研究",
+        "游戏AI-面向UGC游戏的Vibe Gaming Agent",
+        "游戏AI-基于多模态大语言模型的游戏Agent：感知、决策与交流一体化研究",
+        "游戏AI-Agentic AI在游戏场景的探索：感知，推理，决策"
+      ]
+    },
+    {
+      "source": "tencent",
+      "term": "Python",
+      "url": "https://join.qq.com/api/v1/position/searchPosition",
+      "http_status": 200,
+      "elapsed_seconds": 0.251,
+      "content_type": "application/json;charset=UTF-8",
+      "reported_total": null,
+      "returned": 20,
+      "raw_label_counts": {
+        "应届毕业生": 20
+      },
+      "raw_type_field": "recruitLabelName",
+      "records": [
+        {
+          "title": "Agent开发工程师",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州",
+            "成都"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22441",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "AI算法工程",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22443",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "技术研究-基础架构方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22479",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "后台开发",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州",
+            "成都",
+            "杭州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22433",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "算法-机器学习方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州",
+            "成都"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22435",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "算法-多媒体处理方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22445",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "算法-多模态方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22446",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "算法-自然语言处理方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22447",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "算法-数据科学方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州",
+            "成都"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22448",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "前端开发",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "成都"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22454",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "算法-推荐算法方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22467",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "算法-计算机视觉方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22471",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "AI安全技术工程师（风控算法）",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22475",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "测试开发",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州",
+            "成都"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22476",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "运营开发",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22477",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "数据工程",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22480",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "AI安全技术工程师",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京",
+            "上海",
+            "广州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22481",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "技术美术（多方向）",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "上海"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22490",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "技术美术（AI方向）",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "上海",
+            "杭州"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22492",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "算法-计算机图形学方向",
+          "raw_label": "应届毕业生",
+          "raw_project": "应届毕业生",
+          "cities": [
+            "深圳总部",
+            "北京"
+          ],
+          "url": "https://join.qq.com/post.html?query=/22494",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        }
+      ],
+      "structured_intern_count": 0,
+      "structured_intern_relevant_count": 0,
+      "structured_intern_cities": [],
+      "target_city_structured_intern_counts": {
+        "成都": 0,
+        "重庆": 0
+      },
+      "sample_titles": [
+        "Agent开发工程师",
+        "AI算法工程",
+        "技术研究-基础架构方向",
+        "后台开发",
+        "算法-机器学习方向",
+        "算法-多媒体处理方向",
+        "算法-多模态方向",
+        "算法-自然语言处理方向"
+      ]
+    },
+    {
+      "source": "meituan",
+      "term": "Java",
+      "url": "https://zhaopin.meituan.com/api/official/job/getJobList",
+      "http_status": 200,
+      "elapsed_seconds": 0.364,
+      "content_type": "application/json",
+      "reported_total": null,
+      "returned": 20,
+      "raw_jobtype_counts": {
+        "3": 20
+      },
+      "raw_type_field": "jobType (numeric; no explicit intern flag)",
+      "raw_jd_available": {
+        "duty": 20,
+        "requirement": 20
+      },
+      "records": [
+        {
+          "title": "骑行营销Java工程师",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4893567050",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "商家客户平台-java工程师",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/3300336612",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "Keeta技术-营销优惠促销Java工程师",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4838215208",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "Keeta技术-商家营销Java工程师",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4452957430",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "Keeta技术-Java工程师（骑手配送方向）",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/3495365347",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "点评技术-算法平台研发工程师（Java）",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市",
+            "上海市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4896603909",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "Keeta技术-Java高级工程师（运力供给方向）",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/3510247992",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "交易系统平台-营销应用与工具中心-java工程师",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市",
+            "成都市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/3529415963",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "Java 后端开发工程师（治理平台 / AI 应用方向）",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4901046437",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "交易系统平台-商品中心-AI Agent研发工程师/Java研发",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4654037825",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "交易系统平台部-营销优惠促销-高级Java工程师",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4237887105",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "履约技术-Java高级工程师（AI Agent开发 & AI Coding方向）",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4403550878",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "数据通道-高级Java开发工程师",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市",
+            "上海市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4839084480",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "交易系统平台部-结算方向-Java开发工程师",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4846533660",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "Keeta技术-Java高级开发工程师（用户交易方向）",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/3554502969",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "CLC核心交易系统-高级Java工程师/技术专家（稳定性方向）",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市",
+            "上海市",
+            "成都市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/3810768693",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "Keeta技术 - 高级Java开发工程师(智能客服方向)",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "深圳市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/3524445451",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "Keeta技术-高级Java开发工程师（开放平台方向）",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "深圳市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4940166151",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "资深Java开发工程师（作者研发方向）-点评技术部",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "上海市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4800099795",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "高级Java开发工程师（作者研发方向）-点评技术部",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "上海市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4767371442",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        }
+      ],
+      "structured_intern_count": 0,
+      "structured_intern_relevant_count": 0,
+      "structured_intern_cities": [],
+      "target_city_structured_intern_counts": {
+        "成都": 0,
+        "重庆": 0
+      },
+      "sample_titles": [
+        "骑行营销Java工程师",
+        "商家客户平台-java工程师",
+        "Keeta技术-营销优惠促销Java工程师",
+        "Keeta技术-商家营销Java工程师",
+        "Keeta技术-Java工程师（骑手配送方向）",
+        "点评技术-算法平台研发工程师（Java）",
+        "Keeta技术-Java高级工程师（运力供给方向）",
+        "交易系统平台-营销应用与工具中心-java工程师"
+      ]
+    },
+    {
+      "source": "meituan",
+      "term": "Agent",
+      "url": "https://zhaopin.meituan.com/api/official/job/getJobList",
+      "http_status": 200,
+      "elapsed_seconds": 0.348,
+      "content_type": "application/json",
+      "reported_total": null,
+      "returned": 20,
+      "raw_jobtype_counts": {
+        "3": 20
+      },
+      "raw_type_field": "jobType (numeric; no explicit intern flag)",
+      "raw_jd_available": {
+        "duty": 20,
+        "requirement": 20
+      },
+      "records": [
+        {
+          "title": "Agent评测专家",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市",
+            "上海市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4943066155",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "AI Agent 工程师（Agent Harness 方向）",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "上海市",
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4933015251",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "AI Agent工程师",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市",
+            "上海市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/3424768905",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "Work Agent 开发",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4856416743",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "AI高阶工程-Agent",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市",
+            "上海市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/3381072437",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "到餐-全栈 Agent Builder",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/2917570547",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "Agent Harness 工程师",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4654932817",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "履约技术-AI Agent算法工程师（运营Agent方向）",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市",
+            "上海市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4776469194",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "AI Agent 产品经理",
+          "raw_jobtype": "3",
+          "family": "产品类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4780465156",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "下沉市场-Agent产品运营",
+          "raw_jobtype": "3",
+          "family": "运营类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4929885455",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "AI Agent工程师",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4776684156",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "Agent产品经理",
+          "raw_jobtype": "3",
+          "family": "产品类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4864951419",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "Agent评测负责人",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4981989837",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "AI Agent 销售专家",
+          "raw_jobtype": "3",
+          "family": "销售、客服与支持类",
+          "cities": [
+            "北京市",
+            "上海市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4687129291",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "AI Agent 产品经理",
+          "raw_jobtype": "3",
+          "family": "产品类",
+          "cities": [
+            "北京市",
+            "上海市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4613923553",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "Agent 评测产品经理",
+          "raw_jobtype": "3",
+          "family": "产品类",
+          "cities": [
+            "北京市",
+            "上海市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4777203989",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "下沉技术-Agent工程开发",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "成都市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4893025985",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "履约技术-Agent工程开发",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4767045690",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "Agent 应用工程/专家",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4494578679",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "Agent 可靠性技术专家",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市",
+            "上海市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4831038591",
+          "mentions_term": true,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        }
+      ],
+      "structured_intern_count": 0,
+      "structured_intern_relevant_count": 0,
+      "structured_intern_cities": [],
+      "target_city_structured_intern_counts": {
+        "成都": 0,
+        "重庆": 0
+      },
+      "sample_titles": [
+        "Agent评测专家",
+        "AI Agent 工程师（Agent Harness 方向）",
+        "AI Agent工程师",
+        "Work Agent 开发",
+        "AI高阶工程-Agent",
+        "到餐-全栈 Agent Builder",
+        "Agent Harness 工程师",
+        "履约技术-AI Agent算法工程师（运营Agent方向）"
+      ]
+    },
+    {
+      "source": "meituan",
+      "term": "Python",
+      "url": "https://zhaopin.meituan.com/api/official/job/getJobList",
+      "http_status": 200,
+      "elapsed_seconds": 0.324,
+      "content_type": "application/json",
+      "reported_total": null,
+      "returned": 20,
+      "raw_jobtype_counts": {
+        "3": 20
+      },
+      "raw_type_field": "jobType (numeric; no explicit intern flag)",
+      "raw_jd_available": {
+        "duty": 20,
+        "requirement": 20
+      },
+      "records": [
+        {
+          "title": "硬件采购岗",
+          "raw_jobtype": "3",
+          "family": "零售类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4893015716",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "体验优化专家",
+          "raw_jobtype": "3",
+          "family": "运营类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4925134385",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "商品分析策略",
+          "raw_jobtype": "3",
+          "family": "商业分析类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4371014567",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "物流仓储规划岗",
+          "raw_jobtype": "3",
+          "family": "零售类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4427806108",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "医药搜索策略产品",
+          "raw_jobtype": "3",
+          "family": "产品类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4878557043",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "工程成本管理BP",
+          "raw_jobtype": "3",
+          "family": "职能类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4959533588",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "法务AI应用专家",
+          "raw_jobtype": "3",
+          "family": "职能类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4369687348",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "绩效管理及经营分析",
+          "raw_jobtype": "3",
+          "family": "运营类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4933949861",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "大众点评-Agent 开发工程师",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市",
+            "上海市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4766169899",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "小象超市-合作商考核管理专家",
+          "raw_jobtype": "3",
+          "family": "零售类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4293712339",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "采购品类经理（BPO及专业服务方向）",
+          "raw_jobtype": "3",
+          "family": "零售类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4762666360",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "到餐-高级开发工程师/全栈开发专家（AI Agent 方向）",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/3856733592",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "骑行硬件-电气部件测试工程师",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市",
+            "深圳市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4720236768",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "无人车业务部-技术运营QA资深专家",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市",
+            "深圳市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4263331409",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "点评技术-搜推数据引擎开发工程师",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市",
+            "上海市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4950457675",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        },
+        {
+          "title": "自动驾驶数据闭环产品经理",
+          "raw_jobtype": "3",
+          "family": "产品类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4995251416",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "商业分析（经营分析方向）",
+          "raw_jobtype": "3",
+          "family": "商业分析类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4394325248",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "平台商品选购运营专家",
+          "raw_jobtype": "3",
+          "family": "运营类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/3314450255",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "Commercial Strategy & Performance Manager",
+          "raw_jobtype": "3",
+          "family": "商业分析类",
+          "cities": [
+            "迪拜"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4807854889",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": false,
+          "structured_intern": false
+        },
+        {
+          "title": "骑行-数据开发工程师",
+          "raw_jobtype": "3",
+          "family": "技术类",
+          "cities": [
+            "北京市"
+          ],
+          "has_duty": true,
+          "has_requirement": true,
+          "url": "https://zhaopin.meituan.com/job-list/4885047275",
+          "mentions_term": false,
+          "title_has_intern_word": false,
+          "title_has_dev_word": true,
+          "structured_intern": false
+        }
+      ],
+      "structured_intern_count": 0,
+      "structured_intern_relevant_count": 0,
+      "structured_intern_cities": [],
+      "target_city_structured_intern_counts": {
+        "成都": 0,
+        "重庆": 0
+      },
+      "sample_titles": [
+        "硬件采购岗",
+        "体验优化专家",
+        "商品分析策略",
+        "物流仓储规划岗",
+        "医药搜索策略产品",
+        "工程成本管理BP",
+        "法务AI应用专家",
+        "绩效管理及经营分析"
+      ]
+    }
+  ]
+}

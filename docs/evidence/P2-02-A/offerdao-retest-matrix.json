@@ -1,0 +1,2694 @@
+{
+  "collected_at_local": "2026-12-16T10:11:23+0800",
+  "endpoint": "https://offerdao.ai/api/v1/postings/search",
+  "query_method": "q=role phrase AND match across job fields; employment_type=实习; location=city or omitted; full pagination using server-reported limit and offset",
+  "queries": [
+    {
+      "label": "matrix-java_backend-成都",
+      "filters": {
+        "q": "Java 后端",
+        "employment_type": "实习",
+        "location": "成都"
+      },
+      "status": "ok",
+      "complete": true,
+      "reported_total": 0,
+      "returned": 0,
+      "unique_posting_ids": 0,
+      "duplicate_ids": [],
+      "duplicate_org_role_date_location_groups": 0,
+      "request_count": 1,
+      "page_audit": [
+        {
+          "offset": 0,
+          "requested_limit": 30,
+          "returned_limit": 30,
+          "returned": 0,
+          "total": 0,
+          "elapsed_seconds": 1.996,
+          "remaining": null,
+          "first_id": null,
+          "last_id": null
+        }
+      ],
+      "counts": {
+        "returned_records": 0,
+        "top_level_explicit_intern": 0,
+        "multi_role_cards": 0,
+        "expanded_subpositions": 0,
+        "subpositions_with_intern": 0,
+        "top_level_other_types": {},
+        "top_level_only_intern": 0,
+        "top_level_mixed": 0,
+        "has_intro": 0,
+        "has_description": 0,
+        "has_requirements": 0,
+        "has_source_url": 0,
+        "has_contact_link": 0,
+        "has_any_contact_method": 0,
+        "has_contact_email": 0,
+        "has_contact_wechat": 0,
+        "has_contact_xiaohongshu": 0,
+        "has_referral_code": 0,
+        "has_salary_field": 0,
+        "salary_word_in_text": 0,
+        "empty_location": 0,
+        "review_status": {},
+        "valid_period": {},
+        "published_at_missing": 0,
+        "published_at_present": 0,
+        "positions_malformed": 0,
+        "description_min_max": [
+          null,
+          null
+        ],
+        "requirements_min_max": [
+          null,
+          null
+        ],
+        "empty_requirements": 0,
+        "salary_word_sample_ids": [],
+        "degree_cue_counts": {}
+      },
+      "term": "Java 后端",
+      "city": "成都",
+      "term_key": "java_backend",
+      "title_related_count": 0,
+      "title_related_ids": [],
+      "top_role_samples": [],
+      "all_titles_short": []
+    },
+    {
+      "label": "matrix-java_backend-重庆",
+      "filters": {
+        "q": "Java 后端",
+        "employment_type": "实习",
+        "location": "重庆"
+      },
+      "status": "ok",
+      "complete": true,
+      "reported_total": 0,
+      "returned": 0,
+      "unique_posting_ids": 0,
+      "duplicate_ids": [],
+      "duplicate_org_role_date_location_groups": 0,
+      "request_count": 1,
+      "page_audit": [
+        {
+          "offset": 0,
+          "requested_limit": 30,
+          "returned_limit": 30,
+          "returned": 0,
+          "total": 0,
+          "elapsed_seconds": 1.284,
+          "remaining": null,
+          "first_id": null,
+          "last_id": null
+        }
+      ],
+      "counts": {
+        "returned_records": 0,
+        "top_level_explicit_intern": 0,
+        "multi_role_cards": 0,
+        "expanded_subpositions": 0,
+        "subpositions_with_intern": 0,
+        "top_level_other_types": {},
+        "top_level_only_intern": 0,
+        "top_level_mixed": 0,
+        "has_intro": 0,
+        "has_description": 0,
+        "has_requirements": 0,
+        "has_source_url": 0,
+        "has_contact_link": 0,
+        "has_any_contact_method": 0,
+        "has_contact_email": 0,
+        "has_contact_wechat": 0,
+        "has_contact_xiaohongshu": 0,
+        "has_referral_code": 0,
+        "has_salary_field": 0,
+        "salary_word_in_text": 0,
+        "empty_location": 0,
+        "review_status": {},
+        "valid_period": {},
+        "published_at_missing": 0,
+        "published_at_present": 0,
+        "positions_malformed": 0,
+        "description_min_max": [
+          null,
+          null
+        ],
+        "requirements_min_max": [
+          null,
+          null
+        ],
+        "empty_requirements": 0,
+        "salary_word_sample_ids": [],
+        "degree_cue_counts": {}
+      },
+      "term": "Java 后端",
+      "city": "重庆",
+      "term_key": "java_backend",
+      "title_related_count": 0,
+      "title_related_ids": [],
+      "top_role_samples": [],
+      "all_titles_short": []
+    },
+    {
+      "label": "matrix-java_backend-全国",
+      "filters": {
+        "q": "Java 后端",
+        "employment_type": "实习"
+      },
+      "status": "ok",
+      "complete": true,
+      "reported_total": 8,
+      "returned": 8,
+      "unique_posting_ids": 8,
+      "duplicate_ids": [],
+      "duplicate_org_role_date_location_groups": 0,
+      "request_count": 1,
+      "page_audit": [
+        {
+          "offset": 0,
+          "requested_limit": 30,
+          "returned_limit": 30,
+          "returned": 8,
+          "total": 8,
+          "elapsed_seconds": 1.983,
+          "remaining": null,
+          "first_id": "agent_k4pbaz0ttkq82q",
+          "last_id": "68aeeb4c000000001c005407"
+        }
+      ],
+      "counts": {
+        "returned_records": 8,
+        "top_level_explicit_intern": 8,
+        "multi_role_cards": 1,
+        "expanded_subpositions": 3,
+        "subpositions_with_intern": 3,
+        "top_level_other_types": {
+          "正式": 4
+        },
+        "top_level_only_intern": 4,
+        "top_level_mixed": 4,
+        "has_intro": 8,
+        "has_description": 8,
+        "has_requirements": 8,
+        "has_source_url": 4,
+        "has_contact_link": 0,
+        "has_any_contact_method": 8,
+        "has_contact_email": 8,
+        "has_contact_wechat": 0,
+        "has_contact_xiaohongshu": 2,
+        "has_referral_code": 0,
+        "has_salary_field": 0,
+        "salary_word_in_text": 2,
+        "empty_location": 0,
+        "review_status": {
+          "approved": 8
+        },
+        "valid_period": {
+          "None": 7,
+          "长期有效": 1
+        },
+        "published_at_missing": 0,
+        "published_at_present": 8,
+        "positions_malformed": 0,
+        "description_min_max": [
+          129,
+          579
+        ],
+        "requirements_min_max": [
+          121,
+          635
+        ],
+        "empty_requirements": 0,
+        "salary_word_sample_ids": [
+          "agent_w73f8ayeti0sq0",
+          "agent_ojs1zeb5tgztsu"
+        ],
+        "degree_cue_counts": {
+          "本科": 5
+        }
+      },
+      "published_at_min_max": [
+        "2025-09-11",
+        "2026-09-08"
+      ],
+      "published_age_days": {
+        "7": 8,
+        "30": 8,
+        "90": 8,
+        "180": 4,
+        "365": 1
+      },
+      "oldest_samples": [
+        {
+          "posting_id": "68aeeb4c000000001c005407",
+          "role": "AI Agent 产品负责人 / iOS & Android 开发工程师 / 海外 AI 内容运营（正式+实习）/ 后端研发实习生",
+          "organization": "Looki",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2025-09-11",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        },
+        {
+          "posting_id": "693fb0a0000000001b030c4f",
+          "role": "产品经理实习生 / AI 工程师 / 后端工程师",
+          "organization": "Unia AI",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-02-26",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        },
+        {
+          "posting_id": "6a0c26ab0000000035032048",
+          "role": "测开工程师实习生 / 硬件产品经理实习生 / 全栈工程师实习生",
+          "organization": "追觅 (Dreame)",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-05-19",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        },
+        {
+          "posting_id": "agent_b1n3tnc7tgri4x",
+          "role": "AI Native 产品工程师",
+          "organization": "AI 初创",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-06-17",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        },
+        {
+          "posting_id": "agent_ojs1zeb5tgztsu",
+          "role": "算法实习生",
+          "organization": "数灵科技 Digients Tech",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-06-22",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": false
+        }
+      ],
+      "newest_samples": [
+        {
+          "posting_id": "agent_k4pbaz0ttkq82q",
+          "role": "AI 产品工程师（实习）",
+          "organization": "ForthAI",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-09-08",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": false
+        },
+        {
+          "posting_id": "manual_vjc2rjpstj0p2j",
+          "role": "AI全栈开发工程师",
+          "organization": "猴子说话（武汉）科技有限公司",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-07-31",
+          "valid_period": "长期有效",
+          "has_contact_link": false,
+          "has_source_url": false
+        },
+        {
+          "posting_id": "agent_w73f8ayeti0sq0",
+          "role": "AI全栈开发实习生（Vibe Coding方向）",
+          "organization": "哈啰",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-07-16",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": false
+        },
+        {
+          "posting_id": "agent_ojs1zeb5tgztsu",
+          "role": "算法实习生",
+          "organization": "数灵科技 Digients Tech",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-06-22",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": false
+        },
+        {
+          "posting_id": "agent_b1n3tnc7tgri4x",
+          "role": "AI Native 产品工程师",
+          "organization": "AI 初创",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-06-17",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        }
+      ],
+      "representative_multirole_cards": [
+        {
+          "posting_id": "agent_ojs1zeb5tgztsu",
+          "role": "算法实习生",
+          "organization": "数灵科技 Digients Tech",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-06-22",
+          "location": "北京 · 上海 · 深圳 · / · 长沙",
+          "positions_count": 3,
+          "sub_role_and_types": [
+            [
+              "算法实习生",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "开发实习生",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "新媒体运营实习生",
+              [
+                "实习"
+              ]
+            ]
+          ]
+        }
+      ],
+      "term": "Java 后端",
+      "city": "全国",
+      "term_key": "java_backend",
+      "title_related_count": 0,
+      "title_related_ids": [],
+      "top_role_samples": [
+        {
+          "posting_id": "agent_k4pbaz0ttkq82q",
+          "organization": "ForthAI",
+          "role": "AI 产品工程师（实习）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "广州 / 远程",
+          "published_at": "2026-09-08",
+          "description_length": 504,
+          "requirements_length": 409,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "manual_vjc2rjpstj0p2j",
+          "organization": "猴子说话（武汉）科技有限公司",
+          "role": "AI全栈开发工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "武汉",
+          "published_at": "2026-07-31",
+          "description_length": 244,
+          "requirements_length": 284,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": "长期有效"
+        },
+        {
+          "posting_id": "agent_w73f8ayeti0sq0",
+          "organization": "哈啰",
+          "role": "AI全栈开发实习生（Vibe Coding方向）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "上海",
+          "published_at": "2026-07-16",
+          "description_length": 284,
+          "requirements_length": 340,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "agent_ojs1zeb5tgztsu",
+          "organization": "数灵科技 Digients Tech",
+          "role": "算法实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京 · 上海 · 深圳 · / · 长沙",
+          "published_at": "2026-06-22",
+          "description_length": 129,
+          "requirements_length": 121,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "agent_b1n3tnc7tgri4x",
+          "organization": "AI 初创",
+          "role": "AI Native 产品工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "珠海 · 北京",
+          "published_at": "2026-06-17",
+          "description_length": 226,
+          "requirements_length": 210,
+          "has_source_url": true,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "6a0c26ab0000000035032048",
+          "organization": "追觅 (Dreame)",
+          "role": "测开工程师实习生 / 硬件产品经理实习生 / 全栈工程师实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "苏州 / 深圳",
+          "published_at": "2026-05-19",
+          "description_length": 266,
+          "requirements_length": 214,
+          "has_source_url": true,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "693fb0a0000000001b030c4f",
+          "organization": "Unia AI",
+          "role": "产品经理实习生 / AI 工程师 / 后端工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "杭州 / 远程",
+          "published_at": "2026-02-26",
+          "description_length": 372,
+          "requirements_length": 560,
+          "has_source_url": true,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "68aeeb4c000000001c005407",
+          "organization": "Looki",
+          "role": "AI Agent 产品负责人 / iOS & Android 开发工程师 / 海外 AI 内容运营（正式+实习）/ 后端研发实习生",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2025-09-11",
+          "description_length": 579,
+          "requirements_length": 635,
+          "has_source_url": true,
+          "has_contact_link": false,
+          "valid_period": null
+        }
+      ],
+      "all_titles_short": [
+        "AI 产品工程师（实习）",
+        "AI全栈开发工程师",
+        "AI全栈开发实习生（Vibe Coding方向）",
+        "算法实习生",
+        "AI Native 产品工程师",
+        "测开工程师实习生 / 硬件产品经理实习生 / 全栈工程师实习生",
+        "产品经理实习生 / AI 工程师 / 后端工程师",
+        "AI Agent 产品负责人 / iOS & Android 开发工程师 / 海外 AI 内容运营（正式+实习）/ 后端研发实习生"
+      ]
+    },
+    {
+      "label": "matrix-ai_agent-成都",
+      "filters": {
+        "q": "AI Agent",
+        "employment_type": "实习",
+        "location": "成都"
+      },
+      "status": "ok",
+      "complete": true,
+      "reported_total": 2,
+      "returned": 2,
+      "unique_posting_ids": 2,
+      "duplicate_ids": [],
+      "duplicate_org_role_date_location_groups": 0,
+      "request_count": 1,
+      "page_audit": [
+        {
+          "offset": 0,
+          "requested_limit": 30,
+          "returned_limit": 30,
+          "returned": 2,
+          "total": 2,
+          "elapsed_seconds": 1.116,
+          "remaining": null,
+          "first_id": "agent_5qfvtxk9titm35",
+          "last_id": "agent_iisy7zvbtgpn48"
+        }
+      ],
+      "counts": {
+        "returned_records": 2,
+        "top_level_explicit_intern": 2,
+        "multi_role_cards": 0,
+        "expanded_subpositions": 0,
+        "subpositions_with_intern": 0,
+        "top_level_other_types": {},
+        "top_level_only_intern": 2,
+        "top_level_mixed": 0,
+        "has_intro": 2,
+        "has_description": 2,
+        "has_requirements": 2,
+        "has_source_url": 1,
+        "has_contact_link": 0,
+        "has_any_contact_method": 2,
+        "has_contact_email": 2,
+        "has_contact_wechat": 0,
+        "has_contact_xiaohongshu": 0,
+        "has_referral_code": 0,
+        "has_salary_field": 0,
+        "salary_word_in_text": 1,
+        "empty_location": 0,
+        "review_status": {
+          "approved": 2
+        },
+        "valid_period": {
+          "None": 2
+        },
+        "published_at_missing": 0,
+        "published_at_present": 2,
+        "positions_malformed": 0,
+        "description_min_max": [
+          153,
+          210
+        ],
+        "requirements_min_max": [
+          107,
+          479
+        ],
+        "empty_requirements": 0,
+        "salary_word_sample_ids": [
+          "agent_iisy7zvbtgpn48"
+        ],
+        "degree_cue_counts": {
+          "本科": 1,
+          "硕士": 2
+        }
+      },
+      "published_at_min_max": [
+        "2026-06-16",
+        "2026-07-27"
+      ],
+      "published_age_days": {
+        "7": 2,
+        "30": 2,
+        "90": 2,
+        "180": 1,
+        "365": 0
+      },
+      "oldest_samples": [
+        {
+          "posting_id": "agent_iisy7zvbtgpn48",
+          "role": "AI Practical/Creative Writing 数据实习生",
+          "organization": "月之暗面（Kimi）",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-06-16",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        },
+        {
+          "posting_id": "agent_5qfvtxk9titm35",
+          "role": "AI产品实习生",
+          "organization": "咪咕音乐",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-07-27",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": false
+        }
+      ],
+      "newest_samples": [
+        {
+          "posting_id": "agent_5qfvtxk9titm35",
+          "role": "AI产品实习生",
+          "organization": "咪咕音乐",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-07-27",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": false
+        },
+        {
+          "posting_id": "agent_iisy7zvbtgpn48",
+          "role": "AI Practical/Creative Writing 数据实习生",
+          "organization": "月之暗面（Kimi）",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-06-16",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        }
+      ],
+      "representative_multirole_cards": [],
+      "term": "AI Agent",
+      "city": "成都",
+      "term_key": "ai_agent",
+      "title_related_count": 0,
+      "title_related_ids": [],
+      "top_role_samples": [
+        {
+          "posting_id": "agent_5qfvtxk9titm35",
+          "organization": "咪咕音乐",
+          "role": "AI产品实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "成都",
+          "published_at": "2026-07-27",
+          "description_length": 153,
+          "requirements_length": 107,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "agent_iisy7zvbtgpn48",
+          "organization": "月之暗面（Kimi）",
+          "role": "AI Practical/Creative Writing 数据实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "成都",
+          "published_at": "2026-06-16",
+          "description_length": 210,
+          "requirements_length": 479,
+          "has_source_url": true,
+          "has_contact_link": false,
+          "valid_period": null
+        }
+      ],
+      "all_titles_short": [
+        "AI产品实习生",
+        "AI Practical/Creative Writing 数据实习生"
+      ]
+    },
+    {
+      "label": "matrix-ai_agent-重庆",
+      "filters": {
+        "q": "AI Agent",
+        "employment_type": "实习",
+        "location": "重庆"
+      },
+      "status": "ok",
+      "complete": true,
+      "reported_total": 0,
+      "returned": 0,
+      "unique_posting_ids": 0,
+      "duplicate_ids": [],
+      "duplicate_org_role_date_location_groups": 0,
+      "request_count": 1,
+      "page_audit": [
+        {
+          "offset": 0,
+          "requested_limit": 30,
+          "returned_limit": 30,
+          "returned": 0,
+          "total": 0,
+          "elapsed_seconds": 0.819,
+          "remaining": null,
+          "first_id": null,
+          "last_id": null
+        }
+      ],
+      "counts": {
+        "returned_records": 0,
+        "top_level_explicit_intern": 0,
+        "multi_role_cards": 0,
+        "expanded_subpositions": 0,
+        "subpositions_with_intern": 0,
+        "top_level_other_types": {},
+        "top_level_only_intern": 0,
+        "top_level_mixed": 0,
+        "has_intro": 0,
+        "has_description": 0,
+        "has_requirements": 0,
+        "has_source_url": 0,
+        "has_contact_link": 0,
+        "has_any_contact_method": 0,
+        "has_contact_email": 0,
+        "has_contact_wechat": 0,
+        "has_contact_xiaohongshu": 0,
+        "has_referral_code": 0,
+        "has_salary_field": 0,
+        "salary_word_in_text": 0,
+        "empty_location": 0,
+        "review_status": {},
+        "valid_period": {},
+        "published_at_missing": 0,
+        "published_at_present": 0,
+        "positions_malformed": 0,
+        "description_min_max": [
+          null,
+          null
+        ],
+        "requirements_min_max": [
+          null,
+          null
+        ],
+        "empty_requirements": 0,
+        "salary_word_sample_ids": [],
+        "degree_cue_counts": {}
+      },
+      "term": "AI Agent",
+      "city": "重庆",
+      "term_key": "ai_agent",
+      "title_related_count": 0,
+      "title_related_ids": [],
+      "top_role_samples": [],
+      "all_titles_short": []
+    },
+    {
+      "label": "matrix-ai_agent-全国",
+      "filters": {
+        "q": "AI Agent",
+        "employment_type": "实习"
+      },
+      "status": "ok",
+      "complete": true,
+      "reported_total": 193,
+      "returned": 193,
+      "unique_posting_ids": 193,
+      "duplicate_ids": [],
+      "duplicate_org_role_date_location_groups": 0,
+      "request_count": 7,
+      "page_audit": [
+        {
+          "offset": 0,
+          "requested_limit": 30,
+          "returned_limit": 30,
+          "returned": 30,
+          "total": 193,
+          "elapsed_seconds": 2.002,
+          "remaining": null,
+          "first_id": "agent_jwge6fdztq1ocd",
+          "last_id": "agent_aqs1xxyztnhwyt"
+        },
+        {
+          "offset": 30,
+          "returned": 30,
+          "returned_limit": 30,
+          "reported_offset": 30,
+          "total": 193,
+          "elapsed_seconds": 2.661,
+          "remaining": null,
+          "first_id": "agent_l4w4ks59tnhwmk",
+          "last_id": "agent_arnh84notjcdlr"
+        },
+        {
+          "offset": 60,
+          "returned": 30,
+          "returned_limit": 30,
+          "reported_offset": 60,
+          "total": 193,
+          "elapsed_seconds": 6.693,
+          "remaining": null,
+          "first_id": "agent_vr1l51iotkde7g",
+          "last_id": "agent_d93bnn62tizjur"
+        },
+        {
+          "offset": 90,
+          "returned": 30,
+          "returned_limit": 30,
+          "reported_offset": 90,
+          "total": 193,
+          "elapsed_seconds": 3.7,
+          "remaining": null,
+          "first_id": "agent_dqrx9u9utixzh0",
+          "last_id": "agent_kxd5bxbbthe524"
+        },
+        {
+          "offset": 120,
+          "returned": 30,
+          "returned_limit": 30,
+          "reported_offset": 120,
+          "total": 193,
+          "elapsed_seconds": 5.68,
+          "remaining": null,
+          "first_id": "agent_w6otb6pgthplve",
+          "last_id": "agent_iisy7zvbtgpn48"
+        },
+        {
+          "offset": 150,
+          "returned": 30,
+          "returned_limit": 30,
+          "reported_offset": 150,
+          "total": 193,
+          "elapsed_seconds": 2.92,
+          "remaining": null,
+          "first_id": "agent_tvdkm5gltgphc0",
+          "last_id": "6a030bdc0000000007021eca"
+        },
+        {
+          "offset": 180,
+          "returned": 13,
+          "returned_limit": 30,
+          "reported_offset": 180,
+          "total": 193,
+          "elapsed_seconds": 2.181,
+          "remaining": null,
+          "first_id": "6a02a2fc000000003700f766",
+          "last_id": "68aeeb4c000000001c005407"
+        }
+      ],
+      "counts": {
+        "returned_records": 193,
+        "top_level_explicit_intern": 193,
+        "multi_role_cards": 25,
+        "expanded_subpositions": 79,
+        "subpositions_with_intern": 70,
+        "top_level_other_types": {
+          "正式": 34,
+          "PhD": 1,
+          "社招": 3,
+          "校招": 3,
+          "兼职": 1
+        },
+        "top_level_only_intern": 154,
+        "top_level_mixed": 39,
+        "has_intro": 187,
+        "has_description": 192,
+        "has_requirements": 185,
+        "has_source_url": 46,
+        "has_contact_link": 14,
+        "has_any_contact_method": 193,
+        "has_contact_email": 187,
+        "has_contact_wechat": 8,
+        "has_contact_xiaohongshu": 32,
+        "has_referral_code": 2,
+        "has_salary_field": 0,
+        "salary_word_in_text": 41,
+        "empty_location": 2,
+        "review_status": {
+          "approved": 193
+        },
+        "valid_period": {
+          "None": 190,
+          "招满即止": 1,
+          "长期有效": 1,
+          "当月有效": 1
+        },
+        "published_at_missing": 0,
+        "published_at_present": 193,
+        "positions_malformed": 0,
+        "description_min_max": [
+          0,
+          2085
+        ],
+        "requirements_min_max": [
+          0,
+          771
+        ],
+        "empty_requirements": 8,
+        "salary_word_sample_ids": [
+          "agent_q09bfwqntpeg9d",
+          "manual_25ks38hytp3wsx",
+          "agent_0baulc22to81po",
+          "agent_biz4ffwyto2q1s",
+          "agent_piq01g55tnxno5",
+          "agent_20botw7ytnvri8",
+          "agent_e7qeox5dtmkqfu",
+          "agent_dncxq0emtml6ur",
+          "agent_et7y6z0btm46xt",
+          "agent_alcpfwk9tjx7li"
+        ],
+        "degree_cue_counts": {
+          "本科": 64,
+          "硕士": 55,
+          "博士": 27,
+          "大专": 1
+        }
+      },
+      "published_at_min_max": [
+        "2025-09-11",
+        "2026-12-15"
+      ],
+      "published_age_days": {
+        "7": 192,
+        "30": 183,
+        "90": 147,
+        "180": 46,
+        "365": 1
+      },
+      "oldest_samples": [
+        {
+          "posting_id": "68aeeb4c000000001c005407",
+          "role": "AI Agent 产品负责人 / iOS & Android 开发工程师 / 海外 AI 内容运营（正式+实习）/ 后端研发实习生",
+          "organization": "Looki",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2025-09-11",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        },
+        {
+          "posting_id": "695b9de0000000000b0108f6",
+          "role": "后端运维研发工程师 / 后端研发工程师 / 全栈研发工程师 / AI Agent 质量工程师 / 前端实习生 / 后端实习生 / 测试实习生",
+          "organization": "OiiOii",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-01-08",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        },
+        {
+          "posting_id": "6969cce50000000022008b4c",
+          "role": "社招 / 校招 / 实习生（GUI Agent / RL / Multimodal LLM 方向）",
+          "organization": "阿里巴巴 通义实验室 MAI-UI 团队",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-01-16",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        },
+        {
+          "posting_id": "693fb0a0000000001b030c4f",
+          "role": "产品经理实习生 / AI 工程师 / 后端工程师",
+          "organization": "Unia AI",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-02-26",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        },
+        {
+          "posting_id": "69aeefc9000000000d00b2f9",
+          "role": "Agent Dev Engineer / Senior Operations Expert / Senior Database Expert / Senior QA Engineer / Full-Stack Developer (Vibe Coding) / Market Research Analyst / Data Analyst Intern / SEO Content Growth Intern / Content Marketing & Growth / User Operations Specialist / Product Operations Expert, Monetization / Product Designer (UI) / Communication Designer / Video Creative Hacker / Community Manager / Agent X (实验性岗位)",
+          "organization": "flowith",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-03-10",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        }
+      ],
+      "newest_samples": [
+        {
+          "posting_id": "agent_jwge6fdztq1ocd",
+          "role": "AllSpark - AI Agent 算法工程师",
+          "organization": "小红书",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-12-15",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": false
+        },
+        {
+          "posting_id": "agent_wt586pnltpgrqw",
+          "role": "大模型产品评测实习生",
+          "organization": "Kimi（月之暗面）",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-12-03",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": false
+        },
+        {
+          "posting_id": "agent_3x09f8xetpegjv",
+          "role": "大模型算法实习生（Agent / Self-Evolution / RL方向）",
+          "organization": "滴滴",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-12-02",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": false
+        },
+        {
+          "posting_id": "agent_e6w07hdotpeger",
+          "role": "Research Intern（大模型 / AI搜索）",
+          "organization": "微软",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-12-02",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": false
+        },
+        {
+          "posting_id": "agent_qk82qrymtpegcf",
+          "role": "Agent算法实习生（RSI方向）",
+          "organization": "淘天",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-12-02",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": false
+        }
+      ],
+      "representative_multirole_cards": [
+        {
+          "posting_id": "agent_jwge6fdztq1ocd",
+          "role": "AllSpark - AI Agent 算法工程师",
+          "organization": "小红书",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-12-15",
+          "location": "北京 / 上海",
+          "positions_count": 2,
+          "sub_role_and_types": [
+            [
+              "AllSpark - AI Agent 算法工程师",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "AllSpark - 基础大模型算法专家",
+              [
+                "正式",
+                "实习"
+              ]
+            ]
+          ]
+        },
+        {
+          "posting_id": "agent_qk82qrymtpegcf",
+          "role": "Agent算法实习生（RSI方向）",
+          "organization": "淘天",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-12-02",
+          "location": "杭州",
+          "positions_count": 2,
+          "sub_role_and_types": [
+            [
+              "Agent算法实习生（RSI方向）",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "Agent算法实习生（Deep Research / GEO方向）",
+              [
+                "实习"
+              ]
+            ]
+          ]
+        },
+        {
+          "posting_id": "agent_q09bfwqntpeg9d",
+          "role": "Infra实习生（校招）",
+          "organization": "Sand.ai",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-12-02",
+          "location": "北京 / 上海",
+          "positions_count": 7,
+          "sub_role_and_types": [
+            [
+              "Infra实习生（校招）",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "内容创意实习生（AIGC方向）",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "AI产品经理实习生（客诉方向）",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "AI产品实习生（创新视频Agent方向）",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "多模态模型运营实习生（数据运营）",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "多模态模型训练数据实习生",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "品牌设计实习生",
+              [
+                "实习"
+              ]
+            ]
+          ]
+        },
+        {
+          "posting_id": "agent_69waqwqsto87bm",
+          "role": "AI for Science 博士实习生（科研 Agent 前沿研究）",
+          "organization": "MiniMax",
+          "employment_type": [
+            "实习",
+            "PhD"
+          ],
+          "published_at": "2026-11-09",
+          "location": "上海",
+          "positions_count": 2,
+          "sub_role_and_types": [
+            [
+              "AI for Science 博士实习生（科研 Agent 前沿研究）",
+              [
+                "实习",
+                "PhD"
+              ]
+            ],
+            [
+              "AI for Science 博士实习生（AI4S 评测体系构建）",
+              [
+                "实习",
+                "PhD"
+              ]
+            ]
+          ]
+        },
+        {
+          "posting_id": "agent_piq01g55tnxno5",
+          "role": "策略产品实习生",
+          "organization": "Maxgent",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-11-03",
+          "location": "北京 / 远程",
+          "positions_count": 2,
+          "sub_role_and_types": [
+            [
+              "策略产品实习生",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "Agent 产品实习生",
+              [
+                "实习"
+              ]
+            ]
+          ]
+        },
+        {
+          "posting_id": "manual_894hxg5qtkrroc",
+          "role": "视觉算法工程师",
+          "organization": "Romangic",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-09-03",
+          "location": "北京",
+          "positions_count": 2,
+          "sub_role_and_types": [
+            [
+              "视觉算法工程师",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "算法工程师（数据方向）",
+              [
+                "正式"
+              ]
+            ]
+          ]
+        },
+        {
+          "posting_id": "agent_p1f14i3otjyr66",
+          "role": "VLA 全栈研究员",
+          "organization": "XVI Robotics",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-08-18",
+          "location": "北京 / 上海",
+          "positions_count": 6,
+          "sub_role_and_types": [
+            [
+              "VLA 全栈研究员",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "人形机器人运控工程师/研究员",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "AI Infra 全栈工程师",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "Agent Infra 全栈工程师",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "RSI 研究员（Recursive Self-Improvement）",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "人形机器人造梦师（Humanoid Dream Architect）",
+              [
+                "正式",
+                "实习"
+              ]
+            ]
+          ]
+        },
+        {
+          "posting_id": "agent_ydgyqiantjn0l3",
+          "role": "AI Engineer Intern（Agent 工程师）",
+          "organization": "Brix",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-08-13",
+          "location": "海外 / 远程",
+          "positions_count": 2,
+          "sub_role_and_types": [
+            [
+              "AI Engineer Intern（Agent 工程师）",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "AI Product Manager Intern（AI 产品经理）",
+              [
+                "实习"
+              ]
+            ]
+          ]
+        },
+        {
+          "posting_id": "agent_zar0yefytjn4jk",
+          "role": "Agent Harness 研发工程师",
+          "organization": "闪念贝壳",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-08-13",
+          "location": "深圳 / 广州",
+          "positions_count": 3,
+          "sub_role_and_types": [
+            [
+              "Agent Harness 研发工程师",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "AI Agent 测试工程师",
+              [
+                "正式"
+              ]
+            ],
+            [
+              "视频剪辑设计师",
+              [
+                "正式"
+              ]
+            ]
+          ]
+        },
+        {
+          "posting_id": "agent_jqur8exltitjvp",
+          "role": "全栈工程师（AI 产品 × 游戏方向）",
+          "organization": "图灵的猫（Turing's cat）",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-08-06",
+          "location": "上海",
+          "positions_count": 2,
+          "sub_role_and_types": [
+            [
+              "全栈工程师（AI 产品 × 游戏方向）",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "产品经理（AI 产品 × 实验性项目）",
+              [
+                "正式",
+                "实习"
+              ]
+            ]
+          ]
+        },
+        {
+          "posting_id": "agent_mitrcw45tiglll",
+          "role": "GEO 增长运营（Generative Engine Optimization）",
+          "organization": "SEELE",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-08-01",
+          "location": "远程",
+          "positions_count": 3,
+          "sub_role_and_types": [
+            [
+              "GEO 增长运营（Generative Engine Optimization）",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "社媒增长运营（Social Media Growth Associate）",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "广告投放增长运营（Paid Ads Growth Associate）",
+              [
+                "正式",
+                "实习"
+              ]
+            ]
+          ]
+        },
+        {
+          "posting_id": "agent_sj4hyr50tizj6u",
+          "role": "AI Agent 算法工程师（校招）",
+          "organization": "Mizzen AI 觅深科技",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-07-31",
+          "location": "上海",
+          "positions_count": 2,
+          "sub_role_and_types": [
+            [
+              "AI Agent 算法工程师（校招）",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "AI Agent 开发工程师（校招）",
+              [
+                "正式",
+                "实习"
+              ]
+            ]
+          ]
+        }
+      ],
+      "term": "AI Agent",
+      "city": "全国",
+      "term_key": "ai_agent",
+      "title_related_count": 36,
+      "title_related_ids": [
+        "agent_jwge6fdztq1ocd",
+        "agent_3x09f8xetpegjv",
+        "agent_qk82qrymtpegcf",
+        "agent_v71vipwctoxval",
+        "agent_8zbybvw8tnx25u",
+        "agent_txztsr2ntnlv81",
+        "agent_aqs1xxyztnhwyt",
+        "agent_l4w4ks59tnhwmk",
+        "agent_e6h3zy4otm3zod",
+        "agent_0ke6no75tlpq6o",
+        "agent_zyznaa56tlf2gk",
+        "agent_6ivrrxtutl0za4",
+        "agent_z6e72ao4tkq8cy",
+        "agent_lktre3pvtk0pcb",
+        "agent_ota7vfintj6rvp",
+        "agent_iyql98hatk2ssm",
+        "agent_ydgyqiantjn0l3",
+        "agent_zar0yefytjn4jk",
+        "agent_f527qvbrtimmvq",
+        "agent_37kckssgtizjz7",
+        "agent_sj4hyr50tizj6u",
+        "agent_d93bnn62tizjur",
+        "agent_9m3e7s4lti928n",
+        "agent_lkbwsyucti43br",
+        "agent_twt6198rthy533",
+        "agent_3itt18u2thukhr",
+        "agent_xyeu9rbytht1iz",
+        "agent_n1ywjhoethdoh0",
+        "agent_j4plmiwqth4ay2",
+        "manual_71bj8o96tffhtz",
+        "agent_66iupycltgyw6v",
+        "agent_tvdkm5gltgphc0",
+        "manual_ry80v08gtg249o",
+        "manual_0y0i4wdntff7m1",
+        "69d5f22a000000001b002c8b",
+        "69c523270000000028009234"
+      ],
+      "top_role_samples": [
+        {
+          "posting_id": "agent_jwge6fdztq1ocd",
+          "organization": "小红书",
+          "role": "AllSpark - AI Agent 算法工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "北京 / 上海",
+          "published_at": "2026-12-15",
+          "description_length": 261,
+          "requirements_length": 0,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "agent_wt586pnltpgrqw",
+          "organization": "Kimi（月之暗面）",
+          "role": "大模型产品评测实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2026-12-03",
+          "description_length": 241,
+          "requirements_length": 549,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "agent_3x09f8xetpegjv",
+          "organization": "滴滴",
+          "role": "大模型算法实习生（Agent / Self-Evolution / RL方向）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2026-12-02",
+          "description_length": 228,
+          "requirements_length": 158,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "agent_e6w07hdotpeger",
+          "organization": "微软",
+          "role": "Research Intern（大模型 / AI搜索）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京 / 苏州 / 远程",
+          "published_at": "2026-12-02",
+          "description_length": 372,
+          "requirements_length": 109,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "agent_qk82qrymtpegcf",
+          "organization": "淘天",
+          "role": "Agent算法实习生（RSI方向）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "杭州",
+          "published_at": "2026-12-02",
+          "description_length": 184,
+          "requirements_length": 99,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "agent_q09bfwqntpeg9d",
+          "organization": "Sand.ai",
+          "role": "Infra实习生（校招）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京 / 上海",
+          "published_at": "2026-12-02",
+          "description_length": 187,
+          "requirements_length": 129,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "manual_25ks38hytp3wsx",
+          "organization": "VAST（三启万物）",
+          "role": "AI 全栈研发实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2026-11-30",
+          "description_length": 167,
+          "requirements_length": 183,
+          "has_source_url": false,
+          "has_contact_link": true,
+          "valid_period": null
+        },
+        {
+          "posting_id": "manual_o1boffjmtp43c4",
+          "organization": "同济大学",
+          "role": "AI Agent UI和视觉设计师",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "上海",
+          "published_at": "2026-11-30",
+          "description_length": 107,
+          "requirements_length": 269,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": "招满即止"
+        },
+        {
+          "posting_id": "agent_v71vipwctoxval",
+          "organization": "Kimi（月之暗面）",
+          "role": "大模型算法实习生（Finance Agent）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2026-11-23",
+          "description_length": 140,
+          "requirements_length": 553,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "agent_3yxxjyo3ton3gb",
+          "organization": "小红书",
+          "role": "AutoResearch实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京 / 上海 / 杭州",
+          "published_at": "2026-11-17",
+          "description_length": 390,
+          "requirements_length": 124,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        }
+      ],
+      "all_titles_short": [
+        "AllSpark - AI Agent 算法工程师",
+        "大模型产品评测实习生",
+        "大模型算法实习生（Agent / Self-Evolution / RL方向）",
+        "Research Intern（大模型 / AI搜索）",
+        "Agent算法实习生（RSI方向）",
+        "Infra实习生（校招）",
+        "AI 全栈研发实习生",
+        "AI Agent UI和视觉设计师",
+        "大模型算法实习生（Finance Agent）",
+        "AutoResearch实习生",
+        "AI战略分析实习生（FDE/SA/GTM方向）",
+        "AI评测运营实习生",
+        "视频生成 / Agent 研究实习生",
+        "大模型系统研究实习生",
+        "Post-Training Research Intern | Agent Self-Improvement",
+        "Agent Eval -小语种方向",
+        "AI for Science 博士实习生（科研 Agent 前沿研究）",
+        "Kimi大模型算法工程师-Coding",
+        "RSI 研究员（正式/实习）",
+        "HR 实习生（招聘方向）",
+        "技术实习生",
+        "大模型算法实习生（创作引导助手）",
+        "策略产品实习生",
+        "智能体算法实习生",
+        "WebDev大模型后训练算法实习生（3D/Game方向）",
+        "AI x 游戏 内容创作实习生",
+        "AI产品优化工程师",
+        "大模型算法实习生（即梦Agent方向）",
+        "算法日常实习生",
+        "大模型算法实习生（即梦Agent方向）",
+        "AI Agent 算法实习生",
+        "AI Agent Harness 实习生",
+        "多模态基础模型算法工程师/研究员",
+        "模型数据策略 PM 实习生（语音大模型评测方向）",
+        "大模型算法实习生",
+        "AI Agent 产品实习生",
+        "Code Agent 数据工程实习生",
+        "具身智能研究实习生",
+        "生成式 AI 研究实习生（世界模型 / 音视频生成 / 视觉 Agent / RSI）",
+        "Agent 算法实习生",
+        "研究实习生（Agents / Self-Improvement / Synthetic Data）",
+        "AI 产品实习生",
+        "Code Agent 数据工程实习生",
+        "AIGC 产品经理实习生",
+        "大模型 Agent 评测与自进化算法工程师",
+        "大模型 Agent 实习生（数据与评测方向）",
+        "Agent 强化学习算法工程师 / 研究员（Agentic RL / 大模型强化学习方向）",
+        "Agent 应用实习生",
+        "Agent Harness 开发实习生",
+        "AI4S推理大模型实习生",
+        "Agentic Reasoning 后训练",
+        "AI 实习生",
+        "开发实习生（前端 / Flutter）",
+        "基模实习生（后训练 / Agentic RL 方向）",
+        "Code Agent 数据工程实习生",
+        "AI Agent 算法实习生",
+        "视觉算法工程师",
+        "Agent 实习生",
+        "Code Agent 数据工程师（实习）",
+        "研究型实习生（AutoResearch方向）",
+        "LLM 后训练算法工程师（日常实习）",
+        "AI战略分析实习生",
+        "大模型 Agent 应用算法实习生（知识库方向）",
+        "Agent 方向研究型实习生",
+        "AI 教育日常实习生（教研 / Agent 产品方向）",
+        "影像算法实习生（AIGC 方向）",
+        "图像编辑 / 图像生成基座模型算法实习生",
+        "Game Agent 研究实习生",
+        "Agent 研究型实习生",
+        "算法实习生",
+        "Agent Harness 科研实习生",
+        "增长创意实习生",
+        "agent harness 算法工程实习生",
+        "VLA 全栈研究员",
+        "算法实习生",
+        "大模型后训练研究实习生（Agentic Coding）",
+        "AI Engineer Intern（Agent 工程师）",
+        "Agent Harness 研发工程师",
+        "具身智能实习生",
+        "AI 搜索算法实习生",
+        "HR 实习生",
+        "全栈工程师（AI 产品 × 游戏方向）",
+        "开发者关系（内容方向）实习生",
+        "Agent 算法实习生",
+        "Research Intern（后训练 / Agent / AI 搜方向）",
+        "研究实习生（Agentic 视频创作方向）",
+        "算法实习生（Coding Agent 方向）",
+        "GEO 增长运营（Generative Engine Optimization）",
+        "AI Agent 算法工程师（校招）",
+        "Agentic 视频创作算法实习生",
+        "多模态算法工程师（国际化短视频内容理解）",
+        "服务产品-AI方向（实习生）",
+        "Agent 方向实习生",
+        "AI 内容创作实习生（视觉 + Coding 方向）",
+        "AI产品实习生",
+        "AI 产品实习生",
+        "Agent 方向实习生",
+        "研究实习生（Agent 方向）",
+        "多模态 / Agent / CT-病理方向实习生",
+        "数据分析实习生",
+        "Code Agent 研究员（日常实习）",
+        "新媒体运营实习生",
+        "LLM Agent 算法实习生",
+        "Kimi Agent 评测 PMO 实习生",
+        "Agent Harness 产品实习生",
+        "法律垂类Agent产品实习生",
+        "大模型与Agent研发工程师",
+        "日常研究型算法实习生",
+        "算法实习生",
+        "AI内容运营实习生（生图内容方向）",
+        "科研型实习生",
+        "研发实习生（全栈）",
+        "海外社媒运营实习生（算法安全与产品方向）",
+        "后端 / AI Agent 开发实习生",
+        "海外社媒运营实习生",
+        "Agent Harness 算法实习生",
+        "可穿戴软件产品实习生",
+        "Memory 算法实习生",
+        "Long-horizon Agent 算法实习生",
+        "科研实习生",
+        "物理世界模型科研实习生",
+        "VLM for robot 基础模型研究实习生",
+        "RL 环境数据工程师 / 研究员",
+        "AI 研究实习生",
+        "搜索算法工程师",
+        "Agent 研究实习生",
+        "AI 设计实习生",
+        "Code Agent 算法实习生",
+        "视频创意实习生",
+        "Recruiting Intern / 招聘实习生",
+        "全栈开发 / 算法",
+        "研究实习生（Auto Research for Pretraining）",
+        "研究实习生（多语言 Agent 方向）",
+        "全栈研发实习生",
+        "Auto Research for Pretraining 研究实习生",
+        "AI 图像视频运营实习生（AIGC 内容 / 创作 Skill）",
+        "产品实习生",
+        "Agent/RAG 开发实习生",
+        "大模型评测算法实习生",
+        "电商算法实习生（搜索/推荐方向）",
+        "Agent 评测实习生",
+        "算法（全职/实习生）",
+        "海外增长实习生",
+        "Agent Harness 研究员（实习/全职）",
+        "Agent Harness 研发工程师",
+        "Agent开发实习生",
+        "AI创新产品实习生",
+        "UI Design / Design Engineer 实习生",
+        "AI Native 产品工程师",
+        "AI Practical/Creative Writing 数据实习生",
+        "大模型与 Agent 算法实习生",
+        "Search Agent 研究实习生",
+        "Aime 产品运营实习生",
+        "Research 实习生（自进化智能体 / 多智能体系统）",
+        "研究型实习生",
+        "多模态数据算法实习生",
+        "AIGC 影像产品实习生（开拍）",
+        "AI Agent 运营实习生",
+        "产品工程实习生（AI Agent）",
+        "内容理解算法实习生",
+        "AI 研究实习生",
+        "千问AI内容运营实习生（生图内容方向）",
+        "AI 产品实习生",
+        "Agent 评测产品实习生",
+        "AI Agent开发实习生",
+        "解决方案/ 售前工程师 / 交付专家",
+        "AI 产品经理（日常实习）",
+        "AIGC美学工程师",
+        "研究实习生",
+        "AI Agent 实习生",
+        "Agent算法实习生",
+        "资深产品经理 / 生产 PMC 专员 / 平面设计师 / 高级平面设计师 / 高级 UI/UX 设计师 / QA 工程师 / 硬件研发负责人 / 新媒体运营 / 产品经理实习生",
+        "测开工程师实习生 / 硬件产品经理实习生 / 全栈工程师实习生",
+        "GTM 实习生 / 电商运营 / 销售",
+        "海外增长运营实习生",
+        "AI Application Development Intern / AI 应用开发实习生",
+        "AI算法实习生（2个月以上线下） / AI算法工程师 / 社交·记忆产品设计师 / 全栈开发工程师",
+        "AI 产品经理实习生（AI PM Intern）",
+        "AI Native Agent 实习生",
+        "AI 实习生（LLM / Agent 方向）",
+        "海外内容运营实习生",
+        "增长工程实习生 / AI 产品工程师 / 产品工程师 / AI Infra 工程师 / AI Computer 工程师",
+        "海外平台运营（实习生） / 海外增长（实习生）",
+        "算法工程师 / 全栈开发工程师 / 健康产品专家 / 硬件项目经理 / 嵌入式开发工程师 / 新媒体运营 / 商务助理 / 算法实习生 / Research 实习生",
+        "AI Agent 全栈实习生",
+        "算法实习生",
+        "AI产品经理 / 全栈开发实习生",
+        "AI 研究员 / 研究实习生 / 首席龙虾官 CCO / Agent 开发工程师",
+        "Agent Dev Engineer / Senior Operations Expert / Senior Database Expert / Senior QA Engineer / Full-Stack Developer (Vibe Coding) / Market Research Analyst / Data Analyst Intern / SEO Content Growth Intern / Content Marketing & Growth / User Operations Specialist / Product Operations Expert, Monetization / Product Designer (UI) / Communication Designer / Video Creative Hacker / Community Manager / Agent X (实验性岗位)",
+        "产品经理实习生 / AI 工程师 / 后端工程师",
+        "社招 / 校招 / 实习生（GUI Agent / RL / Multimodal LLM 方向）",
+        "后端运维研发工程师 / 后端研发工程师 / 全栈研发工程师 / AI Agent 质量工程师 / 前端实习生 / 后端实习生 / 测试实习生",
+        "AI Agent 产品负责人 / iOS & Android 开发工程师 / 海外 AI 内容运营（正式+实习）/ 后端研发实习生"
+      ]
+    },
+    {
+      "label": "matrix-python_backend-成都",
+      "filters": {
+        "q": "Python 后端",
+        "employment_type": "实习",
+        "location": "成都"
+      },
+      "status": "ok",
+      "complete": true,
+      "reported_total": 0,
+      "returned": 0,
+      "unique_posting_ids": 0,
+      "duplicate_ids": [],
+      "duplicate_org_role_date_location_groups": 0,
+      "request_count": 1,
+      "page_audit": [
+        {
+          "offset": 0,
+          "requested_limit": 30,
+          "returned_limit": 30,
+          "returned": 0,
+          "total": 0,
+          "elapsed_seconds": 2.918,
+          "remaining": null,
+          "first_id": null,
+          "last_id": null
+        }
+      ],
+      "counts": {
+        "returned_records": 0,
+        "top_level_explicit_intern": 0,
+        "multi_role_cards": 0,
+        "expanded_subpositions": 0,
+        "subpositions_with_intern": 0,
+        "top_level_other_types": {},
+        "top_level_only_intern": 0,
+        "top_level_mixed": 0,
+        "has_intro": 0,
+        "has_description": 0,
+        "has_requirements": 0,
+        "has_source_url": 0,
+        "has_contact_link": 0,
+        "has_any_contact_method": 0,
+        "has_contact_email": 0,
+        "has_contact_wechat": 0,
+        "has_contact_xiaohongshu": 0,
+        "has_referral_code": 0,
+        "has_salary_field": 0,
+        "salary_word_in_text": 0,
+        "empty_location": 0,
+        "review_status": {},
+        "valid_period": {},
+        "published_at_missing": 0,
+        "published_at_present": 0,
+        "positions_malformed": 0,
+        "description_min_max": [
+          null,
+          null
+        ],
+        "requirements_min_max": [
+          null,
+          null
+        ],
+        "empty_requirements": 0,
+        "salary_word_sample_ids": [],
+        "degree_cue_counts": {}
+      },
+      "term": "Python 后端",
+      "city": "成都",
+      "term_key": "python_backend",
+      "title_related_count": 0,
+      "title_related_ids": [],
+      "top_role_samples": [],
+      "all_titles_short": []
+    },
+    {
+      "label": "matrix-python_backend-重庆",
+      "filters": {
+        "q": "Python 后端",
+        "employment_type": "实习",
+        "location": "重庆"
+      },
+      "status": "ok",
+      "complete": true,
+      "reported_total": 0,
+      "returned": 0,
+      "unique_posting_ids": 0,
+      "duplicate_ids": [],
+      "duplicate_org_role_date_location_groups": 0,
+      "request_count": 1,
+      "page_audit": [
+        {
+          "offset": 0,
+          "requested_limit": 30,
+          "returned_limit": 30,
+          "returned": 0,
+          "total": 0,
+          "elapsed_seconds": 1.119,
+          "remaining": null,
+          "first_id": null,
+          "last_id": null
+        }
+      ],
+      "counts": {
+        "returned_records": 0,
+        "top_level_explicit_intern": 0,
+        "multi_role_cards": 0,
+        "expanded_subpositions": 0,
+        "subpositions_with_intern": 0,
+        "top_level_other_types": {},
+        "top_level_only_intern": 0,
+        "top_level_mixed": 0,
+        "has_intro": 0,
+        "has_description": 0,
+        "has_requirements": 0,
+        "has_source_url": 0,
+        "has_contact_link": 0,
+        "has_any_contact_method": 0,
+        "has_contact_email": 0,
+        "has_contact_wechat": 0,
+        "has_contact_xiaohongshu": 0,
+        "has_referral_code": 0,
+        "has_salary_field": 0,
+        "salary_word_in_text": 0,
+        "empty_location": 0,
+        "review_status": {},
+        "valid_period": {},
+        "published_at_missing": 0,
+        "published_at_present": 0,
+        "positions_malformed": 0,
+        "description_min_max": [
+          null,
+          null
+        ],
+        "requirements_min_max": [
+          null,
+          null
+        ],
+        "empty_requirements": 0,
+        "salary_word_sample_ids": [],
+        "degree_cue_counts": {}
+      },
+      "term": "Python 后端",
+      "city": "重庆",
+      "term_key": "python_backend",
+      "title_related_count": 0,
+      "title_related_ids": [],
+      "top_role_samples": [],
+      "all_titles_short": []
+    },
+    {
+      "label": "matrix-python_backend-全国",
+      "filters": {
+        "q": "Python 后端",
+        "employment_type": "实习"
+      },
+      "status": "ok",
+      "complete": true,
+      "reported_total": 17,
+      "returned": 17,
+      "unique_posting_ids": 17,
+      "duplicate_ids": [],
+      "duplicate_org_role_date_location_groups": 0,
+      "request_count": 1,
+      "page_audit": [
+        {
+          "offset": 0,
+          "requested_limit": 30,
+          "returned_limit": 30,
+          "returned": 17,
+          "total": 17,
+          "elapsed_seconds": 3.328,
+          "remaining": null,
+          "first_id": "manual_25ks38hytp3wsx",
+          "last_id": "68aeeb4c000000001c005407"
+        }
+      ],
+      "counts": {
+        "returned_records": 17,
+        "top_level_explicit_intern": 17,
+        "multi_role_cards": 6,
+        "expanded_subpositions": 24,
+        "subpositions_with_intern": 22,
+        "top_level_other_types": {
+          "正式": 10,
+          "兼职": 1
+        },
+        "top_level_only_intern": 7,
+        "top_level_mixed": 10,
+        "has_intro": 17,
+        "has_description": 17,
+        "has_requirements": 17,
+        "has_source_url": 6,
+        "has_contact_link": 2,
+        "has_any_contact_method": 17,
+        "has_contact_email": 15,
+        "has_contact_wechat": 1,
+        "has_contact_xiaohongshu": 3,
+        "has_referral_code": 1,
+        "has_salary_field": 0,
+        "salary_word_in_text": 4,
+        "empty_location": 0,
+        "review_status": {
+          "approved": 17
+        },
+        "valid_period": {
+          "None": 16,
+          "长期有效": 1
+        },
+        "published_at_missing": 0,
+        "published_at_present": 17,
+        "positions_malformed": 0,
+        "description_min_max": [
+          110,
+          840
+        ],
+        "requirements_min_max": [
+          86,
+          635
+        ],
+        "empty_requirements": 0,
+        "salary_word_sample_ids": [
+          "manual_25ks38hytp3wsx",
+          "agent_w73f8ayeti0sq0",
+          "manual_3qs1j5ikthyseg",
+          "agent_ojs1zeb5tgztsu"
+        ],
+        "degree_cue_counts": {
+          "本科": 8,
+          "硕士": 3,
+          "博士": 1
+        }
+      },
+      "published_at_min_max": [
+        "2025-09-11",
+        "2026-11-30"
+      ],
+      "published_age_days": {
+        "7": 17,
+        "30": 16,
+        "90": 15,
+        "180": 6,
+        "365": 1
+      },
+      "oldest_samples": [
+        {
+          "posting_id": "68aeeb4c000000001c005407",
+          "role": "AI Agent 产品负责人 / iOS & Android 开发工程师 / 海外 AI 内容运营（正式+实习）/ 后端研发实习生",
+          "organization": "Looki",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2025-09-11",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        },
+        {
+          "posting_id": "693fb0a0000000001b030c4f",
+          "role": "产品经理实习生 / AI 工程师 / 后端工程师",
+          "organization": "Unia AI",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-02-26",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        },
+        {
+          "posting_id": "69d5f22a000000001b002c8b",
+          "role": "AI Agent 全栈实习生",
+          "organization": "Mizzen Insight",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-04-09",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        },
+        {
+          "posting_id": "69f8789a000000003601dc60",
+          "role": "AI4S 算法工程师（Senior/Junior） / AI 分子设计师 / 后端/系统工程师 / AI 产品经理 / CRO 项目经理 / CEO 助理 / AI4S 算法实习生 / AI 分子设计实习生",
+          "organization": "英灵殿科技（Valhalla Tech）",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-05-09",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        },
+        {
+          "posting_id": "6a0c26ab0000000035032048",
+          "role": "测开工程师实习生 / 硬件产品经理实习生 / 全栈工程师实习生",
+          "organization": "追觅 (Dreame)",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-05-19",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": true
+        }
+      ],
+      "newest_samples": [
+        {
+          "posting_id": "manual_25ks38hytp3wsx",
+          "role": "AI 全栈研发实习生",
+          "organization": "VAST（三启万物）",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-11-30",
+          "valid_period": null,
+          "has_contact_link": true,
+          "has_source_url": false
+        },
+        {
+          "posting_id": "manual_a4w01uqktnlyjn",
+          "role": "AI产品优化工程师",
+          "organization": "北京有向智元信息科技有限公司",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-10-28",
+          "valid_period": "长期有效",
+          "has_contact_link": false,
+          "has_source_url": false
+        },
+        {
+          "posting_id": "agent_hxgd18fytj8i35",
+          "role": "全栈技术合伙人（偏移动端 / React Native）",
+          "organization": "Drinkinn",
+          "employment_type": [
+            "正式",
+            "兼职",
+            "实习"
+          ],
+          "published_at": "2026-08-28",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": false
+        },
+        {
+          "posting_id": "agent_ota7vfintj6rvp",
+          "role": "大模型 Agent 应用算法实习生（知识库方向）",
+          "organization": "上海人工智能实验室",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-08-26",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": false
+        },
+        {
+          "posting_id": "agent_p1f14i3otjyr66",
+          "role": "VLA 全栈研究员",
+          "organization": "XVI Robotics",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-08-18",
+          "valid_period": null,
+          "has_contact_link": false,
+          "has_source_url": false
+        }
+      ],
+      "representative_multirole_cards": [
+        {
+          "posting_id": "agent_p1f14i3otjyr66",
+          "role": "VLA 全栈研究员",
+          "organization": "XVI Robotics",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-08-18",
+          "location": "北京 / 上海",
+          "positions_count": 6,
+          "sub_role_and_types": [
+            [
+              "VLA 全栈研究员",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "人形机器人运控工程师/研究员",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "AI Infra 全栈工程师",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "Agent Infra 全栈工程师",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "RSI 研究员（Recursive Self-Improvement）",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "人形机器人造梦师（Humanoid Dream Architect）",
+              [
+                "正式",
+                "实习"
+              ]
+            ]
+          ]
+        },
+        {
+          "posting_id": "agent_zar0yefytjn4jk",
+          "role": "Agent Harness 研发工程师",
+          "organization": "闪念贝壳",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-08-13",
+          "location": "深圳 / 广州",
+          "positions_count": 3,
+          "sub_role_and_types": [
+            [
+              "Agent Harness 研发工程师",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "AI Agent 测试工程师",
+              [
+                "正式"
+              ]
+            ],
+            [
+              "视频剪辑设计师",
+              [
+                "正式"
+              ]
+            ]
+          ]
+        },
+        {
+          "posting_id": "agent_sj4hyr50tizj6u",
+          "role": "AI Agent 算法工程师（校招）",
+          "organization": "Mizzen AI 觅深科技",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-07-31",
+          "location": "上海",
+          "positions_count": 2,
+          "sub_role_and_types": [
+            [
+              "AI Agent 算法工程师（校招）",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "AI Agent 开发工程师（校招）",
+              [
+                "正式",
+                "实习"
+              ]
+            ]
+          ]
+        },
+        {
+          "posting_id": "manual_3qs1j5ikthyseg",
+          "role": "海外社媒运营实习生（算法安全与产品方向）",
+          "organization": "BraneMatrix (布兰矩阵)",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-07-10",
+          "location": "上海 / 远程",
+          "positions_count": 7,
+          "sub_role_and_types": [
+            [
+              "海外社媒运营实习生（算法安全与产品方向）",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "AI产品实习生（AI系统/Agent方向）",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "大模型安全平台工程实习生（Backend / Infra）",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "大模型推理与部署工程实习生",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "大模型算法安全研究实习生",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "售前支持实习生",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "商务实习生",
+              [
+                "实习"
+              ]
+            ]
+          ]
+        },
+        {
+          "posting_id": "agent_oal1sogkth0laq",
+          "role": "算法（全职/实习生）",
+          "organization": "Telos",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "published_at": "2026-06-22",
+          "location": "上海 · 北京",
+          "positions_count": 3,
+          "sub_role_and_types": [
+            [
+              "算法（全职/实习生）",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "Infra - 训练/推理引擎（全职/实习生）",
+              [
+                "正式",
+                "实习"
+              ]
+            ],
+            [
+              "Infra - 数据 Pipeline（全职/实习生）",
+              [
+                "正式",
+                "实习"
+              ]
+            ]
+          ]
+        },
+        {
+          "posting_id": "agent_ojs1zeb5tgztsu",
+          "role": "算法实习生",
+          "organization": "数灵科技 Digients Tech",
+          "employment_type": [
+            "实习"
+          ],
+          "published_at": "2026-06-22",
+          "location": "北京 · 上海 · 深圳 · / · 长沙",
+          "positions_count": 3,
+          "sub_role_and_types": [
+            [
+              "算法实习生",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "开发实习生",
+              [
+                "实习"
+              ]
+            ],
+            [
+              "新媒体运营实习生",
+              [
+                "实习"
+              ]
+            ]
+          ]
+        }
+      ],
+      "term": "Python 后端",
+      "city": "全国",
+      "term_key": "python_backend",
+      "title_related_count": 0,
+      "title_related_ids": [],
+      "top_role_samples": [
+        {
+          "posting_id": "manual_25ks38hytp3wsx",
+          "organization": "VAST（三启万物）",
+          "role": "AI 全栈研发实习生",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2026-11-30",
+          "description_length": 167,
+          "requirements_length": 183,
+          "has_source_url": false,
+          "has_contact_link": true,
+          "valid_period": null
+        },
+        {
+          "posting_id": "manual_a4w01uqktnlyjn",
+          "organization": "北京有向智元信息科技有限公司",
+          "role": "AI产品优化工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "北京",
+          "published_at": "2026-10-28",
+          "description_length": 840,
+          "requirements_length": 262,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": "长期有效"
+        },
+        {
+          "posting_id": "agent_hxgd18fytj8i35",
+          "organization": "Drinkinn",
+          "role": "全栈技术合伙人（偏移动端 / React Native）",
+          "employment_type": [
+            "正式",
+            "兼职",
+            "实习"
+          ],
+          "location": "上海",
+          "published_at": "2026-08-28",
+          "description_length": 238,
+          "requirements_length": 298,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "agent_ota7vfintj6rvp",
+          "organization": "上海人工智能实验室",
+          "role": "大模型 Agent 应用算法实习生（知识库方向）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "上海",
+          "published_at": "2026-08-26",
+          "description_length": 527,
+          "requirements_length": 606,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "agent_p1f14i3otjyr66",
+          "organization": "XVI Robotics",
+          "role": "VLA 全栈研究员",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "北京 / 上海",
+          "published_at": "2026-08-18",
+          "description_length": 439,
+          "requirements_length": 235,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "agent_zar0yefytjn4jk",
+          "organization": "闪念贝壳",
+          "role": "Agent Harness 研发工程师",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "深圳 / 广州",
+          "published_at": "2026-08-13",
+          "description_length": 412,
+          "requirements_length": 481,
+          "has_source_url": false,
+          "has_contact_link": true,
+          "valid_period": null
+        },
+        {
+          "posting_id": "agent_sj4hyr50tizj6u",
+          "organization": "Mizzen AI 觅深科技",
+          "role": "AI Agent 算法工程师（校招）",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "上海",
+          "published_at": "2026-07-31",
+          "description_length": 180,
+          "requirements_length": 191,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "agent_w73f8ayeti0sq0",
+          "organization": "哈啰",
+          "role": "AI全栈开发实习生（Vibe Coding方向）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "上海",
+          "published_at": "2026-07-16",
+          "description_length": 284,
+          "requirements_length": 340,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "manual_3qs1j5ikthyseg",
+          "organization": "BraneMatrix (布兰矩阵)",
+          "role": "海外社媒运营实习生（算法安全与产品方向）",
+          "employment_type": [
+            "实习"
+          ],
+          "location": "上海 / 远程",
+          "published_at": "2026-07-10",
+          "description_length": 403,
+          "requirements_length": 399,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        },
+        {
+          "posting_id": "agent_oal1sogkth0laq",
+          "organization": "Telos",
+          "role": "算法（全职/实习生）",
+          "employment_type": [
+            "正式",
+            "实习"
+          ],
+          "location": "上海 · 北京",
+          "published_at": "2026-06-22",
+          "description_length": 162,
+          "requirements_length": 284,
+          "has_source_url": false,
+          "has_contact_link": false,
+          "valid_period": null
+        }
+      ],
+      "all_titles_short": [
+        "AI 全栈研发实习生",
+        "AI产品优化工程师",
+        "全栈技术合伙人（偏移动端 / React Native）",
+        "大模型 Agent 应用算法实习生（知识库方向）",
+        "VLA 全栈研究员",
+        "Agent Harness 研发工程师",
+        "AI Agent 算法工程师（校招）",
+        "AI全栈开发实习生（Vibe Coding方向）",
+        "海外社媒运营实习生（算法安全与产品方向）",
+        "算法（全职/实习生）",
+        "算法实习生",
+        "AI Native 产品工程师",
+        "测开工程师实习生 / 硬件产品经理实习生 / 全栈工程师实习生",
+        "AI4S 算法工程师（Senior/Junior） / AI 分子设计师 / 后端/系统工程师 / AI 产品经理 / CRO 项目经理 / CEO 助理 / AI4S 算法实习生 / AI 分子设计实习生",
+        "AI Agent 全栈实习生",
+        "产品经理实习生 / AI 工程师 / 后端工程师",
+        "AI Agent 产品负责人 / iOS & Android 开发工程师 / 海外 AI 内容运营（正式+实习）/ 后端研发实习生"
+      ]
+    }
+  ]
+}

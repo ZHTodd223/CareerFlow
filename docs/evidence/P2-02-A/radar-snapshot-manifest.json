@@ -1,0 +1,37 @@
+{
+  "files": {
+    "calendar.db.gz": {
+      "asset": "5ca2ea91e03f57f7ce10-calendar.db.gz",
+      "sha256": "5ca2ea91e03f57f7ce10c2143155f70166f04648bff6f769228cde3f6d960fc7",
+      "size": 1438626
+    },
+    "jd_text.db.gz": {
+      "asset": "d2d8cb01b862d93c8e87-jd_text.db.gz",
+      "sha256": "d2d8cb01b862d93c8e87a2a6823fea45968741aa4ec6789fc821e150d397e151",
+      "size": 134891995
+    },
+    "jobs.db.gz": {
+      "asset": "2a0db2948d7a86fcd95c-jobs.db.gz",
+      "sha256": "2a0db2948d7a86fcd95c73e0b8bc346fa183521214489ac7bf8b26cb9c88f579",
+      "size": 90465095
+    }
+  },
+  "generation": "225f9393d23a8a039f55",
+  "variants": {
+    "text_compact": {
+      "asset": "2df769a45d1140331e08-jd_text.compact.db.gz",
+      "sha256": "2df769a45d1140331e08cf45f0d8364cfb521470b21051d9ca9fcfa8f5870a92",
+      "size": 208756280,
+      "source_sha256": "d2d8cb01b862d93c8e87a2a6823fea45968741aa4ec6789fc821e150d397e151",
+      "version": 1
+    },
+    "text_stream": {
+      "asset": "8ff4ac1b54087f74ffaa-jd_text.rows.jsonl.xz",
+      "sha256": "8ff4ac1b54087f74ffaa79a42e5afa9e0b615835e6d7f5d040d707cabf4d3fd2",
+      "size": 71057172,
+      "source_sha256": "d2d8cb01b862d93c8e87a2a6823fea45968741aa4ec6789fc821e150d397e151",
+      "version": 1
+    }
+  },
+  "version": 1
+}

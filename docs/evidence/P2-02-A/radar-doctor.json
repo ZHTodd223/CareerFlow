@@ -1,0 +1,106 @@
+{
+  "home": "F:\\杂项临时文件\\P2-02-A真实岗位数据源技术预研\\radar-data",
+  "data_dir": "F:\\杂项临时文件\\P2-02-A真实岗位数据源技术预研\\radar-data\\snapshots\\d3634ef5434048b08b6ff75c5a275788",
+  "jobs_db": true,
+  "jd_text_db": true,
+  "calendar_db": true,
+  "storage": {
+    "active_bytes": 669523968,
+    "total_bytes": 669523968,
+    "reclaimable_bytes": 0,
+    "snapshot_count": 1,
+    "active_files": {
+      "jobs.db": 408080384,
+      "jd_text.db": 251609088,
+      "calendar.db": 9834496
+    }
+  },
+  "fields": {
+    "cities": 0.964,
+    "grad_year": 0.093,
+    "category": 0.548,
+    "degree_min": 0.74,
+    "publish_at": 0.979,
+    "apply_end": 0.141,
+    "campus_cities": 0.968,
+    "campus_grad_year": 0.365
+  },
+  "source_health": {
+    "counts": {
+      "sources": 2277,
+      "ok": 1984,
+      "failed": 181,
+      "rejected": 112,
+      "stale": 303,
+      "open_jobs": 304909
+    },
+    "stale_open_jobs": 54073,
+    "stale_sources": [
+      {
+        "source_id": "beisen-5i5j",
+        "last_ok": "2026-12-13T07:58:43Z",
+        "age_hours": 54.660555555555554,
+        "open_jobs": 29005
+      },
+      {
+        "source_id": "meituan",
+        "last_ok": "2026-10-29T23:17:25Z",
+        "age_hours": 1119.348888888889,
+        "open_jobs": 3317
+      },
+      {
+        "source_id": "tencent",
+        "last_ok": "2026-10-29T23:17:25Z",
+        "age_hours": 1119.348888888889,
+        "open_jobs": 2325
+      },
+      {
+        "source_id": "beisen-cxmt",
+        "last_ok": "2026-12-13T07:58:43Z",
+        "age_hours": 54.660555555555554,
+        "open_jobs": 2197
+      },
+      {
+        "source_id": "beisen-smpv",
+        "last_ok": "2026-12-12T10:06:34Z",
+        "age_hours": 76.52972222222222,
+        "open_jobs": 1072
+      },
+      {
+        "source_id": "tupu360-pharmaron",
+        "last_ok": "2026-10-29T23:17:25Z",
+        "age_hours": 1119.348888888889,
+        "open_jobs": 972
+      },
+      {
+        "source_id": "tencent-campus",
+        "last_ok": "2026-10-29T23:17:25Z",
+        "age_hours": 1119.348888888889,
+        "open_jobs": 894
+      },
+      {
+        "source_id": "jsonportal-cec",
+        "last_ok": "2026-10-29T23:17:25Z",
+        "age_hours": 1119.348888888889,
+        "open_jobs": 815
+      },
+      {
+        "source_id": "tupu360-wuxiapptec",
+        "last_ok": "2026-10-29T23:17:25Z",
+        "age_hours": 1119.348888888889,
+        "open_jobs": 616
+      },
+      {
+        "source_id": "hotjob-minmetals",
+        "last_ok": "2026-10-29T23:17:25Z",
+        "age_hours": 1119.348888888889,
+        "open_jobs": 599
+      }
+    ],
+    "omitted_stale_sources": 293
+  },
+  "data_as_of": "2026-12-14T10:07:01Z",
+  "stale": false,
+  "jd_text_match": 0.975,
+  "advice": "303 个源超过 48 小时未成功刷新或从未成功，其岗位下架状态可能滞后；运行 `jobradar sources --problems` 查看，投递前打开原始链接确认；下载新快照不保证这些源已恢复；截止日覆盖只有 14%，按日期范围筛选时未注明日期的岗位不会命中"
+}
