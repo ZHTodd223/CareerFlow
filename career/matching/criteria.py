@@ -10,7 +10,7 @@
 """
 from datetime import date
 
-from career.jobs.models import Job, JobStatus
+from career.jobs.models import Job, JobFreshness, JobStatus
 from career.matching.models import (
     CriterionKind,
     CriterionResult,
@@ -35,19 +35,57 @@ MISSING_RESUME_FIELD_HINTS = {
     CriterionKind.GRAD_YEAR: "简历未提供毕业届次信息",
 }
 
+# 只去掉明确、无歧义的行政区划后缀。这是"写法规范化"，不是地理推断：
+# 不做简称还原、不做别名表、不做上级/下级行政区匹配、不建行政区划库。
+CITY_STRIP_SUFFIXES = ("市",)
 
-def _text_equal(left: str, right: str) -> bool:
-    """去掉首尾空白后精确相等，或一方完整包含另一方。
+# 数据时效旧时给用户的待核实提示。只提示核实，不改变任何硬条件判定。
+STALE_FRESHNESS_HINTS = {
+    JobFreshness.STALE: "该岗位数据可能已迟滞，请核实是否仍在招聘。",
+    JobFreshness.NOT_SEEN: "该岗位在最近一次成功采集中未重现，请核实是否仍在招聘。",
+}
 
-    用于"杭州"与"杭州市"这类写法差异，不做简称或别名归并（"杭"不等于"杭州"）。
+
+def _normalize_city(value: str) -> str:
+    """城市写法规范化：去掉所有空白，再去掉明确的行政区划后缀。
+
+    " 杭州 " 与 "杭州市" 都归一为 "杭州"，二者视为同一城市。
+    只做这两步，**不**把"杭"归一为"杭州"——那属于简称猜测。
     """
-    left_text = left.strip()
-    right_text = right.strip()
+    text = "".join(value.split())
+    for suffix in CITY_STRIP_SUFFIXES:
+        if len(text) > len(suffix) and text.endswith(suffix):
+            text = text[: -len(suffix)]
+    return text
+
+
+def city_matches(left: str, right: str) -> bool:
+    """判断两个城市写法是否指同一城市。
+
+    规范化后**精确相等**才算匹配。保守取值：宁可把"杭州"与"杭州市西湖区"
+    判为不同，也不做任何地理推断。
+    """
+    left_text = _normalize_city(left)
+    right_text = _normalize_city(right)
     if not left_text or not right_text:
         return False
-    if left_text == right_text:
-        return True
-    return left_text in right_text or right_text in left_text
+    return left_text == right_text
+
+
+def job_title_matches(preferred: str, title: str) -> bool:
+    """判断用户目标岗位与岗位名称是否匹配。
+
+    **当前只做去空白后的字面精确匹配。** 局限：无法识别"后端开发"与
+    "Java 后端开发工程师"这类包含关系，也无法识别同义词与中英文差异，
+    因此会偏保守地报出"不在目标岗位"。这样不会把不相关的岗位说成匹配，
+    但也可能漏掉用户真正想要的岗位；需要更宽松的匹配时应由调用方先
+    把目标岗位写成与岗位名称一致的说法。
+    """
+    left_text = "".join(preferred.split())
+    right_text = "".join(title.split())
+    if not left_text or not right_text:
+        return False
+    return left_text == right_text
 
 
 def _status_criterion(job: Job) -> CriterionResult | None:
@@ -188,7 +226,7 @@ def _city_mismatch(resume: ConfirmedResume, job: Job) -> PreferenceMismatch | No
         return None
     for want in wanted:
         for city in actual:
-            if _text_equal(want, city):
+            if city_matches(want, city):
                 return None
     return PreferenceMismatch(
         kind=PreferenceKind.CITY,
@@ -203,7 +241,7 @@ def _target_role_mismatch(resume: ConfirmedResume, job: Job) -> PreferenceMismat
     if not wanted:
         return None
     for role in wanted:
-        if _text_equal(role, job.title):
+        if job_title_matches(role, job.title):
             return None
     return PreferenceMismatch(
         kind=PreferenceKind.TARGET_ROLE,
@@ -231,10 +269,17 @@ def evaluate_preferences(resume: ConfirmedResume, job: Job) -> list[PreferenceMi
     return mismatches
 
 
-def build_gaps(criteria: list[CriterionResult]) -> list[str]:
-    """把 fail 与 unknown 的判定整理成面向用户的差距列表。
+def build_gaps(
+    criteria: list[CriterionResult], job: Job | None = None
+) -> list[str]:
+    """把 fail、unknown 与数据时效提示整理成面向用户的差距列表。
 
     fail 与 unknown 措辞必须不同：前者是明确不符合，后者是信息不足待确认。
+
+    ``job`` 非空时，若其数据时效为 stale/not_seen，追加一条**独立的待核实提示**。
+    这条提示：
+    - 不进入 ``criteria``，因此**不改变** ``hard_pass``；
+    - 不把旧数据解释为"岗位已关闭"，只提示数据可能过期、需要核实。
     """
     gaps: list[str] = []
     for item in criteria:
@@ -242,6 +287,12 @@ def build_gaps(criteria: list[CriterionResult]) -> list[str]:
             gaps.append(f"[明确不符合] {item.kind.value}：{item.reason}")
         elif item.verdict is MatchVerdict.UNKNOWN:
             gaps.append(f"[待确认] {item.kind.value}：{item.reason}")
+
+    if job is not None:
+        hint = STALE_FRESHNESS_HINTS.get(job.freshness)
+        if hint is not None:
+            gaps.append(f"[数据时效] {hint}")
+
     return gaps
 
 

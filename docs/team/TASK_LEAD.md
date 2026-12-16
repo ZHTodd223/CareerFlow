@@ -186,7 +186,9 @@ career/
 | 招聘状态 | `Job.status` | `closed`/`expired` 可作为依据；`listed` 不等于仍在招 |
 | 数据时效 | `Job.observed_at` / `Job.freshness` | **不能**。`stale`/`not_seen` 只说明数据旧 |
 
-`freshness=stale` 不得判 `FAIL`，只能提示"数据可能已过期"。
+`freshness=stale`/`not_seen` 不得判 `FAIL`，也不得进入 `criteria`（不影响 `hard_pass`），只能在 `gaps` 中追加一条 `[数据时效]` 开头的独立待核实提示。该提示只要求核实，不得写成"岗位已关闭"或"已过期"。
+
+**城市与岗位名称的匹配口径必须分开**：城市做空白与明确后缀规范化后精确匹配（"杭州"="杭州市"，但"杭"≠"杭州"）；岗位名称暂时只做字面精确匹配，局限已在契约 3.5 与代码 docstring 中注明。两者都不使用双向子串匹配。
 
 **不做评分**：不引入匹配分数、权重、综合排序分。当前没有数据支撑权重，分数会制造虚假精确感。详见 [MODULE_CONTRACTS.md 第 3.6 节](MODULE_CONTRACTS.md#36-不做评分)。
 

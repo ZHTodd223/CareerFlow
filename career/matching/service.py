@@ -96,6 +96,6 @@ class MatchingService:
             hard_pass=is_hard_pass(criteria),
             preference_mismatches=evaluate_preferences(resume, job),
             explanation="",
-            gaps=build_gaps(criteria),
+            gaps=build_gaps(criteria, job),
             matched_at=matched_at,
         )

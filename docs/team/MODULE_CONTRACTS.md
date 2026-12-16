@@ -227,7 +227,14 @@ class JobMatch(BaseModel):
         description="用户偏好不一致项；不影响 hard_pass",
     )
     explanation: str = Field(default="", description="模型给出的匹配说明；仅解释，不改判定")
-    gaps: list[str] = Field(default_factory=list, description="明确的差距，来自 fail 或 unknown 条件")
+    gaps: list[str] = Field(
+        default_factory=list,
+        description=(
+            "面向用户的差距与待核实项。前缀区分来源："
+            "[明确不符合] 来自 fail、[待确认] 来自 unknown、"
+            "[数据时效] 来自 freshness 为 stale/not_seen 的独立提示"
+        ),
+    )
     matched_at: AwareDatetime
 
 
@@ -288,7 +295,16 @@ class MatchingService:
 
 规则：
 
-- `freshness=stale` 或 `not_seen` **不得**判 `FAIL`，只能在 `reason` 或 `gaps` 中提示"数据可能已过期，请核实"。
+- `freshness=stale` 或 `not_seen` **不得**判 `FAIL`，也**不得**进入 `criteria`（因此不影响 `hard_pass`），只能在 `gaps` 中追加一条以 `[数据时效]` 开头的独立待核实提示。该提示只要求用户核实，**不得**表述为"岗位已关闭"或"已过期"。
+
+**城市与岗位名称的匹配口径（两者必须分开）**：
+
+| 维度 | 口径 | 已知局限 |
+|---|---|---|
+| `CITY` | 去掉全部空白，再去掉明确的行政区划后缀（当前只有"市"），然后**精确相等** | 不做简称还原（"杭"≠"杭州"）、不做行政区划推断（"杭州西湖区"≠"杭州"）、不建行政区划库 |
+| `TARGET_ROLE` | 去掉全部空白后**字面精确相等** | 无法识别"后端开发"与"Java 后端开发实习生"这类包含关系，也无法识别同义词与中英文差异，会偏保守地报出不符 |
+
+两者都**不使用双向子串匹配**：子串包含会把"杭"误判成"杭州"，把"京"误判成"北京"。城市匹配做有限的写法规范化，岗位名称暂时只做字面匹配并如实标注局限，需要更宽松的匹配时应由调用方先把目标岗位写成与岗位名称一致的说法。
 - `deadline` 为空 **不得**推断为"长期有效"或"已过期"，按 `UNKNOWN` 处理。
 - 没有 `deadline` 且 `status=unknown` 时，`DEADLINE` 维度不产生 `CriterionResult`（无从判断），而不是伪造一个 `PASS`。
 - `status=listed` 或 `unknown` 时，`STATUS` 维度同样**不产生** `CriterionResult`。`listed` 只表示来源没标关闭，不能当作"确认可投"。

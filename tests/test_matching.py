@@ -7,12 +7,14 @@ import unittest
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from career.jobs.models import Job, JobStatus, RecruitType
+from career.jobs.models import Job, JobFreshness, JobStatus, RecruitType
 from career.matching.criteria import (
     build_gaps,
+    city_matches,
     evaluate_criteria,
     evaluate_preferences,
     is_hard_pass,
+    job_title_matches,
 )
 from career.matching.models import (
     CriterionKind,
@@ -101,8 +103,6 @@ class StatusCriterionTests(unittest.TestCase):
 
     def test_stale_freshness_does_not_fail(self):
         """数据时效旧不等于岗位已关，不得判 fail。"""
-        from career.jobs.models import JobFreshness
-
         criteria = evaluate_criteria(
             make_resume(),
             make_job(status=JobStatus.LISTED, freshness=JobFreshness.STALE),
@@ -213,6 +213,70 @@ class DeadlineCriterionTests(unittest.TestCase):
         self.assertIn("2026-12-16", item.reason)
 
 
+class CityMatchTests(unittest.TestCase):
+    """城市匹配：只做空白与明确后缀规范化后精确相等，不做简称或地理推断。"""
+
+    def test_identical_city_matches(self):
+        self.assertTrue(city_matches("杭州", "杭州"))
+
+    def test_municipality_suffix_is_normalized(self):
+        """「杭州」与「杭州市」是同一城市的两种写法。"""
+        self.assertTrue(city_matches("杭州", "杭州市"))
+        self.assertTrue(city_matches("杭州市", "杭州"))
+
+    def test_whitespace_is_ignored(self):
+        self.assertTrue(city_matches(" 杭州 ", "杭州市"))
+
+    def test_single_character_abbreviation_does_not_match(self):
+        """「杭」是简称，不是写法差异；不做简称猜测。"""
+        self.assertFalse(city_matches("杭", "杭州"))
+
+    def test_district_is_not_the_city(self):
+        """「杭州西湖区」不等于「杭州」，不做行政区划推断。"""
+        self.assertFalse(city_matches("杭州", "杭州西湖区"))
+        self.assertFalse(city_matches("杭州西湖区", "杭州"))
+
+    def test_different_cities_do_not_match(self):
+        self.assertFalse(city_matches("杭州", "成都"))
+
+    def test_empty_values_do_not_match(self):
+        self.assertFalse(city_matches("", "杭州"))
+        self.assertFalse(city_matches("杭州", ""))
+        self.assertFalse(city_matches("", ""))
+
+    def test_suffix_only_is_not_stripped_to_empty(self):
+        """只有后缀的输入不能被归一成空串后与空串相等。"""
+        self.assertFalse(city_matches("市", "杭州市"))
+
+    def test_prefix_containment_does_not_match(self):
+        """子串包含不是城市匹配依据：「京」不应匹配「北京」。"""
+        self.assertFalse(city_matches("京", "北京"))
+
+
+class JobTitleMatchTests(unittest.TestCase):
+    """岗位名称匹配：当前只做去空白后的字面精确匹配。"""
+
+    def test_identical_title_matches(self):
+        self.assertTrue(job_title_matches("Java 后端开发实习生", "Java 后端开发实习生"))
+
+    def test_inner_whitespace_is_ignored(self):
+        self.assertTrue(job_title_matches("Java后端开发实习生", "Java 后端开发实习生"))
+
+    def test_partial_role_does_not_match(self):
+        """局限：「后端开发」不会匹配「Java 后端开发实习生」，偏保守。"""
+        self.assertFalse(job_title_matches("后端开发", "Java 后端开发实习生"))
+
+    def test_superset_title_does_not_match(self):
+        """局限：更长的目标岗位也不会匹配更短的岗位名称。"""
+        self.assertFalse(
+            job_title_matches("Java 后端开发工程师", "Java 后端开发实习生")
+        )
+
+    def test_empty_values_do_not_match(self):
+        self.assertFalse(job_title_matches("", "Java 后端开发实习生"))
+        self.assertFalse(job_title_matches("Java 后端开发实习生", ""))
+
+
 class PreferenceTests(unittest.TestCase):
     """用户偏好：不产生 fail，只记录不一致。"""
 
@@ -234,6 +298,13 @@ class PreferenceTests(unittest.TestCase):
         resume = make_resume(target_cities=["杭州"])
         mismatches = evaluate_preferences(resume, make_job(cities=["杭州市"]))
         self.assertEqual(mismatches, [])
+
+    def test_city_abbreviation_is_a_mismatch(self):
+        """「杭」不是「杭州」的合法写法，应如实报出不符。"""
+        resume = make_resume(target_cities=["杭"])
+        mismatches = evaluate_preferences(resume, make_job(cities=["杭州"]))
+        self.assertEqual(len(mismatches), 1)
+        self.assertIs(mismatches[0].kind, PreferenceKind.CITY)
 
     def test_any_city_overlap_is_enough(self):
         resume = make_resume(target_cities=["杭州", "上海"])
@@ -320,6 +391,81 @@ class GapsTests(unittest.TestCase):
             make_resume(), make_job(deadline=date(2026, 12, 31)), as_of=AS_OF
         )
         self.assertEqual(build_gaps(criteria), [])
+
+
+class FreshnessHintTests(unittest.TestCase):
+    """数据时效提示：只提示核实，不改变硬条件判定。"""
+
+    def test_stale_freshness_adds_hint(self):
+        job = make_job(freshness=JobFreshness.STALE, deadline=date(2026, 12, 31))
+        gaps = build_gaps(evaluate_criteria(make_resume(), job, as_of=AS_OF), job)
+        hints = [g for g in gaps if g.startswith("[数据时效]")]
+        self.assertEqual(len(hints), 1)
+        self.assertIn("迟滞", hints[0])
+
+    def test_not_seen_freshness_adds_hint(self):
+        job = make_job(freshness=JobFreshness.NOT_SEEN, deadline=date(2026, 12, 31))
+        gaps = build_gaps(evaluate_criteria(make_resume(), job, as_of=AS_OF), job)
+        hints = [g for g in gaps if g.startswith("[数据时效]")]
+        self.assertEqual(len(hints), 1)
+        self.assertIn("未重现", hints[0])
+
+    def test_recent_freshness_adds_no_hint(self):
+        job = make_job(freshness=JobFreshness.RECENT, deadline=date(2026, 12, 31))
+        gaps = build_gaps(evaluate_criteria(make_resume(), job, as_of=AS_OF), job)
+        self.assertEqual([g for g in gaps if g.startswith("[数据时效]")], [])
+
+    def test_unknown_freshness_adds_no_hint(self):
+        job = make_job(freshness=JobFreshness.UNKNOWN, deadline=date(2026, 12, 31))
+        gaps = build_gaps(evaluate_criteria(make_resume(), job, as_of=AS_OF), job)
+        self.assertEqual([g for g in gaps if g.startswith("[数据时效]")], [])
+
+    def test_stale_does_not_change_hard_pass(self):
+        """数据旧不等于岗位已关闭，hard_pass 必须仍为 True。"""
+        job = make_job(
+            freshness=JobFreshness.STALE, status=JobStatus.LISTED, deadline=date(2026, 12, 31)
+        )
+        criteria = evaluate_criteria(make_resume(), job, as_of=AS_OF)
+        self.assertTrue(is_hard_pass(criteria))
+
+    def test_stale_does_not_create_fail_criterion(self):
+        job = make_job(freshness=JobFreshness.STALE, status=JobStatus.LISTED)
+        criteria = evaluate_criteria(make_resume(), job, as_of=AS_OF)
+        self.assertTrue(all(c.verdict is not MatchVerdict.FAIL for c in criteria))
+
+    def test_stale_hint_does_not_claim_job_is_closed(self):
+        """提示只要求核实，不得断言岗位已关闭或已过期。"""
+        job = make_job(freshness=JobFreshness.STALE, deadline=date(2026, 12, 31))
+        gaps = build_gaps(evaluate_criteria(make_resume(), job, as_of=AS_OF), job)
+        hint = next(g for g in gaps if g.startswith("[数据时效]"))
+        self.assertNotIn("已关闭", hint)
+        self.assertNotIn("已过期", hint)
+        self.assertIn("核实", hint)
+
+    def test_hint_appears_after_criterion_gaps(self):
+        """时效提示排在硬条件差距之后，不与"明确不符合"混淆。"""
+        job = make_job(
+            freshness=JobFreshness.STALE,
+            deadline=date(2026, 12, 10),
+        )
+        gaps = build_gaps(evaluate_criteria(make_resume(), job, as_of=AS_OF), job)
+        self.assertTrue(gaps[0].startswith("[明确不符合]"))
+        self.assertTrue(gaps[-1].startswith("[数据时效]"))
+
+    def test_no_job_means_no_hint(self):
+        """不传 job 时保持原有行为，不产生时效提示。"""
+        criteria = evaluate_criteria(
+            make_resume(), make_job(deadline=date(2026, 12, 31)), as_of=AS_OF
+        )
+        self.assertEqual(build_gaps(criteria), [])
+
+    def test_service_surfaces_freshness_hint(self):
+        """编排层要把时效提示带进 JobMatch.gaps。"""
+        service = MatchingService()
+        job = make_job(freshness=JobFreshness.STALE, deadline=date(2026, 12, 31))
+        match = service.match_one(make_resume(), job, as_of=AS_OF)
+        self.assertTrue(any(g.startswith("[数据时效]") for g in match.gaps))
+        self.assertTrue(match.hard_pass)
 
 
 class OrderTests(unittest.TestCase):
