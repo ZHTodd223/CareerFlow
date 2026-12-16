@@ -1,0 +1,1712 @@
+# CareerFlow 模块接口与数据模型契约
+
+本文定义三人并行开发时**跨模块传递的数据**和**服务方法签名**。它是 A、B、负责人之间唯一的接口约定。
+
+> **本文只写契约，不写实现。** 契约中标记为「已实现」的，源码里真实存在；标记为「待实现」的，是本轮之后要写的代码，目前不存在。
+
+## 目录
+
+1. [契约的效力与变更](#1-契约的效力与变更)
+2. [已实现模型清单（事实核对）](#2-已实现模型清单事实核对)
+3. [契约一：岗位匹配结果](#3-契约一岗位匹配结果)
+4. [契约二：个性化求职材料](#4-契约二个性化求职材料)
+5. [契约三：投递记录及业务状态](#5-契约三投递记录及业务状态)
+6. [契约四：招聘邮件事件](#6-契约四招聘邮件事件)
+7. [契约五：日程对象与冲突检测结果](#7-契约五日程对象与冲突检测结果)
+8. [契约六：Agent 工具调用结果](#8-契约六agent-工具调用结果)
+9. [契约七：错误与状态语义总表](#9-契约七错误与状态语义总表)
+10. [Mock 与测试替身替换表](#10-mock-与测试替身替换表)
+11. [合成数据规范](#11-合成数据规范)
+
+---
+
+## 1. 契约的效力与变更
+
+### 1.1 效力
+
+- **已实现模型**：字段名、类型、约束以源码为准，本文只做索引与使用说明。**任何人不得修改**。
+- **待实现契约**：字段名、方法名、返回类型是 A/B 与负责人之间的约定。**实现时不得擅自改名或改语义**。
+- 实现过程中发现契约不够用 → 提变更方案（[DEVELOPMENT_GUIDE.md 第 4.6 节](DEVELOPMENT_GUIDE.md#46-公共文件变更流程)），获批后**先改本文，再改代码**。
+
+### 1.2 变更流程
+
+1. 在 PR 描述里写：要改哪个契约、哪个字段/方法、为什么现有不够用、影响谁。
+2. 负责人确认后，由负责人修改本文（`docs/team/MODULE_CONTRACTS.md` 属公共层）。
+3. 相关各方同步更新自己的代码与测试。
+4. 变更提交与代码提交分开，便于回溯。
+
+### 1.3 归属与维护
+
+| 契约 | 维护人 | 实现人 | 状态 |
+|---|---|---|---|
+| `Job` / `JobQuery` / `JobSearchResult` / `JobProvider` | 负责人 | 负责人 | 已实现（冻结） |
+| `ResumeProfile` / `JobPreferences` / `ConfirmedResume` | 负责人 | 负责人 | 已实现（冻结） |
+| `ConfirmedImportJob` / `ManualJobStore` | 负责人 | 负责人 | 已实现（冻结） |
+| 岗位匹配结果 `MatchResult` | 负责人 | 负责人 | 待实现 |
+| 个性化材料 `MaterialRecord` 等 | 负责人定契约，组员 A 实现 | 组员 A | 待实现 |
+| 投递记录 `Application` | 负责人定契约，组员 A 实现 | 组员 A | 待实现 |
+| 招聘邮件事件 `JobMailEvent` | 负责人定契约，组员 B 实现 | 组员 B | 待实现 |
+| 日程 `ScheduleItem` / `ConflictResult` | 负责人定契约，组员 B 实现 | 组员 B | 待实现 |
+| Agent 工具结果 `ToolResult` | 负责人 | 负责人 | 待实现 |
+
+---
+
+## 2. 已实现模型清单（事实核对）
+
+以下内容**已在 `main @ ed1b430` 中真实存在**，字段与约束以源码为准。本文不复述全部字段，只指出复用要点与禁止事项。
+
+### 2.1 统一岗位 `Job`
+
+**位置**：`career/jobs/models.py:51`，从 `career.jobs` 导入。
+
+| 要点 | 说明 |
+|---|---|
+| 身份 | `(source, source_job_id)` 唯一，用 `job.identity` 得到 `"<source>:<source_job_id>"` |
+| `source` 取值 | 已有 `job_radar`、`offerdao`、`manual`；新来源用自己的稳定小写代码 |
+| 必填 | `source`、`source_job_id`、`title`、`company` |
+| 可为空 | `cities`、`recruit_types`、`recruit_labels` 默认空列表；`description`、`requirements`、`degree_min`、`grad_year`、`published_at`、`deadline`、`observed_at`、`validity_note`、`source_url`、`detail_url`、`apply_url` 默认 `None` |
+| 枚举 | `RecruitType`（intern/campus/social/full_time/part_time/other）、`JobStatus`（listed/closed/expired/unknown）、`JobFreshness`（recent/stale/not_seen/unknown） |
+| 不可变约定 | 模型本身可变（Pydantic），但**跨模块传递时应视为只读**；需要修改时用 `model_copy(deep=True)` |
+| 禁止 | 不得给 `Job` 加字段来表达匹配分、材料、投递状态。这些属于各自契约的模型 |
+
+### 2.2 查询条件与结果 `JobQuery` / `JobSearchResult`
+
+**位置**：`career/jobs/models.py:177`、`career/jobs/models.py:247`。
+
+- `JobQuery`：`keyword`（1–200 字符或 None）、`cities`、`recruit_types`、`limit`（1–100，默认 20）、`offset`（≥0）。`extra="forbid"`。
+- `JobSearchResult`：`source`、`status`（`ok`/`empty`/`failed`/`unavailable`）、`jobs`、`message`。四态互斥由 `model_validator` 强制：`ok` 必须有岗位，非 `ok` 必须无岗位，`failed`/`unavailable` 必须有非空 `message`。
+
+**使用纪律**：先看 `status` 再处理 `jobs`，不要写 `if result.jobs:` 把失败当空结果。
+
+### 2.3 岗位来源接口 `JobProvider`
+
+**位置**：`career/jobs/provider.py:7`。
+
+```python
+class JobProvider(ABC):
+    @abstractmethod
+    def search(self, query: JobQuery) -> JobSearchResult: ...
+```
+
+只有一个方法。**不得**给这个接口加方法（会破坏两个已有实现）。
+
+### 2.4 简历与求职画像
+
+**位置**：`career/schemas.py`。
+
+| 模型 | 关键字段 | 用途 |
+|---|---|---|
+| `EvidenceFact` | `value`、`evidence` | 一项带原文依据的事实 |
+| `Skill` | `name`、`evidence` | 技能 |
+| `ProjectExperience` | `name`、`description`、`tech_stack`、`evidence` | 项目经历 |
+| `ResumeConflict` / `ConflictStatement` | `field`、`statements`、`note` | 矛盾信息 |
+| `ResumeProfile` | `name`、`school`、`major`、`grade`、`work_experience_years`、`skills`、`projects`、`conflicts` | 简历客观事实 |
+| `JobPreferences` | `target_roles`、`target_cities`、`availability`、`evidence` | 求职意向 |
+| **`ConfirmedResume`** | `profile`、`preferences`、`user_fields`、`confirmed_at` | **用户确认后的画像快照** |
+| `ResumeRecord` | 含 `draft_profile`、`confirmed` | 会话工作区（**含未确认草稿**） |
+
+**关键区分（A 必须遵守）**：
+
+- 材料生成、匹配、投递**只能使用 `ConfirmedResume`**（用户已确认）。
+- **不得**使用 `ResumeRecord.draft_profile`（未确认草稿）作为业务输入。
+- `ConfirmedResume` 没有 `resume_id` 字段。跨模块传递时由调用方附加身份，或在 A2 持久化时生成 `resume_id`（见契约三）。
+
+### 2.5 手动导入岗位
+
+**位置**：`career/jobs/manual_job_models.py`。
+
+| 模型 | 说明 |
+|---|---|
+| `JobExtraction` / `JobDraft` / `ImportRecord` | 手动导入的内部流程模型，**跨模块不使用** |
+| `ConfirmedImportJob` | `job: Job`、`jd_text: str`、`draft: JobDraft`、`confirmed_at` |
+| `ManualJobStore` | 会话内已确认快照库；`.jobs` 返回 `list[Job]` 深拷贝，`.snapshots` 返回 `list[ConfirmedImportJob]` 深拷贝 |
+
+**复用方式**：需要手动导入的岗位时，用 `ManualJobStore.jobs`（统一 `Job`）。需要原始 JD 文本时，用 `.snapshots` 找对应 `ConfirmedImportJob.jd_text`。**不要重新解析 JD，不要重新调模型。**
+
+### 2.6 既有服务入口
+
+| 服务 | 方法 | 说明 |
+|---|---|---|
+| `JobService` | `search(query, sources=None) -> JobServiceResult` | 双源查询，来源异常隔离 |
+| `ResumeService` | `load_file` / `import_text` / `extract` / `update_draft` / `confirm` / `reopen` | 简历流程 |
+| `ManualJobService` | `extract(record, consented=True)` / `update_draft` / `confirm(..., acknowledged=True)` | 手动导入流程 |
+| `get_chat_model()` | `-> ChatOpenAI` | **唯一**模型客户端入口 |
+
+---
+
+## 3. 契约一：岗位匹配结果
+
+**状态**：待实现。**归属**：负责人（`career/matching/`）。**实现波次**：W1–W2。
+
+### 3.1 设计目标
+
+把「已确认简历 + 岗位」变成「可解释的匹配结果」：哪些**招聘方硬性资格条件**满足、哪些不满足、哪些无法判断，并给出可追溯的理由。**不做投递、不做材料生成。**
+
+### 3.2 两类条件必须分开：用户偏好 ≠ 招聘方资格
+
+这是本契约最重要的一条区分，**混用会造成虚假的"不符合"**：
+
+| 类别 | 含义 | 判定方式 | 举例 |
+|---|---|---|---|
+| **招聘方硬性资格**（`CriterionKind`） | 岗位明确要求的客观门槛 | 程序按岗位字段与简历事实比对，三态判定 | 学历要求"本科及以上"、届次"2027 届"、岗位截止日期已过 |
+| **用户求职偏好** | 用户自己的筛选意愿 | 只作为**筛选项**，不产生 `fail` | 意向城市"杭州"、目标岗位"后端开发" |
+
+具体规则：
+
+- **`CITY` 属于偏好，不是资格。** 岗位在成都、用户意向杭州，只表示"不在意向城市"，**不能判定为 `FAIL`**。该维度的 `verdict` 用 `UNKNOWN` 或直接不产生 `CriterionResult`，并在 `preferences_mismatch` 中单独记录。
+- **目标岗位（`preferences.target_roles`）同理**：岗位标题与目标岗位不一致不是"不符合资格"，只是不匹配用户意愿。
+- 真正的硬性资格来自岗位侧的明确要求：`Job.degree_min`、`Job.grad_year`、`Job.deadline`、`Job.recruit_types`。
+- 招聘类型（`RECRUIT_TYPE`）介于两者之间：它既是招聘方标注的类型，也是用户想找的类型。**只有岗位侧明确标注且与用户明确排除的类型冲突时才算 `FAIL`**；用户未表达偏好时按 `PASS`/`UNKNOWN` 处理，不算 `FAIL`。
+
+### 3.3 模型
+
+```python
+# career/matching/models.py（待实现）
+from enum import StrEnum
+from pydantic import BaseModel, ConfigDict, Field, AwareDatetime
+from career.jobs.models import Job
+from career.schemas import ConfirmedResume
+
+
+class MatchVerdict(StrEnum):
+    """单条硬条件的判定结果。"""
+    PASS = "pass"            # 明确满足
+    FAIL = "fail"            # 明确不满足
+    UNKNOWN = "unknown"      # 信息不足，无法判断（不等于不满足）
+
+
+class CriterionKind(StrEnum):
+    """招聘方硬性资格维度。只列出岗位侧能提供依据的。"""
+    RECRUIT_TYPE = "recruit_type"      # 招聘类型（岗位明确标注 vs 用户明确排除）
+    DEGREE = "degree"                  # 最低学历（Job.degree_min）
+    GRAD_YEAR = "grad_year"            # 毕业届次（Job.grad_year）
+    DEADLINE = "deadline"              # 岗位标注的截止日期
+
+
+class PreferenceKind(StrEnum):
+    """用户求职偏好维度。不产生 fail，只用于筛选与提示。"""
+    CITY = "city"                      # 意向城市（JobPreferences.target_cities）
+    TARGET_ROLE = "target_role"        # 目标岗位（JobPreferences.target_roles）
+
+
+class CriterionResult(BaseModel):
+    """一条招聘方硬性资格的判定，必须能回指依据。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    kind: CriterionKind
+    verdict: MatchVerdict
+    requirement: str = Field(default="", description="岗位侧的要求原文或结构化值")
+    candidate: str = Field(default="", description="简历侧的事实值；缺失时为空")
+    reason: str = Field(default="", description="面向用户的简短解释")
+
+
+class PreferenceMismatch(BaseModel):
+    """用户偏好与岗位不一致。是筛选信息，不是资格不符。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    kind: PreferenceKind
+    preference: str = Field(description="用户的偏好值，例如 杭州")
+    actual: str = Field(description="岗位的实际值，例如 成都")
+
+
+class JobMatch(BaseModel):
+    """一个岗位的匹配结果。不含材料、不含投递状态。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    job: Job
+    criteria: list[CriterionResult] = Field(default_factory=list)
+    hard_pass: bool = Field(
+        description=(
+            "仅表示未发现明确不符合的硬性资格（没有 verdict=fail 的 criterion）。"
+            "不代表已确认满足全部招聘要求；unknown 项可能是不满足但信息不足。"
+        )
+    )
+    preference_mismatches: list[PreferenceMismatch] = Field(
+        default_factory=list,
+        description="用户偏好不一致项；不影响 hard_pass",
+    )
+    explanation: str = Field(default="", description="模型给出的匹配说明；仅解释，不改判定")
+    gaps: list[str] = Field(default_factory=list, description="明确的差距，来自 fail 或 unknown 条件")
+    matched_at: AwareDatetime
+
+
+class MatchBatch(BaseModel):
+    """一次匹配的完整结果。"""
+    model_config = ConfigDict(extra="forbid")
+
+    resume_confirmed_at: AwareDatetime = Field(
+        description="本次匹配使用的简历确认时间；用于判断结果是否过期"
+    )
+    matches: list[JobMatch] = Field(default_factory=list)
+    total_candidates: int = Field(ge=0, description="参与匹配的岗位数（去重后）")
+```
+
+### 3.4 服务接口
+
+```python
+# career/matching/service.py（待实现）
+class MatchingService:
+    def __init__(self, *, model=None): ...
+
+    def match(
+        self,
+        resume: ConfirmedResume,
+        jobs: list[Job],
+        *,
+        max_candidates: int = 50,
+    ) -> MatchBatch:
+        """对岗位做硬条件筛选 + 模型解释。不生成材料，不写数据库。"""
+
+    def explain(self, resume: ConfirmedResume, job: Job) -> JobMatch:
+        """单个岗位的完整匹配（含模型解释）。"""
+```
+
+**约定**：
+
+- `criteria` 的顺序固定为 `RECRUIT_TYPE`、`DEGREE`、`GRAD_YEAR`、`DEADLINE`，只包含能判断的维度。**`CITY` 不在 `criteria` 中**，它走 `preference_mismatches`。
+- `hard_pass` 只由 `criteria` 决定，**不受 `explanation` 影响**。模型不能说"其实可以"就翻转 `fail`。
+- `hard_pass=True` 的语义是"没有发现明确的资格不符"，**不是"确认满足全部招聘要求"**。界面文案必须体现这一点，不能写成"完全匹配"。
+- **信息不足一律 `UNKNOWN`**：岗位未写 `degree_min`、简历未写学历/届次时，不得推断为 `PASS` 或 `FAIL`。
+- `explanation` 只能解释，不能引入简历/岗位中不存在的事实，也不能覆盖确定性判定。
+- 空岗位列表返回 `MatchBatch(matches=[], total_candidates=0)`，不抛异常。
+
+### 3.5 时间与状态的三个不同概念
+
+这三个字段经常被混为一谈，**判定时必须分开**：
+
+| 概念 | 字段 | 含义 | 能否推出"不能投" |
+|---|---|---|---|
+| **截止时间** | `Job.deadline` | 招聘方标注的报名截止日期 | 已过 → `DEADLINE` 判 `FAIL`（明确不符合） |
+| **招聘状态** | `Job.status` | 来源是否标记关闭/过期 | `closed`/`expired` → 可作为不符合依据；`listed` **不等于**仍在招 |
+| **数据时效** | `Job.observed_at` / `Job.freshness` | 这条记录最近一次被观测到的时间 | **不能**。`stale`/`not_seen` 只说明数据旧，不说明岗位已关 |
+
+规则：
+
+- `freshness=stale` 或 `not_seen` **不得**判 `FAIL`，只能在 `reason` 或 `gaps` 中提示"数据可能已过期，请核实"。
+- `deadline` 为空 **不得**推断为"长期有效"或"已过期"，按 `UNKNOWN` 处理。
+- 没有 `deadline` 且 `status=unknown` 时，`DEADLINE` 维度不产生 `CriterionResult`（无从判断），而不是伪造一个 `PASS`。
+
+### 3.6 不做评分
+
+**不引入匹配分数、权重、排序分。** 理由：
+
+- 分数需要可辩护的权重，当前没有数据支撑，任意权重会制造虚假精确感。
+- 用户真正需要的是"哪些明确不符合、哪些不确定"，而不是一个 0–100 的数字。
+- 排序需求由用户偏好筛选 + 发布时间解决，不需要综合评分。
+
+如果将来确有排序需求，应先有真实使用数据再设计，不在本轮预留字段。
+
+### 3.7 与 A/B 的关系
+
+- **不依赖 A/B**。输入是已实现的 `ConfirmedResume` 与 `Job`。
+- A 的材料生成可以接收 `JobMatch` 作为可选输入（用于"针对差距写材料"），但**必须能只靠 `ConfirmedResume + Job` 工作**，不能把 `JobMatch` 变成硬依赖。
+
+---
+
+## 4. 契约二：个性化求职材料
+
+**状态**：待实现。**归属**：组员 A（`career/materials/`）。**实现波次**：W1。
+
+### 4.1 设计目标
+
+基于**已确认简历**与**岗位**生成六类材料草稿，用户修改并确认后形成快照。**所有关于用户的事实必须有可核对的依据，或由用户明确补充并确认。**
+
+两条不可让步的底线：
+
+1. **外发授权在服务层检查。** 把简历、个人信息发送给外部模型前必须获得明确授权；`generate` 用 `consented is True` 在服务层判定，**不能只依赖页面按钮禁用**。这与既有 `ManualJobService.extract(record, consented=True)` 的做法一致。
+2. **证据校验不是幻觉防火墙。** 逐字证据只能证明"这句话在简历里出现过"，**不能保证模型没有编造、曲解或漏抽**。材料最终必须经用户阅读核对才能确认；契约中的校验只是把"无依据的断言"显式暴露出来，不是自动放行。
+
+### 4.2 材料类型
+
+```python
+# career/materials/models.py（待实现）
+from enum import StrEnum
+
+
+class MaterialType(StrEnum):
+    RESUME_SUGGESTION = "resume_suggestion"  # 简历优化建议
+    COVER_LETTER = "cover_letter"            # 求职信
+    GREETING = "greeting"                    # 打招呼话术
+    APPLICATION_EMAIL = "application_email"  # 投递邮件
+    SELF_INTRO = "self_intro"                # 自我介绍
+    INTERVIEW_PREP = "interview_prep"        # 面试准备建议
+```
+
+**只实现这六类。** 新增类型需负责人批准并更新本节。
+
+### 4.3 事实依据的两种合法来源
+
+材料中的事实断言只有两种合法来源，**必须能被区分**：
+
+| 来源 | 判定方式 | 含义 |
+|---|---|---|
+| **简历原文证据** | `MaterialFact.evidence` 非空，且逐字存在于 `ConfirmedResume` 对应字段的 `evidence` 中 | 简历里写过，可核对 |
+| **用户补充并确认** | `MaterialFact.user_supplied=True`，且该字段路径出现在 `ConfirmedResume.user_fields` 中 | 简历没写，用户自己填的 |
+
+`ConfirmedResume` 已实现这一机制，**直接复用，不重新设计简历模型**：
+
+- `user_fields: set[str]`（`career/schemas.py:121`）记录用户手工填写/修改过的字段路径。
+- 用户填写时 `EvidenceFact.evidence` 为空字符串（`career/resume_service.py:592` 只构造 `EvidenceFact(value=value)`），因此"无证据"与"用户提供"是同一件事的两面。
+
+**`user_fields` 的真实路径与粒度（照抄源码，不要臆造）**：
+
+| 路径 | 粒度 | 来源 |
+|---|---|---|
+| `profile.name`、`profile.school`、`profile.major`、`profile.grade`、`profile.work_experience_years` | **单字段级** | `resume_service.py:593` |
+| `profile.skills` | **整个列表级** | `resume_service.py:607` |
+| `profile.projects` | **整个列表级** | `resume_service.py:615` |
+| `preferences.target_roles`、`preferences.target_cities`、`preferences.availability` | **整个列表/字段级** | `resume_service.py:633` |
+
+**粒度限制必须在实现中如实处理**：`user_fields` 只标记"用户改过技能列表"，**不区分列表里哪一条是用户加的**。因此：
+
+- 对单字段级路径（如 `profile.school`）：`evidence == ""` 且 `profile.school ∈ user_fields` → 可判 `user_supplied=True`。
+- 对列表级路径（如 `profile.skills`）：**不能**仅凭 `profile.skills ∈ user_fields` 就放行任意一条技能。必须额外核对这条 `statement` 的取值确实出现在 `resume.profile.skills` 的当前项中（`Skill.name`），否则仍判无依据。
+
+这条限制是既有模型的真实粒度决定的，**不通过新增简历字段来解决**（那会改动公共模型）。材料侧承担这个判断成本。
+
+**推论**：`evidence` 为空 **且** 无法通过上述规则确认是用户提供的断言，既不是简历原文、也不是用户确认过的事实 —— 它就是无依据断言，必须进 `unsupported_claims`。
+
+**判定从严**：无法确定来源时，归入 `unsupported_claims`（阻止确认），而不是放行。误拦一条可以靠用户修改通过，误放一条会写进最终材料。
+
+### 4.4 模型
+
+```python
+# career/materials/models.py（待实现）
+from datetime import datetime
+from pydantic import BaseModel, ConfigDict, Field, AwareDatetime
+
+
+class MaterialFact(BaseModel):
+    """材料中的一条事实断言及其依据。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    statement: str = Field(description="材料中的一句话")
+    resume_field: str = Field(
+        default="",
+        description=(
+            "该断言对应的 ConfirmedResume 字段路径，例如 profile.school、"
+            "profile.skills、preferences.target_cities；无法定位时为空字符串"
+        ),
+    )
+    evidence: str = Field(
+        default="",
+        description=(
+            "简历原文片段，必须是 ConfirmedResume 中对应字段 evidence 的逐字子串；"
+            "用户补充的事实为空字符串"
+        ),
+    )
+    user_supplied: bool = Field(
+        default=False,
+        description="True 表示该事实来自用户填写并已在简历确认时确认，不是模型从原文抽取",
+    )
+    is_placeholder: bool = Field(
+        default=False,
+        description="True 表示这是让用户补充的占位提示，不是已声称的事实",
+    )
+
+
+class MaterialDraft(BaseModel):
+    """模型生成经校验后的可编辑草稿。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    material_type: MaterialType
+    content: str = Field(description="完整材料正文，Markdown 或纯文本")
+    facts: list[MaterialFact] = Field(
+        default_factory=list,
+        description="正文中涉及用户事实的断言；每条都要有简历证据或用户确认标记",
+    )
+    unsupported_claims: list[MaterialFact] = Field(
+        default_factory=list,
+        description="校验发现的无依据断言；保留在草稿中供用户修改，非空时禁止确认",
+    )
+    resume_confirmed_at: AwareDatetime = Field(
+        description="生成本草稿时使用的简历确认时间；用于判断材料是否基于过期简历"
+    )
+    revision: int = Field(default=0, ge=0)
+
+
+class ConfirmedMaterial(BaseModel):
+    """用户确认后的不可变快照。"""
+    model_config = ConfigDict(extra="forbid")
+
+    material_type: MaterialType
+    content: str
+    facts: list[MaterialFact]
+    confirmed_at: AwareDatetime
+    resume_confirmed_at: AwareDatetime = Field(
+        description="继承自确认时的草稿；简历重新确认后此材料视为过期"
+    )
+    job_identity: str = Field(description="对应岗位的 Job.identity，格式 <source>:<source_job_id>")
+
+
+class MaterialRecord(BaseModel):
+    """一次材料生成的完整工作区。"""
+    model_config = ConfigDict(extra="forbid")
+
+    material_type: MaterialType
+    job_identity: str
+    draft: MaterialDraft | None = None
+    confirmed: ConfirmedMaterial | None = None
+    revision: int = Field(default=0, ge=0)
+```
+
+**为什么 `resume_confirmed_at` 放在 `MaterialDraft` 上**：草稿本身就依赖某一次简历确认，`confirm` 直接继承草稿的值，不重新读取简历。这样"生成用哪一版简历"在草稿阶段就固化，不会因中途简历重新确认而悄悄改变。`ConfirmedMaterial` 保留同名副本，用于事后核对。
+
+**为什么 `unsupported_claims` 是 `list[MaterialFact]` 而不是 `list[str]`**：需要保留 `statement` 与 `resume_field` 才能让用户知道"哪句话缺依据、本该对应哪个字段"，也才能在用户修改后重新核验（见 4.5）。
+
+### 4.5 服务接口
+
+```python
+# career/materials/service.py（待实现）
+class MaterialService:
+    def __init__(self, *, model=None): ...
+
+    def generate(
+        self,
+        resume: ConfirmedResume,
+        job: Job,
+        material_type: MaterialType,
+        *,
+        consented: bool = False,
+    ) -> MaterialRecord:
+        """生成一次草稿。模型只调用一次。
+
+        consented 必须是严格 True：False/None/非布尔值一律抛 MaterialConsentRequired，
+        且不创建模型客户端、不发起请求。页面禁用按钮只是体验，不是授权边界。
+        """
+
+    def update_draft(
+        self,
+        record: MaterialRecord,
+        content: str,
+        *,
+        resume: ConfirmedResume,
+    ) -> MaterialRecord:
+        """保存用户修改，并用 resume 重新核验受影响的事实。
+
+        修改后不能沿用旧的 unsupported_claims 判定：必须对改动涉及的断言
+        重新校验，未通过的新断言进入 unsupported_claims，已修复的移出。
+        内容变化使 confirmed 失效并 revision+1。
+        """
+
+    def confirm(
+        self,
+        record: MaterialRecord,
+        *,
+        acknowledged: bool = False,
+    ) -> MaterialRecord:
+        """acknowledged is True 且草稿无未处理 unsupported_claims 时才生成快照。
+
+        存在 unsupported_claims 时抛 MaterialUnresolvedClaims；
+        resume_confirmed_at 直接继承草稿，不重新读取简历。
+        """
+```
+
+**`update_draft` 为什么需要 `resume` 参数**：重新核验必须能访问简历原文与 `user_fields`。如果只传 `content`，服务无法判断"用户改完的这句话现在有没有依据"，只能清空 `unsupported_claims` 假装通过 —— 这正是要禁止的绕过路径。
+
+**重新核验的范围（不是全量重跑模型）**：
+
+1. 对比新旧 `content`，定位被修改的断言：`MaterialFact.statement` 不再出现在新 `content` 中的视为删除；新出现且未匹配旧断言的视为新增或修改。
+2. 对新增/修改的断言重新执行 4.3 的依据判定。
+3. 未受影响的断言保留原判定，不重复消耗模型调用。
+4. `unsupported_claims` 完全由本次核验结果重建，**不接受调用方传入**（与 `ManualJobService.update_draft` 不采信外部 `evidence` 的做法一致）。
+
+**错误类型**（定义在 `career/materials/models.py` 或 `errors.py`）：
+
+```python
+class MaterialError(ValueError):
+    """材料流程可向用户说明的错误基类。"""
+
+class MaterialInputError(MaterialError):
+    """输入不足：简历未确认、岗位缺 title/company、材料类型未知。"""
+
+class MaterialConsentRequired(MaterialError):
+    """未获得向外部模型发送简历/个人信息的明确授权。"""
+
+class MaterialGenerationError(MaterialError):
+    """模型调用失败或输出不符合约定结构。"""
+
+class MaterialConfirmationRequired(MaterialError):
+    """未显式确认。"""
+
+class MaterialUnresolvedClaims(MaterialError):
+    """草稿仍存在无依据的事实断言，不允许确认。"""
+
+class MaterialValidationError(MaterialError):
+    """草稿内容不合法（例如 content 为空、超长）。"""
+```
+
+### 4.6 校验能做什么、不能做什么
+
+**能做**：
+
+- 判断一段 `evidence` 是否逐字出现在简历对应字段中。
+- 区分"简历原文""用户确认补充""无依据"三种情况。
+- 把无依据断言从 `facts` 移到 `unsupported_claims`，并阻止确认。
+- 阻止用户通过清空 `unsupported_claims` 绕过校验（重建而非接受传入）。
+
+**不能做**：
+
+- 不能保证模型没有编造简历里没写但听起来合理的内容 —— 只要伪造的 `evidence` 恰好是原文片段，逐字校验就会通过。
+- 不能保证模型正确理解原文（把"了解 Python"写成"精通 Python"仍可能通过字符串校验）。
+- 不能保证模型没有漏掉简历里实际存在的事实。
+- 不能判断简历本身是否真实。
+
+因此：**确认材料前的用户核对不可省略**。`confirm` 必须有 `acknowledged is True`，界面必须展示 `facts` 的 `evidence` 与全部 `unsupported_claims`，让用户能逐条对照。这与既有 `ConfirmedResume` / `ConfirmedImportJob` 的"证据 + 显式确认"范式一致。
+
+### 4.7 与既有代码的关系
+
+| 复用 | 方式 |
+|---|---|
+| `get_chat_model()` | `MaterialService(model=None)` 时惰性调用；`consented is not True` 时不调用 |
+| `ConfirmedResume` | 唯一允许的简历输入 |
+| `ConfirmedResume.user_fields` | 判定"用户补充并确认"的依据，**不新建简历模型** |
+| `Job` | 唯一允许的岗位输入 |
+| `prompts/` 目录约定 | 提示词放 `prompts/materials/<type>.txt` |
+| 证据校验思想 | 参考 `career/resume_service.validate_extraction`，但**不复用其函数**（那是简历专用） |
+
+**禁止**：
+
+- 不得 import `career.resume_service` 的私有函数。
+- 不得修改 `career/schemas.py`。
+- 不得在 `career/materials/` 里定义新的简历模型或新的 `user_fields` 机制。
+
+### 4.8 与 A2/A3 的关系
+
+- A2 持久化时，`MaterialRecord` 需要 `application_id` 或 `material_id` 作为主键。**这由 A2 的契约三决定**，不在本契约里加字段。
+- A2 的 `materials` 表需要存 `resume_confirmed_at`，用于判断历史材料是否基于过期简历（见 5.6）。
+- A3 的 API 输出模型从 `MaterialRecord` 转换。`unsupported_claims` **必须输出**（不能隐藏），否则前端无法提示用户；内部路径字段可以裁剪。
+- A3 的生成接口必须要求请求体显式携带授权字段，并在 service 层透传为 `consented=True`。
+
+---
+
+## 5. 契约三：投递记录及业务状态
+
+**状态**：待实现。**归属**：组员 A（`career/db/`）。**实现波次**：W2–W3。
+
+### 5.1 设计目标
+
+把「岗位、材料、投递动作、状态变化」持久化到 MySQL，支持查询与状态推进。**不做真实投递**（只做本地模拟记录）。
+
+### 5.2 实体与关系
+
+```
+求职画像 resume_snapshots (1) ──< (N) 投递记录 applications
+岗位 job_refs (1) ──────────────< (N) 投递记录 applications
+投递记录 applications (1) ──────< (N) 求职材料 materials
+投递记录 applications (1) ──────< (N) 状态变更 application_status_events
+岗位收藏 job_favorites（独立）
+```
+
+**岗位不建独立表**：`Job` 来自外部数据源，会变化。投递记录里**内嵌岗位快照**（`job_source`、`job_source_job_id`、`job_title`、`job_company`、`job_snapshot_json`），保证历史可追溯。
+
+### 5.3 模型
+
+```python
+# career/db/models.py（待实现）
+from datetime import date, datetime
+from enum import StrEnum
+from pydantic import BaseModel, ConfigDict, Field, AwareDatetime
+
+
+class ApplicationStatus(StrEnum):
+    DRAFT = "draft"              # 已创建，未提交
+    SUBMITTED = "submitted"      # 已提交（模拟或真实，由 source 区分）
+    INTERVIEWING = "interviewing"
+    OFFERED = "offered"
+    REJECTED = "rejected"
+    CANCELLED = "cancelled"
+
+
+class ApplicationSource(StrEnum):
+    MANUAL = "manual"            # 用户手工记录
+    SIMULATED = "simulated"      # 系统模拟投递（当前唯一允许的"投递"）
+    EXTERNAL = "external"        # 真实外部投递（当前不实现，保留语义）
+
+
+class JobSnapshot(BaseModel):
+    """投递时的岗位快照，避免外部岗位变化后历史失真。"""
+    model_config = ConfigDict(extra="forbid")
+
+    source: str
+    source_job_id: str
+    title: str
+    company: str
+    cities: list[str] = Field(default_factory=list)
+    source_url: str | None = None
+
+    @property
+    def identity(self) -> str:
+        return f"{self.source}:{self.source_job_id}"
+
+
+class Application(BaseModel):
+    """一条投递记录。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    application_id: str = Field(description="UUID 字符串")
+    user_id: str = Field(default="local")
+    job: JobSnapshot
+    status: ApplicationStatus = ApplicationStatus.DRAFT
+    source: ApplicationSource = ApplicationSource.MANUAL
+    resume_confirmed_at: AwareDatetime | None = Field(
+        default=None, description="投递时使用的简历确认时间"
+    )
+    note: str = Field(default="", max_length=2000)
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+
+
+class ApplicationStatusEvent(BaseModel):
+    """状态变更历史，用于审计与幂等判断。"""
+    model_config = ConfigDict(extra="forbid")
+
+    application_id: str
+    from_status: ApplicationStatus | None
+    to_status: ApplicationStatus
+    reason: str = Field(default="")
+    occurred_at: AwareDatetime
+
+
+class JobFavorite(BaseModel):
+    """岗位收藏。"""
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: str = Field(default="local")
+    job: JobSnapshot
+    created_at: AwareDatetime
+```
+
+### 5.4 状态转换规则
+
+```
+draft ──submit──> submitted ──interview──> interviewing ──offer──> offered
+  │                   │                          │
+  │                   │                          └──reject──> rejected
+  │                   └──reject────────────────────────────────────> rejected
+  └──cancel──> cancelled
+
+终态：offered / rejected / cancelled（不可再转换）
+```
+
+| 从 | 允许到 |
+|---|---|
+| `draft` | `submitted`、`cancelled` |
+| `submitted` | `interviewing`、`rejected`、`cancelled` |
+| `interviewing` | `offered`、`rejected`、`cancelled` |
+| `offered` / `rejected` / `cancelled` | 无（终态） |
+
+**规则**：
+
+- 非法转换抛 `ApplicationTransitionError`，不改数据库。
+- 转换到相同状态视为幂等成功（不新增 `ApplicationStatusEvent`）。
+- 每次有效转换写一条 `ApplicationStatusEvent`，与 `Application.status` 更新在**同一事务**。
+
+### 5.5 Repository 接口
+
+```python
+# career/db/repositories.py（待实现）
+from abc import ABC, abstractmethod
+
+
+class ApplicationRepository(ABC):
+    @abstractmethod
+    def create(self, application: Application) -> Application: ...
+
+    @abstractmethod
+    def get(self, application_id: str, *, user_id: str = "local") -> Application | None: ...
+
+    @abstractmethod
+    def list_by_user(
+        self, *, user_id: str = "local", status: ApplicationStatus | None = None, limit: int = 50, offset: int = 0
+    ) -> list[Application]: ...
+
+    @abstractmethod
+    def update_status(
+        self, application_id: str, to_status: ApplicationStatus, *, reason: str = "", occurred_at: datetime
+    ) -> Application:
+        """原子更新状态并写事件；非法转换抛 ApplicationTransitionError。"""
+
+    @abstractmethod
+    def find_by_job(self, job_identity: str, *, user_id: str = "local") -> Application | None:
+        """按 (source, source_job_id) 查是否已有投递记录。"""
+
+
+class MaterialRepository(ABC):
+    @abstractmethod
+    def save(self, material: MaterialRecord, *, application_id: str) -> MaterialRecord: ...
+
+    @abstractmethod
+    def list_by_application(self, application_id: str) -> list[MaterialRecord]: ...
+
+
+class FavoriteRepository(ABC):
+    @abstractmethod
+    def add(self, favorite: JobFavorite) -> JobFavorite: ...
+    @abstractmethod
+    def remove(self, job_identity: str, *, user_id: str = "local") -> bool: ...
+    @abstractmethod
+    def list_by_user(self, *, user_id: str = "local", limit: int = 50) -> list[JobFavorite]: ...
+```
+
+**接口纪律**：
+
+- 只包含当前被调用的方法。**不要**提前加 `delete_all`、`bulk_import`、`search_by_keyword`。
+- 返回值一律是领域模型，不是数据库行。
+- 异常语义统一（见第 9 节）。
+
+### 5.6 表结构（待负责人确认）
+
+```sql
+-- 投递记录
+CREATE TABLE applications (
+    application_id    CHAR(36)     NOT NULL PRIMARY KEY,
+    user_id           VARCHAR(64)  NOT NULL DEFAULT 'local',
+    job_source        VARCHAR(64)  NOT NULL,
+    job_source_job_id VARCHAR(255) NOT NULL,
+    job_title         VARCHAR(255) NOT NULL,
+    job_company       VARCHAR(255) NOT NULL,
+    job_snapshot_json JSON         NOT NULL,
+    status            VARCHAR(32)  NOT NULL,
+    source            VARCHAR(32)  NOT NULL,
+    resume_confirmed_at DATETIME(6) NULL,
+    note              TEXT         NOT NULL,
+    created_at        DATETIME(6)  NOT NULL,
+    updated_at        DATETIME(6)  NOT NULL,
+    UNIQUE KEY uk_application_job (user_id, job_source, job_source_job_id),
+    KEY idx_application_status (user_id, status, updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 状态变更事件
+CREATE TABLE application_status_events (
+    event_id       BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    application_id CHAR(36)     NOT NULL,
+    from_status    VARCHAR(32)  NULL,
+    to_status      VARCHAR(32)  NOT NULL,
+    reason         VARCHAR(500) NOT NULL DEFAULT '',
+    occurred_at    DATETIME(6)  NOT NULL,
+    KEY idx_event_application (application_id, occurred_at),
+    CONSTRAINT fk_event_application FOREIGN KEY (application_id)
+        REFERENCES applications (application_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 求职材料
+CREATE TABLE materials (
+    material_id     CHAR(36)     NOT NULL PRIMARY KEY,
+    application_id  CHAR(36)     NOT NULL,
+    material_type   VARCHAR(32)  NOT NULL,
+    content         MEDIUMTEXT   NOT NULL,
+    facts_json      JSON         NOT NULL,
+    version         INT          NOT NULL DEFAULT 1,
+    confirmed_at    DATETIME(6)  NOT NULL,
+    resume_confirmed_at DATETIME(6) NOT NULL,
+    created_at      DATETIME(6)  NOT NULL,
+    UNIQUE KEY uk_material_version (application_id, material_type, version),
+    CONSTRAINT fk_material_application FOREIGN KEY (application_id)
+        REFERENCES applications (application_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 岗位收藏
+CREATE TABLE job_favorites (
+    user_id           VARCHAR(64)  NOT NULL DEFAULT 'local',
+    job_source        VARCHAR(64)  NOT NULL,
+    job_source_job_id VARCHAR(255) NOT NULL,
+    job_snapshot_json JSON         NOT NULL,
+    created_at        DATETIME(6)  NOT NULL,
+    PRIMARY KEY (user_id, job_source, job_source_job_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+```
+
+**说明**：
+
+- 时间统一存 UTC，`DATETIME(6)` 不带时区，由应用层保证写入前转 UTC。
+- `utf8mb4_0900_ai_ci` 需 MySQL 8.0+；若环境是 5.7，改用 `utf8mb4_unicode_ci`（需负责人确认）。
+- `job_snapshot_json` 存 `JobSnapshot.model_dump_json()`。
+- 表结构是**设计草案**，A 必须先提 PR 由负责人确认后才能落地。
+
+### 5.7 服务接口
+
+```python
+# career/db/service.py 或 career/materials/application_service.py（待实现）
+class ApplicationService:
+    def __init__(self, repository: ApplicationRepository): ...
+
+    def create(
+        self, job: Job, *, note: str = "", resume_confirmed_at: datetime | None = None
+    ) -> Application:
+        """创建 draft 记录；同一 (user, job) 已存在时抛 ApplicationDuplicateError。"""
+
+    def submit(self, application_id: str) -> Application:
+        """draft → submitted。当前只产生本地模拟记录，不触达外部平台。"""
+
+    def transition(self, application_id: str, to_status: ApplicationStatus, *, reason: str = "") -> Application:
+        """通用状态推进，内部校验转换合法性。"""
+```
+
+---
+
+## 6. 契约四：招聘邮件事件
+
+**状态**：待实现。**归属**：组员 B（`career/mail/`）。**实现波次**：W1–W3。
+
+### 6.1 设计目标
+
+把只读拉取的邮件，识别为结构化的招聘事件。**不做自动回复、不做自动改期、不做自动建日程**（建日程由负责人 P5 工作流决定）。
+
+### 6.2 邮件读取模型
+
+```python
+# career/mail/models.py（待实现）
+from datetime import datetime
+from enum import StrEnum
+from pydantic import BaseModel, ConfigDict, Field, AwareDatetime
+
+
+class MailFetchStatus(StrEnum):
+    OK = "ok"
+    EMPTY = "empty"
+    FAILED = "failed"
+    UNAVAILABLE = "unavailable"
+
+
+class MailboxKey(BaseModel):
+    """游标的作用域：同一账户的不同文件夹是不同的 UID 空间，不能混用。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    account_id: str = Field(min_length=1)
+    mailbox: str = Field(default="INBOX", min_length=1, description="IMAP 文件夹名")
+
+
+class MailCursor(BaseModel):
+    """增量游标：UIDVALIDITY 与 UID 必须成对出现。
+
+    UIDVALIDITY 变化意味着该文件夹所有 UID 重新编号，旧 UID 不再可解释，
+    因此二者不能分开存储或单独比较。
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    mailbox: MailboxKey
+    uid_validity: int = Field(ge=1)
+    last_uid: int = Field(ge=0, description="已确认安全落库的最大 UID；首次为 0")
+    updated_at: AwareDatetime
+
+
+class MailScanScope(BaseModel):
+    """本次扫描的显式范围。UIDVALIDITY 变化时必须给出，避免"重扫"含义模糊。"""
+    model_config = ConfigDict(extra="forbid")
+
+    mailbox: MailboxKey
+    uid_validity: int = Field(ge=1)
+    from_uid: int = Field(ge=1, description="含")
+    to_uid: int | None = Field(default=None, description="含；None 表示到当前最新")
+    truncated: bool = Field(
+        default=False,
+        description="是否因单次扫描上限被截断；True 时下次继续，不视为已完成全量",
+    )
+
+
+class MailMessage(BaseModel):
+    """一封已解析的邮件。正文是不可信数据。"""
+    model_config = ConfigDict(extra="forbid")
+
+    mailbox: MailboxKey
+    message_id: str = Field(description="优先用 Message-ID 头；缺失时用 <uidvalidity>:<uid>")
+    uid: int = Field(ge=1, description="IMAP UID")
+    uid_validity: int = Field(ge=1, description="该邮件所在文件夹的 UIDVALIDITY")
+    subject: str = Field(default="")
+    sender: str = Field(default="", description="发件人地址；不保存显示名中的敏感信息")
+    received_at: AwareDatetime
+    body_text: str = Field(default="", description="纯文本正文；已去除 HTML 标签")
+    has_attachments: bool = Field(default=False, description="只记录是否有附件，不下载")
+    is_read: bool = Field(default=True, description="读取时的已读状态；本模块从不改变它")
+
+
+class MailFetchResult(BaseModel):
+    """一次拉取的结果。四态语义与 JobSearchResult 一致。"""
+    model_config = ConfigDict(extra="forbid")
+
+    status: MailFetchStatus
+    mailbox: MailboxKey
+    uid_validity: int = Field(
+        ge=1,
+        description="本次观测到的 UIDVALIDITY；**即使 status=empty 也必须给出**",
+    )
+    messages: list[MailMessage] = Field(default_factory=list)
+    message: str = Field(default="", description="failed/unavailable 时必须有可读原因")
+    uid_validity_changed: bool = Field(
+        default=False,
+        description="本次观测到的 UIDVALIDITY 与请求携带的不一致；True 时旧游标作废",
+    )
+    scope: MailScanScope | None = Field(
+        default=None,
+        description="本次实际扫描范围；uid_validity_changed=True 时必须给出",
+    )
+
+
+class MailAccountConfig(BaseModel):
+    """邮箱连接配置。凭据不在此模型内，由 config.py 的 SecretStr 提供。"""
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(min_length=1)
+    host: str = Field(min_length=1)
+    port: int = Field(ge=1, le=65535)
+    use_ssl: bool = True
+    mailbox: str = Field(default="INBOX")
+```
+
+**为什么 `MailFetchResult` 在 `empty` 时也要带 `uid_validity`**：首次同步时若邮箱为空，必须能建立初始游标；否则下次仍按"首次"处理，无法区分"确实没有邮件"与"从未成功读取"。同理，`uid_validity` 是判断文件夹是否被重建的唯一依据，不能只在有邮件时返回。
+
+**为什么用 `MailboxKey` 而不是裸字符串**：同一账户的 `INBOX` 与 `Sent` 有各自独立的 UIDVALIDITY 和 UID 序列。游标、消息、扫描范围全部带上 `mailbox`，从类型层面杜绝"拿 INBOX 的 UID 去查另一个文件夹"。
+
+### 6.3 Provider 接口
+
+```python
+# career/mail/provider.py（待实现）
+from abc import ABC, abstractmethod
+
+
+class MailProvider(ABC):
+    """只读邮件来源的最小接口。不提供发送、删除、标记已读。"""
+
+    @abstractmethod
+    def fetch_since(
+        self,
+        mailbox: MailboxKey,
+        cursor: MailCursor | None,
+        *,
+        limit: int = 50,
+    ) -> MailFetchResult:
+        """按游标拉取一个文件夹的增量。
+
+        cursor=None 表示该文件夹首次同步：从当前最新 UID 起向前取最近 limit 封。
+        cursor 非 None 但 UIDVALIDITY 与文件夹当前值不一致时，必须返回
+        uid_validity_changed=True 并给出重扫 scope，不得沿用旧 UID。
+        """
+```
+
+**实现**：
+
+- `ImapMailProvider`：真实 IMAP，只读（`EXAMINE`）。每次连接先读 `UIDVALIDITY`，再与 `cursor.uid_validity` 比对。
+- `FakeMailProvider`：测试用，可模拟成功、空、失败、UIDVALIDITY 变化。
+
+### 6.4 同步服务与游标推进
+
+```python
+# career/mail/sync.py（待实现）
+class MailSyncService:
+    def __init__(
+        self,
+        provider: MailProvider,
+        repository: MailRepository,
+        *,
+        rescan_max_messages: int = 500,
+    ): ...
+
+    def sync_once(self, mailbox: MailboxKey) -> MailSyncResult:
+        """拉取一次增量、解析、去重、落库，最后才推进游标。
+
+        幂等：重复调用不产生重复邮件。
+        安全：只有成功解析并落库的邮件才允许推进游标。
+        """
+
+
+class MailSyncResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: MailFetchStatus
+    mailbox: MailboxKey
+    uid_validity: int = Field(ge=1, description="本次观测到的 UIDVALIDITY")
+    fetched: int = Field(ge=0, description="本次拉取的邮件数")
+    new_messages: int = Field(ge=0, description="成功落库的新邮件数")
+    duplicates: int = Field(ge=0, description="已存在而跳过的邮件数")
+    parse_failed: int = Field(ge=0, description="解析失败的邮件数")
+    cursor_advanced_to: int = Field(ge=0, description="本次结束后游标的 last_uid")
+    cursor_blocked_by_uid: int | None = Field(
+        default=None,
+        description="导致游标无法继续推进的最小失败 UID；None 表示无阻塞",
+    )
+    rescan_triggered: bool = Field(default=False, description="本次是否因 UIDVALIDITY 变化触发重扫")
+    message: str = Field(default="")
+```
+
+**游标推进的四条规则**：
+
+1. **先落库，后推进。** 解析 → 校验 → 写入 → 全部成功后，才写游标。任何一步失败都不写游标。
+2. **连续推进，不跳洞。** `last_uid` 只能推进到"从 `old_last_uid + 1` 起连续成功"的最大 UID。若 UID 5 解析失败、6 成功，游标停在 4，`cursor_blocked_by_uid=5`。下次重试 5、6；6 会因 `message_id` 重复被计入 `duplicates`，不会重复入库。
+3. **失败不倒退。** 拉取整体失败（`status=failed`）时游标保持原值，`cursor_advanced_to` 回显旧值，绝不设为 `None` 或 0。
+4. **游标写入与邮件写入同一事务**（或先写邮件、再写游标的两段式，中间失败只重放不丢信）。
+
+**UIDVALIDITY 变化的处理**：
+
+| 步骤 | 动作 |
+|---|---|
+| 1 | Provider 读到文件夹当前 `UIDVALIDITY` ≠ `cursor.uid_validity` |
+| 2 | 返回 `uid_validity_changed=True`，`scope` 给出新 UID 空间下的扫描范围（`from_uid=1`，`to_uid` 按 `rescan_max_messages` 截断） |
+| 3 | Sync 服务**丢弃旧游标**，按 `scope` 重新扫描 |
+| 4 | 重扫仍按 `message_id` 去重，已入库的邮件不重复写入 |
+| 5 | 若 `scope.truncated=True`，写入新 UIDVALIDITY + 本次已到 UID 的游标，下次从断点继续，**不标记为全量完成** |
+| 6 | 重扫结束后写新 `MailCursor`，旧游标作废 |
+
+**为什么不能直接重置为"从 1 开始拉全部"**：邮箱可能有数万封邮件，一次性全量会超时且烧额度。必须给出显式范围并允许截断续扫。
+
+**文件夹隔离**：`MailCursor`、`MailMessage`、`MailScanScope` 全部携带 `MailboxKey`。仓储层的游标主键是 `(account_id, mailbox)`，消息去重键是 `(account_id, mailbox, message_id)`。**不同文件夹的 UID 永不互相比较。**
+
+### 6.5 招聘事件模型
+
+```python
+# career/mail/events.py（待实现）
+from enum import StrEnum
+from pydantic import BaseModel, ConfigDict, Field, AwareDatetime
+
+
+class MailEventType(StrEnum):
+    INTERVIEW = "interview"
+    WRITTEN_TEST = "written_test"
+    DEADLINE = "deadline"
+    RESCHEDULE = "reschedule"
+    CANCELLATION = "cancellation"
+    UNKNOWN = "unknown"
+
+
+class MailEventStatus(StrEnum):
+    EXTRACTED = "extracted"      # 已识别，字段经证据校验
+    NEEDS_REVIEW = "needs_review"  # 有歧义或信息不足，待人工核对
+    LINKED = "linked"            # 已关联到投递记录（由负责人工作流设置）
+
+
+class JobMailEvent(BaseModel):
+    """一封邮件识别出的一个招聘事件。
+
+    唯一性：event_id 是 UUID，一封邮件可以产生多个同类型事件
+    （例如同一封邮件列出两场面试），因此**不能**用
+    (source_message_id, event_type) 作为唯一键。
+    """
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    event_id: str = Field(description="UUID 字符串，事件级唯一")
+    mailbox: MailboxKey = Field(description="来源邮件所在文件夹")
+    source_message_id: str = Field(description="来源邮件的 MailMessage.message_id")
+    event_index: int = Field(
+        ge=0,
+        description=(
+            "该邮件内的事件序号，从 0 开始，由 MailEventService 按抽取顺序分配。"
+            "与 source_message_id 组合可稳定定位同一事件，供重复抽取时去重"
+        ),
+    )
+    event_type: MailEventType
+    status: MailEventStatus = MailEventStatus.EXTRACTED
+
+    company: str = Field(default="", description="公司；无法确定时为空")
+    position: str = Field(default="", description="岗位；无法确定时为空")
+    event_time: AwareDatetime | None = Field(
+        default=None, description="面试/笔试时间；带时区。时区未知时为 None 并写入 warnings"
+    )
+    location: str = Field(default="", description="地点原文；可为线上")
+    deadline: AwareDatetime | None = Field(default=None, description="截止时间；带时区")
+
+    evidence: dict[str, str] = Field(
+        default_factory=dict,
+        description="字段名 → 邮件原文片段；每个非空字段都要有证据",
+    )
+    warnings: list[str] = Field(
+        default_factory=list, description="歧义、时区未知、信息缺失等提示"
+    )
+    extracted_at: AwareDatetime
+```
+
+**事件唯一性约定**：
+
+| 场景 | 处理 |
+|---|---|
+| 同一邮件两场面试 | 两个事件，`event_index` 分别为 0、1，`event_type` 都是 `interview` |
+| 重复抽取同一邮件 | 按 `(mailbox, source_message_id, event_index, event_type)` 判重；`event_id` 复用已有值，不新建 |
+| 邮件内容更新后重抽 | 视为新版本：保留旧事件（标记为已被取代），新事件用新 `event_id` |
+
+**禁止**：把 `source_message_id + event_type` 作为数据库唯一键，会直接丢掉同一邮件的第二场面试。
+
+### 6.6 事件识别服务
+
+```python
+# career/mail/event_service.py（待实现）
+class MailEventService:
+    def __init__(self, *, model=None): ...
+
+    def extract(self, message: MailMessage) -> list[JobMailEvent]:
+        """一封邮件可能产生 0..N 个事件。模型只调用一次。
+
+        返回列表按 event_index 顺序编号，从 0 开始，保证同一邮件重复调用时
+        同一事件得到相同的 (source_message_id, event_index, event_type)。
+        """
+
+    def classify(self, message: MailMessage) -> MailEventType:
+        """只做分类，不抽取字段。用于低成本预筛。"""
+```
+
+**规则**：
+
+- 一封邮件多个事件（例如同时提到面试和截止）→ 返回多个 `JobMailEvent`。
+- 无法判断 → `event_type=UNKNOWN`、`status=NEEDS_REVIEW`，**不丢弃邮件**。
+- 任何非空字段必须有 `evidence`，且证据必须是 `message.body_text` 的逐字子串。校验失败的字段清空并写入 `warnings`。
+- 时区未知 → `event_time=None`，`warnings` 写"邮件未写明时区，请确认"。
+- **不自动创建日程**：`JobMailEvent` 只是事实，是否建日程由负责人 P5 决定。
+- **只读**：不发送、不回复、不删除、不改变已读状态。事件识别只读取已落库的 `MailMessage`，不回写邮箱。
+
+### 6.7 后续规划：求职结果闭环（本轮不实现）
+
+当前六类事件覆盖"过程"（面试、笔试、截止、改期、取消），**不覆盖"结果"**。求职结果闭环需要再补两类：
+
+| 规划事件类型 | 含义 | 支撑的业务闭环 |
+|---|---|---|
+| `OFFER` | 录用/意向书通知 | `Application.status → offered` |
+| `REJECTION` | 拒绝/感谢信通知 | `Application.status → rejected` |
+
+**本轮明确不实现**，原因：
+
+- 需要先有 A2 的 `ApplicationStatus` 与状态转换规则落地，否则事件无处落地。
+- Offer/拒绝邮件的措辞差异大（正式 offer letter、口头意向、模板拒信），需要单独校准提示词与合成夹具，不能顺手加两个枚举值了事。
+- 加入后 `MailEventType` 会从 6 类变 8 类，影响 B2 的测试矩阵与 B4 页面分组，应由负责人统一排期。
+
+**规划时的约束（提前记录，避免将来返工）**：
+
+1. 新增类型时**只加枚举值**，不改 `JobMailEvent` 结构；`event_index` 机制已能支持"一封邮件同时是拒信又是别的通知"。
+2. `OFFER`/`REJECTION` 必须携带 `evidence`，且**不得自动改投递状态** —— 状态推进仍需负责人工作流 + 人工确认。
+3. 两类事件的 `status` 默认 `NEEDS_REVIEW`，因为"是不是真的 offer"需要用户判断，模型不应自动定案。
+
+### 6.8 与 A 的关系
+
+- B 的 `JobMailEvent` 需要关联到 A 的 `Application`。关联字段是 `(company, position)` 的模糊匹配 + 人工确认，**当前不做自动关联**。
+- A 不需要 import B 的模块；负责人 P5 负责把两者接起来。
+
+---
+
+## 7. 契约五：日程对象与冲突检测结果
+
+**状态**：待实现。**归属**：组员 B（`career/schedule/`）。**实现波次**：W1。
+
+### 7.1 设计目标
+
+提供**确定性**的时间计算：日程增删改查、冲突检测、空闲区间、候选时段。**不做选择决策、不做动态重规划。**
+
+### 7.2 模型
+
+```python
+# career/schedule/models.py（待实现）
+from enum import StrEnum
+from pydantic import BaseModel, ConfigDict, Field, AwareDatetime, model_validator
+
+
+class ScheduleKind(StrEnum):
+    """日程类型。只列当前真实需要的。"""
+    COURSE = "course"          # 课程
+    EXAM = "exam"              # 考试/笔试
+    INTERVIEW = "interview"    # 面试
+    PERSONAL = "personal"      # 个人事务
+    OTHER = "other"
+
+
+class ScheduleFlexibility(StrEnum):
+    """可移动性。用于后续决策，本模块只记录不判断。"""
+    FIXED = "fixed"            # 不可移动
+    NEGOTIABLE = "negotiable"  # 可协商
+    PREFERRED = "preferred"    # 偏好时段
+
+
+class TimeRange(BaseModel):
+    """左闭右开区间 [start, end)。"""
+    model_config = ConfigDict(extra="forbid")
+
+    start: AwareDatetime
+    end: AwareDatetime
+
+    @model_validator(mode="after")
+    def _check_order(self):
+        if self.start >= self.end:
+            raise ValueError("开始时间必须早于结束时间")
+        return self
+
+
+class ScheduleItem(BaseModel):
+    """一条日程。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    item_id: str = Field(description="UUID 字符串")
+    title: str = Field(min_length=1, max_length=200)
+    kind: ScheduleKind = ScheduleKind.OTHER
+    flexibility: ScheduleFlexibility = ScheduleFlexibility.NEGOTIABLE
+    time_range: TimeRange
+    location: str = Field(default="", max_length=200)
+    note: str = Field(default="", max_length=1000)
+    linked_application_id: str | None = Field(
+        default=None, description="关联的投递记录；由负责人工作流设置，本模块不推断"
+    )
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+
+
+class ConflictKind(StrEnum):
+    """冲突的两种成因。二者是不同的业务事实，不能混为一谈。"""
+    OVERLAP = "overlap"                # 实际时间区间重叠
+    BUFFER_VIOLATION = "buffer_violation"  # 未重叠，但间隔不足所需缓冲
+
+
+class ConflictResult(BaseModel):
+    """两段日程的冲突。
+
+    两种成因：
+    - OVERLAP：区间真实重叠，overlap_seconds > 0，缓冲字段为 0。
+    - BUFFER_VIOLATION：区间不重叠（overlap_seconds == 0），
+      但两段之间的间隔小于 buffer_minutes，buffer_shortfall_seconds > 0。
+    不会出现"既不重叠、缓冲也足够"却仍判为冲突的情况。
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    kind: ConflictKind
+    first_item_id: str
+    second_item_id: str
+
+    # --- 实际重叠（仅 OVERLAP 有值）---
+    overlap_start: AwareDatetime | None = Field(
+        default=None, description="实际重叠区间起点；无重叠时为 None，不伪造"
+    )
+    overlap_end: AwareDatetime | None = Field(
+        default=None, description="实际重叠区间终点；无重叠时为 None，不伪造"
+    )
+    overlap_seconds: int = Field(
+        ge=0,
+        description=(
+            "实际重叠的秒数。用秒而非分钟，避免不足一分钟的重叠被整数截断成 0 而漏判；"
+            "OVERLAP 时 > 0，BUFFER_VIOLATION 时恒为 0"
+        ),
+    )
+
+    # --- 缓冲不足（仅 BUFFER_VIOLATION 有值）---
+    gap_start: AwareDatetime | None = Field(
+        default=None, description="两段之间的间隔区间起点（较早一段的结束）；无间隔时为 None"
+    )
+    gap_end: AwareDatetime | None = Field(
+        default=None, description="两段之间的间隔区间终点（较晚一段的开始）；无间隔时为 None"
+    )
+    gap_seconds: int = Field(
+        ge=0, description="两段之间的实际间隔秒数；OVERLAP 时恒为 0"
+    )
+    required_buffer_seconds: int = Field(
+        ge=0, description="判定时要求的缓冲秒数；OVERLAP 时仍回显本次使用的配置值"
+    )
+    buffer_shortfall_seconds: int = Field(
+        ge=0,
+        description=(
+            "缓冲不足的秒数 = required_buffer_seconds - gap_seconds；"
+            "OVERLAP 时恒为 0，BUFFER_VIOLATION 时 > 0"
+        ),
+    )
+
+
+class FreeSlot(BaseModel):
+    """一段空闲时间。"""
+    model_config = ConfigDict(extra="forbid")
+
+    start: AwareDatetime
+    end: AwareDatetime
+    duration_seconds: int = Field(
+        ge=1, description="空闲时长（秒），避免不足一分钟的区间被截断为 0"
+    )
+
+
+class ConflictCheckResult(BaseModel):
+    """一次冲突检测的完整结果。"""
+    model_config = ConfigDict(extra="forbid")
+
+    has_conflict: bool
+    conflicts: list[ConflictResult] = Field(default_factory=list)
+    checked_at: AwareDatetime
+    buffer_minutes: int = Field(default=0, ge=0, description="判定时使用的缓冲时间")
+```
+
+**字段语义与不变式（必须由测试保证）**：
+
+| 不变式 | 说明 |
+|---|---|
+| `kind=OVERLAP` → `overlap_seconds > 0` | 且 `overlap_start`/`overlap_end` 非 None，`gap_seconds=0`、`buffer_shortfall_seconds=0` |
+| `kind=BUFFER_VIOLATION` → `overlap_seconds == 0` | 且 `overlap_start`/`overlap_end` 为 None，`gap_seconds >= 0`、`buffer_shortfall_seconds > 0` |
+| `buffer_shortfall_seconds == required_buffer_seconds - gap_seconds` | 仅 `BUFFER_VIOLATION` 成立 |
+| `has_conflict == bool(conflicts)` | 两者必须一致 |
+| 重叠与缓冲同时不满足时 | 只产出一条 `OVERLAP`，不重复计为两条 |
+
+**用户给出的示例（必须被正确表达）**：
+
+- 课程 `[09:00, 10:00)`，面试 `[10:10, 11:00)`，`buffer_minutes=15`。
+- 实际重叠为 0 → `overlap_seconds=0`，`overlap_start/end=None`。
+- 间隔 `[10:00, 10:10)` → `gap_seconds=600`。
+- `required_buffer_seconds=900`，`buffer_shortfall_seconds=300`。
+- `kind=BUFFER_VIOLATION`，`has_conflict=True`。
+
+### 7.3 纯函数接口
+
+```python
+# career/schedule/conflict.py（待实现）
+
+
+def detect_conflicts(
+    items: list[ScheduleItem], *, buffer_minutes: int = 0
+) -> list[ConflictResult]:
+    """检测两两冲突，同时区分实际重叠与缓冲不足。
+
+    左闭右开；相邻（gap=0）且 buffer_minutes=0 时不算冲突。
+    buffer_minutes>0 时，gap < buffer 即判 BUFFER_VIOLATION。
+    结果按 (first_item_id, second_item_id) 稳定排序，保证相同输入相同输出。
+    """
+
+
+def find_free_slots(
+    busy: list[TimeRange],
+    window: TimeRange,
+    *,
+    min_minutes: int = 30,
+    buffer_minutes: int = 0,
+) -> list[FreeSlot]:
+    """在 window 内找长度 ≥ min_minutes 的空闲区间。
+
+    buffer_minutes 从每个 busy 区间两侧向外扩张后再求补集，
+    因此返回的空闲区间已经预留了缓冲。
+    """
+
+
+def suggest_candidate_slots(
+    items: list[ScheduleItem],
+    window: TimeRange,
+    *,
+    duration_minutes: int,
+    buffer_minutes: int = 0,
+    limit: int = 5,
+) -> list[FreeSlot]:
+    """按时间顺序返回可容纳 duration_minutes 的空闲区间。不做优先级排序。
+
+    duration_minutes 是**调用方传入的需求时长**（参数，整数分钟，够用）；
+    FreeSlot.duration_seconds 是**返回的实际空闲时长**（结果，用秒，避免截断）。
+    两者单位不同是刻意的，不要统一。
+    """
+```
+
+**确定性要求**：
+
+- 不读当前时间（由调用方传 `window` 与 `checked_at`）。
+- 不调模型。
+- 不读数据库。
+- 相同输入必然相同输出（含 `conflicts` 的顺序）。
+- 时区不一致的输入 → 抛 `ValueError`（不隐式转换）。
+- 左闭右开区间：`[9:00, 10:00)` 与 `[10:00, 11:00)` 的实际重叠为 0。
+
+### 7.4 服务接口
+
+```python
+# career/schedule/service.py（待实现）
+class ScheduleService:
+    def __init__(self, repository: ScheduleRepository): ...
+
+    def create(self, item: ScheduleItem) -> ScheduleItem: ...
+    def update(self, item: ScheduleItem) -> ScheduleItem: ...
+    def delete(self, item_id: str) -> bool: ...
+    def get(self, item_id: str) -> ScheduleItem | None: ...
+    def list_between(self, window: TimeRange) -> list[ScheduleItem]: ...
+
+    def check_conflicts(self, window: TimeRange, *, buffer_minutes: int = 0) -> ConflictCheckResult:
+        """检查窗口内所有日程的冲突。"""
+
+    def find_free(
+        self, window: TimeRange, *, min_minutes: int = 30, buffer_minutes: int = 0
+    ) -> list[FreeSlot]:
+        """查询窗口内空闲时间。"""
+```
+
+### 7.5 与负责人的边界
+
+| 组员 B 提供 | 负责人 P5 决定 |
+|---|---|
+| 哪些日程冲突、是重叠还是缓冲不足（`ConflictResult`） | 冲突时优先保哪个 |
+| 哪些时段空闲、扣除缓冲后还剩多少（`FreeSlot`） | 选哪个时段、如何解释 |
+| 候选时段的**时间事实** | 候选时段的**优先级排序** |
+| 日程的 CRUD | 工作流状态机、中断恢复、动态重规划 |
+
+**边界的关键**：日程模块只回答"事实"，不回答"选择"。
+
+- `ConflictResult` 说明**冲突存在及其精确量化**（重叠多少秒 / 缓冲差多少秒），不说"应该改哪个"。
+- `FreeSlot` 说明**哪里有空**，不排序、不打分、不推荐。
+- `ScheduleFlexibility` 只记录用户标注的可移动性，**不据此自动决定移动谁**。
+
+**组员 B 不得**：
+
+- 实现"自动改期"
+- 定义日程业务状态机（如 `pending/confirmed/rescheduled`）
+- 实现"等待招聘方回复"的等待逻辑
+- 决定重规划触发条件
+- 按 `kind`（课程/面试）或 `flexibility` 推断优先级
+
+---
+
+## 8. 契约六：Agent 工具调用结果
+
+**状态**：待实现。**归属**：负责人（`career/agent_tools/`）。**实现波次**：W2–W3。
+
+### 8.1 设计目标
+
+把 A/B 的业务服务封装成 Agent 可调用的工具，**工具只做参数转换与调用，不重复实现业务逻辑**。
+
+### 8.2 工具结果模型
+
+```python
+# career/agent_tools/models.py（待实现）
+from enum import StrEnum
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ToolStatus(StrEnum):
+    OK = "ok"
+    EMPTY = "empty"
+    FAILED = "failed"
+    DENIED = "denied"        # 需要人工确认但未确认
+
+
+class ToolResult(BaseModel):
+    """所有 Agent 工具的统一返回结构。
+
+    工具不抛异常给模型；失败用 status 表达，便于模型解释与重试。
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    status: ToolStatus
+    summary: str = Field(description="一句话结果摘要，给模型读")
+    data: dict = Field(default_factory=dict, description="结构化结果；不同工具不同")
+    message: str = Field(default="", description="failed/denied 时的可读原因")
+```
+
+### 8.3 工具清单（按依赖，只列当前需要的）
+
+| 工具名 | 依赖 | 状态 |
+|---|---|---|
+| `search_jobs` | `JobService`（已实现） | 待实现 |
+| `match_jobs` | `MatchingService`（负责人） | 待实现 |
+| `generate_material` | `MaterialService`（A） | 待实现，依赖 A1 |
+| `list_applications` | `ApplicationRepository`（A） | 待实现，依赖 A2 |
+| `check_schedule_conflicts` | `ScheduleService`（B） | 待实现，依赖 B3 |
+| `find_free_slots` | `ScheduleService`（B） | 待实现，依赖 B3 |
+| `list_mail_events` | `MailEventService`（B） | 待实现，依赖 B2 |
+
+**不实现**：`send_email`、`apply_job`、`reschedule_event`、`delete_mail`。这些涉及外部副作用，当前阶段不做。
+
+### 8.4 工具实现纪律
+
+```python
+# career/agent_tools/job_tools.py（待实现）
+def make_search_jobs_tool(service: JobService):
+    """工厂函数绑定服务实例；工具内不 new 服务、不读配置。"""
+
+    @tool
+    def search_jobs(keyword: str, cities: list[str], limit: int = 10) -> dict:
+        """按关键词与城市查询岗位。只返回摘要，不返回完整 JD。"""
+        ...
+    return search_jobs
+```
+
+要求：
+
+1. **工具只调 service**，不写业务逻辑、不拼 SQL、不直接调模型。
+2. 工具参数用 Pydantic 校验（LangChain `@tool` 支持类型注解）。
+3. 工具返回 `ToolResult.model_dump()`（dict），不返回 Pydantic 对象。
+4. 工具内部捕获 service 异常，转成 `status=FAILED` + 可读 `message`，**不把异常抛给模型**。
+5. 涉及外部副作用的工具，必须有 `confirmed: bool = False` 参数，未确认返回 `status=DENIED`。
+6. 工具返回的 `data` 要控制体积：不返回完整 JD、不返回完整邮件正文（模型上下文有限）。
+
+### 8.5 与 A/B 的联调
+
+- A 提供 `MaterialService.generate(resume, job, material_type) -> MaterialRecord`。
+- B 提供 `ScheduleService.check_conflicts(window, buffer_minutes) -> ConflictCheckResult`。
+- 负责人写工具时**只依赖这两个签名**。A/B 改签名必须先改契约。
+
+---
+
+## 9. 契约七：错误与状态语义总表
+
+### 9.1 错误层次
+
+每个模块有自己的错误基类，**不跨模块复用**：
+
+| 模块 | 基类 | 子类 |
+|---|---|---|
+| 简历（已实现） | `ResumeError(ValueError)` | `ResumeFileError`、`ResumeExtractionError`、`ResumeWorkflowError` |
+| 手动导入（已实现） | `ImportNotice(ValueError)` | 由 `ManualJobNotice` 枚举区分 |
+| 岗位匹配 | `MatchingError(ValueError)` | `MatchingInputError`、`MatchingGenerationError` |
+| 材料（A） | `MaterialError(ValueError)` | `MaterialInputError`、`MaterialConsentRequired`、`MaterialGenerationError`、`MaterialConfirmationRequired`、`MaterialUnresolvedClaims`、`MaterialValidationError` |
+| 持久化（A） | `RepositoryError(Exception)` | `ApplicationDuplicateError`、`ApplicationTransitionError`、`RepositoryUnavailableError` |
+| 邮件（B） | `MailError(ValueError)` | `MailAuthError`、`MailFetchError`、`MailParseError`、`MailCursorError` |
+| 日程（B） | `ScheduleError(ValueError)` | `ScheduleValidationError`、`ScheduleConflictError` |
+| Agent 工具 | 不抛异常 | 统一用 `ToolResult.status` |
+
+**`MaterialConsentRequired` 为什么必须是独立类型**：未授权与"生成失败"是不同原因，页面要给出不同引导（前者让用户勾选授权，后者提示稍后重试）。混用会导致用户以为模型坏了。
+
+**`MailCursorError` 的用途**：游标损坏、UIDVALIDITY 与游标不一致却无法重扫、仓储层游标读写失败。它与 `MailFetchError`（网络/协议失败）分开，便于区分"该重试网络"还是"该重建游标"。
+
+### 9.2 四态语义对照
+
+| 场景 | 用枚举表达 | 不用异常 |
+|---|---|---|
+| 查询成功有结果 | `ok` | — |
+| 查询成功无结果 | `empty` | 不用 `None` 混淆 |
+| 外部服务失败 | `failed` | 不用空结果伪装 |
+| 未配置/不可用 | `unavailable` | 不用 `failed` 混淆 |
+| 需要人工确认但未确认 | `denied`（工具层） | 不静默执行 |
+
+**为什么用枚举不用异常**：上层需要区分"没有"和"坏了"，异常只能表达"坏了"。既有 `JobSearchResult` 已确立这个范式。
+
+### 9.3 状态字段总览
+
+| 模型 | 状态字段 | 取值 |
+|---|---|---|
+| `Job` | `status` / `freshness` | `JobStatus` / `JobFreshness`（已实现） |
+| `JobSearchResult` | `status` | `JobSearchStatus`（已实现） |
+| `MailFetchResult` | `status` | `MailFetchStatus`（待实现） |
+| `MailSyncResult` | `status` | `MailFetchStatus`（待实现） |
+| `JobMailEvent` | `status` | `MailEventStatus`（待实现） |
+| `Application` | `status` | `ApplicationStatus`（待实现） |
+| `MaterialRecord` | 由 `draft`/`confirmed` 表达 | 无独立枚举（沿用简历范式） |
+| `ConflictResult` | `kind` | `ConflictKind`：`OVERLAP` / `BUFFER_VIOLATION`（待实现） |
+| `ToolResult` | `status` | `ToolStatus`（待实现） |
+
+**状态字段的判定纪律**：枚举只表达"已被证据支持的状态"。信息不足时用 `unknown`/`UNKNOWN`，**不得用默认值代替判断**（例如 `MailMessage.is_read` 只是读取时的事实快照，不是本模块的行为）。
+
+---
+
+## 10. Mock 与测试替身替换表
+
+**核心原则：前置模块未完成时，用契约中定义的对象造合成实例，不要等。**
+
+| 被依赖的模块 | 未完成时用什么 | 放在哪 | 替换成真实实现的条件 |
+|---|---|---|---|
+| `ConfirmedResume` | 直接构造合成实例（模型已实现） | 测试文件内 | 无需替换（已实现） |
+| `Job` | 直接构造合成实例（模型已实现） | 测试文件内 | 无需替换（已实现） |
+| `ManualJobStore` | 直接构造（已实现） | 测试文件内 | 无需替换 |
+| `MatchingService` | 构造 `JobMatch` 合成实例 | `tests/test_materials.py` 内 | 负责人 W2 完成后 |
+| `MaterialService` | 构造 `MaterialRecord` 合成实例 | `tests/test_api.py`、负责人工具测试 | A1 完成后 |
+| `ApplicationRepository` | `MemoryApplicationRepository` | `career/db/memory_repository.py` | 始终可用；MySQL 用环境变量切换 |
+| `MailProvider` | `FakeMailProvider` | `career/mail/fake_provider.py` | 始终可用；真实 IMAP 用环境变量切换 |
+| `JobMailEvent` | 直接构造合成实例 | 测试文件内 | 无需替换（模型定义后即可构造） |
+| `ScheduleService` | 直接用内存 Repository | `career/schedule/repository.py` | 始终可用 |
+| `get_chat_model()` | Fake Model（实现 `with_structured_output`） | 测试文件内 | 真实模型测试单独开关 |
+| `ToolResult` | 直接构造 | 测试文件内 | 无需替换 |
+
+### 10.1 Fake Model 的最小形态
+
+参考 `tests/test_manual_job.py` 的 `FakeJobModel`：
+
+```python
+class FakeMaterialModel:
+    """替身：模拟 with_structured_output(...).invoke(...)。"""
+
+    def __init__(self, result=None, *, error=None):
+        self.result = result
+        self.error = error
+        self.calls = []
+
+    def with_structured_output(self, schema):
+        return self
+
+    def invoke(self, messages):
+        self.calls.append(messages)
+        if self.error is not None:
+            raise self.error
+        return self.result
+```
+
+**替身纪律**：必须能模拟成功、抛异常、返回错误类型三种情况；不得放宽真实实现的校验。
+
+### 10.2 Fake Repository 的最小形态
+
+```python
+class MemoryApplicationRepository(ApplicationRepository):
+    """内存实现：行为必须与 MySQL 一致（含唯一约束与状态转换校验）。"""
+
+    def __init__(self):
+        self._items: dict[str, Application] = {}
+        self._events: list[ApplicationStatusEvent] = []
+```
+
+**关键**：内存实现要**真的**实现唯一约束与状态转换校验，不能只是 `dict` 存取。否则测试通过而线上失败。
+
+### 10.3 Fake Provider 的最小形态
+
+```python
+class FakeMailProvider(MailProvider):
+    """从内存列表返回邮件；可模拟失败与空结果。"""
+
+    def __init__(self, messages=None, *, status=MailFetchStatus.OK, error=None):
+        ...
+```
+
+### 10.4 替换开关一览
+
+| 环境变量 | 作用 | 默认 |
+|---|---|---|
+| `RUN_RESUME_LIVE_TESTS=1` | 简历真实模型测试（已存在） | 跳过 |
+| `RUN_JOB_IMPORT_LIVE_TESTS=1` | 手动导入真实模型测试（已存在） | 跳过 |
+| `RUN_MATERIAL_LIVE_TESTS=1` | A1 真实模型测试（待新增） | 跳过 |
+| `RUN_MAIL_LIVE_TESTS=1` | B1 真实邮箱测试（待新增） | 跳过 |
+| `RUN_MYSQL_TESTS=1` | A2 真实 MySQL 测试（待新增） | 跳过 |
+
+---
+
+## 11. 合成数据规范
+
+### 11.1 标注要求
+
+所有合成数据必须在三个位置标明：
+
+1. **文件头 docstring**：`"""A1 离线测试：全部使用合成简历与合成岗位，不读取真实数据、不联网。"""`
+2. **变量命名**：`SYNTHETIC_RESUME`、`SYNTHETIC_JOB`、`SYNTHETIC_MAIL`
+3. **数据本身**：公司名带"合成"，邮箱域名用 `example.invalid`
+
+### 11.2 命名约定
+
+| 类型 | 约定 | 示例 |
+|---|---|---|
+| 公司 | `青禾合成…` / `云杉合成…` | `青禾合成制造有限公司` |
+| 学校 | `青禾理工大学` / `云杉大学` | （沿用 P2-01 合成简历） |
+| 人名 | `林知夏` / `周予安` | （沿用 P2-01） |
+| 邮箱域名 | `example.invalid` | `hr@qinghe-synthetic.example.invalid` |
+| URL | `https://jobs.example.invalid/...` | 保证不可达 |
+| 岗位 ID | `synthetic-<模块>-<序号>` | `synthetic-a1-1` |
+
+### 11.3 示例：合成简历与岗位
+
+```python
+# tests/test_materials.py（待实现）
+"""A1 离线测试：全部使用合成简历与合成岗位，不读取真实数据、不联网。"""
+
+SYNTHETIC_RESUME = ConfirmedResume(
+    profile=ResumeProfile(
+        name=EvidenceFact(value="林知夏", evidence="林知夏"),
+        school=EvidenceFact(value="青禾理工大学", evidence="青禾理工大学"),
+        major=EvidenceFact(value="计算机科学与技术", evidence="计算机科学与技术"),
+        grade=EvidenceFact(value="大三", evidence="大三"),
+        skills=[Skill(name="Python", evidence="Python")],
+    ),
+    preferences=JobPreferences(target_cities=["杭州"], target_roles=["后端开发"]),
+    confirmed_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+)
+
+SYNTHETIC_JOB = Job(
+    source="job_radar",
+    source_job_id="synthetic-a1-1",
+    title="后端开发实习生",
+    company="青禾合成制造有限公司",
+    cities=["杭州"],
+    recruit_types=[RecruitType.INTERN],
+    description="参与合成业务系统的后端开发。",
+    requirements="熟悉 Python；每周到岗 4 天。",
+)
+```
+
+### 11.4 禁止
+
+- 不得使用真实简历、真实 JD、真实邮件、真实公司名。
+- 不得从 `.runtime/`、`data/private/` 读取数据构造测试。
+- 不得在测试中打印完整合成数据到日志（保持日志可读）。
+- 不得让合成数据通过 `ManualJobStore` 或真实数据库（保持测试隔离）。
