@@ -108,10 +108,10 @@ class UpdateServiceTests(unittest.TestCase):
         def fetch():
             self.remote_calls.append(True)
             return remote_value if remote_value is not None else self.remote()
-        def update(keep):
+        def update(*, keep):
             self.calls.append(keep)
             if updater is not None:
-                return updater(keep)
+                return updater(keep=keep)
         return SnapshotUpdateService(self.home, remote_fetcher=fetch, updater=update)
 
     def make_new_version(self, timestamp=NEW_TIME):
@@ -144,7 +144,7 @@ class UpdateServiceTests(unittest.TestCase):
         # 通过校验的新代验证服务会走成功切换并报到 success。
         staging, remote = self.make_new_version()
         same_remote = local.RemoteDigests(dict(remote), generation="1" * 20)
-        def updater(keep):
+        def updater(*, keep):
             local.activate(staging, keep=keep)
         result = self.service(remote=same_remote, updater=updater).update_once()
         self.assertEqual(self.calls, [1])
@@ -154,7 +154,7 @@ class UpdateServiceTests(unittest.TestCase):
     def test_new_version_success_validates_and_switches_without_removing_old_data(self):
         staging, remote = self.make_new_version()
         old_pointer = (self.home / ".active.json").read_text()
-        def updater(keep):
+        def updater(*, keep):
             self.assertEqual(json.loads((self.home / ".active.json").read_text()), json.loads(old_pointer))
             local.activate(staging, keep=keep)
         result = self.service(remote=remote, updater=updater).update_once()
@@ -177,7 +177,7 @@ class UpdateServiceTests(unittest.TestCase):
         for error in (NetworkTimeout("synthetic socket timeout"), ValueError("synthetic bad digest")):
             # 已留下一个临时暂存目录，但指针未提交。
             with self.subTest(error=type(error).__name__):
-                def updater(keep):
+                def updater(*, keep):
                     raise error
                 result = self.service(remote=remote, updater=updater).update_once()
                 self.assertEqual(result.outcome, "failed")
@@ -192,7 +192,7 @@ class UpdateServiceTests(unittest.TestCase):
     def test_remote_timeout_and_missing_manifest_never_download_or_destroy_active(self):
         for fetch in (lambda: (_ for _ in ()).throw(TimeoutError("synthetic-socket")),
                       lambda: {}, lambda: local.RemoteDigests({"jobs.db.gz": "bad"}, generation="bad")):
-            service = SnapshotUpdateService(self.home, remote_fetcher=fetch, updater=lambda keep: self.calls.append(keep))
+            service = SnapshotUpdateService(self.home, remote_fetcher=fetch, updater=lambda *, keep: self.calls.append(keep))
             result = service.update_once()
             self.assertEqual(result.outcome, "failed")
             self.assertEqual(self.calls, [])
@@ -204,7 +204,7 @@ class UpdateServiceTests(unittest.TestCase):
         staging, remote = self.make_new_version()
         corrupt = staging / "jobs.db"
         corrupt.write_bytes(b"not sqlite; synthetic")
-        def updater(keep):
+        def updater(*, keep):
             # 模拟官方激活调用；本实现钩子会在真正切换前拒绝。
             from jobradar import cli
             cli.activate(staging, keep=keep)
@@ -219,7 +219,7 @@ class UpdateServiceTests(unittest.TestCase):
     def test_mismatched_remote_generation_reject_candidate_before_pointer_switch(self):
         staging, remote = self.make_new_version()
         # 正文库、元数据都在，但远端代标记/摘要不匹配：在 activate 前必须拒绝。
-        result = self.service(remote=local.select_text_storage(remote, compact=False), updater=lambda keep: None).update_once()
+        result = self.service(remote=local.select_text_storage(remote, compact=False), updater=lambda *, keep: None).update_once()
         # 没切换的代：不把空更新算 success；旧代继续可用。
         self.assertNotEqual(result.outcome, "success")
         self.assertEqual(json.loads((self.home / ".active.json").read_text())["directory"], f"snapshots/{OLD}")
@@ -228,7 +228,7 @@ class UpdateServiceTests(unittest.TestCase):
         entered, release = threading.Event(), threading.Event()
         outcomes = []
         staging_path, remote = self.make_new_version()
-        def updater(keep):
+        def updater(*, keep):
             entered.set()
             try:
                 # 阻塞一次真实的激活路径，模拟更新中段；完成后只切换一次。
@@ -266,7 +266,7 @@ class UpdateServiceTests(unittest.TestCase):
         self.assertEqual(holder.stdout.readline().strip(), "locked")
         save_state(self.home, UpdateResult("success", "先前的真实完成记录", "2026-12-16T00:00:00Z",
                                            "2026-12-16T00:00:05Z", OLD, OLD_TIME))
-        result = self.service(updater=lambda keep: self.fail("锁被占用时不应进入 updater")).update_once()
+        result = self.service(updater=lambda *, keep: self.fail("锁被占用时不应进入 updater")).update_once()
         self.assertEqual(result.outcome, "failed")
         self.assertIn("正在执行", result.message)
         self.assertEqual(self.remote_calls, [])
@@ -307,7 +307,7 @@ class UpdateServiceTests(unittest.TestCase):
         self.assertIsNone(status.active_version)
         pointer.write_text("not-json")
         self.assertFalse(read_snapshot_status(self.home).available)
-        result = update_snapshot_once(self.home, remote_fetcher=lambda: self.remote(), updater=lambda keep: None)
+        result = update_snapshot_once(self.home, remote_fetcher=lambda: self.remote(), updater=lambda *, keep: None)
         self.assertNotEqual(result.outcome, "success")
         self.assertEqual(self.calls, [])
 
@@ -362,7 +362,7 @@ class OfficialUpdateEndToEndTests(unittest.TestCase):
         return local.RemoteDigests(digests, generation="b" * 20, asset_names={k: k for k in entries},
                                    text_stream=stream_meta, compact_text=None, text_transport="stream")
 
-    def _run_private_update(self, keep):
+    def _run_private_update(self, *, keep):
         """调用服务默认的真实官方入口；绝不携带真实网络地址或远端数据。"""
         from jobradar import cli, local as radar_local
 
@@ -402,6 +402,57 @@ class OfficialUpdateEndToEndTests(unittest.TestCase):
             cli._fetch = original_fetch
             cli.asset_urls = original_asset_urls
             radar_local.remote_digests = original_remote
+
+    def test_default_updater_accepts_keep_used_by_service_and_scheduler(self):
+        # Regression: the real keyword-only default was previously called with a
+        # positional arg; synthetic E2E tests had replaced updater and missed it.
+        from career.jobs import snapshot_schedule
+        from career.jobs import snapshot_update as service_module
+        import inspect
+
+        remote = self._make_release(NEW_TIME, title="合成默认入口实习生")
+        self.e2e_remote = remote
+        original_fetch = service_module.official_cli._fetch
+        original_urls = service_module.official_cli.asset_urls
+        original_remote = service_module.local.remote_digests
+        src = "https://synthetic.invalid/"
+        self.assertIs(service_module.SnapshotUpdateService(home=self.home).updater,
+                      service_module._official_update)
+        self.assertEqual(inspect.signature(service_module._official_update).parameters["keep"].kind,
+                         inspect.Parameter.KEYWORD_ONLY)
+        # Scheduler builds the same default service type; its single job calls
+        # update_once() on that service, not a bare positional-updater wrapper.
+        scheduler = snapshot_schedule.build_scheduler(
+            service=service_module.SnapshotUpdateService(home=self.home, quiet=True))
+        self.assertTrue(callable(scheduler.get_job(snapshot_schedule.JOB_ID).func))
+
+        def synthetic_fetch(client, url, headers, dest_dir, **kwargs):
+            assert url.startswith(src), url
+            real = self.releases / url.split(src, 1)[1]
+            if not real.exists():
+                return None
+            tmp = dest_dir / (".default-" + hashlib.sha256(url.encode()).hexdigest() + ".part")
+            tmp.write_bytes(real.read_bytes())
+            return tmp
+        def synthetic_urls(name, prefer=None, **kwargs):
+            return [("test", src + (kwargs.get("asset_names") or {}).get(name, name))]
+        service_module.official_cli._fetch = synthetic_fetch
+        service_module.official_cli.asset_urls = synthetic_urls
+        service_module.local.remote_digests = lambda *args, **kwargs: self.e2e_remote
+        try:
+            # Deliberately omit updater: this exercises the production default.
+            result = update_snapshot_once(self.home, remote_fetcher=lambda: remote)
+        finally:
+            service_module.official_cli._fetch = original_fetch
+            service_module.official_cli.asset_urls = original_urls
+            service_module.local.remote_digests = original_remote
+        self.assertEqual(result.outcome, "success", result.message)
+        self.assertRegex(result.active_version, r"^[a-f0-9]{32}$")
+        self.assertEqual(read_snapshot_status(self.home).active_version, result.active_version)
+        self.assertEqual(read_snapshot_status(self.home).data_as_of, NEW_TIME)
+        q = JobRadarProvider(home=self.home).search(JobQuery(keyword="合成", recruit_types=["intern"], limit=1))
+        self.assertEqual(q.status, JobSearchStatus.OK)
+        self.assertEqual(q.jobs[0].title, "合成默认入口实习生")
 
     def test_synthetic_official_update_download_validates_and_activates(self):
         remote = self._make_release(NEW_TIME, title="合成快照新代实习生")
@@ -460,7 +511,7 @@ class OfficialUpdateEndToEndTests(unittest.TestCase):
     def test_official_update_no_activation_hook_does_not_leave_success_state(self):
         remote = self._make_release(NEW_TIME, title="合成无切换实习生")
         self.calls = 0
-        def updater(keep):
+        def updater(*, keep):
             self.calls += 1
             return None
         result = update_snapshot_once(self.home, remote_fetcher=lambda: remote, updater=updater)

@@ -315,7 +315,7 @@ class SnapshotUpdateService:
 
     def __init__(self, home: str | Path | None = None, *, keep: int = 1,
                  remote_fetcher: Callable[[], object] | None = None,
-                 updater: Callable[[int], None] | None = None, quiet: bool = False):
+                 updater: Callable[..., None] | None = None, quiet: bool = False):
         resolved = resolve_jobradar_home(home)
         self.home = Path(resolved) if resolved else None
         if type(keep) is not int or not 1 <= keep <= 10:
@@ -407,9 +407,11 @@ class SnapshotUpdateService:
                 if self.quiet:
                     # 常驻调度进程不输出官方下载进度/内部异常文字；结果写入状态文件。
                     with open(os.devnull, "w", encoding="utf-8") as sink, redirect_stdout(sink), redirect_stderr(sink):
-                        self.updater(self.keep)
+                        self.updater(keep=self.keep)
                 else:
-                    self.updater(self.keep)
+                    # 默认 _official_update 的 keep 是 keyword-only；调度器和
+                    # 手动命令必须走同一默认入口，不能绕过为 mock 的自定义 updater。
+                    self.updater(keep=self.keep)
             except (Exception, SystemExit, KeyboardInterrupt) as error:
                 active = _active_directory(home)
                 if active == old:
@@ -462,7 +464,7 @@ class SnapshotUpdateService:
 
 def update_snapshot_once(home: str | Path | None = None, *, keep: int = 1,
                          remote_fetcher: Callable[[], object] | None = None,
-                         updater: Callable[[int], None] | None = None,
+                         updater: Callable[..., None] | None = None,
                          quiet: bool = False) -> UpdateResult:
     """手动命令、调度器和其它调用者共用的可复用更新入口。"""
     return SnapshotUpdateService(
