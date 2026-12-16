@@ -42,3 +42,11 @@ uv run streamlit run app.py --server.address 127.0.0.1
 ## 简历管理（P2-01）
 
 启动 `uv run streamlit run app.py --server.address 127.0.0.1`，在左侧导航选择“简历管理”。支持文本型 PDF（最大 5 MB、20 页）和粘贴纯文本；不包含 OCR。流程、模块职责、扩展方式和真实/模拟测试说明见 [P2-01 开发与使用说明](docs/P2-01.md)。简历、草稿和确认快照只保存在当前 Streamlit 会话中，关闭或重启会话后不恢复，不会写入聊天历史或 Chroma。
+
+## 真实岗位数据源预研（P2-02-A）
+
+[P2-02-A 技术预研报告](docs/P2-02-A.md) 记录 OfferDao、Job Radar 与 JobHunter 的实际接口测试、样本限制、接入方式和临时环境；OfferDao 已于 2026-12-16 用人工提供的个人 Key 补测。脱敏结果与测试脚本见 `docs/evidence/P2-02-A/`。该阶段只做预研，尚未接入正式业务或新增依赖。
+
+## 统一岗位模型与数据源接口（P2-02-B）
+
+[P2-02-B 阶段说明](docs/P2-02-B.md) 定义了 `career/jobs/` 中可供后续适配器共用的 Pydantic `Job`、`JobQuery`、四态 `JobSearchResult` 和抽象 `JobProvider.search`。字段依据、Job Radar / OfferDao 到统一模型的映射方案、新增第三个来源的方法与离线合成测试见该说明。本阶段未实现真实数据源 Provider、网络查询、快照读取、页面、Agent 工具或 P2-02-C。
