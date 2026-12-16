@@ -114,7 +114,7 @@ uv run python -m unittest discover -s tests -v
 ### 2.6 工作区注意
 
 - 根目录 `study_tool_loop.py` 是历史未跟踪文件，**不要删除、不要提交**。
-- `career/job_search_page.py` 与 `career/job_import_page.py` 属冻结层，**不要修改**。它们之间的跨模块 import 由负责人 L0 抽取到 `career/ui.py`，等抽取完成后再用。
+- `career/job_search_page.py` 与 `career/job_import_page.py` 属冻结层，**不要修改**。页面公共渲染已由负责人抽取到 `career/ui.py`（提供 `md()`、`valid_web_url()`、`render_link()` 与三个标签映射），需要时直接从这里 import。
 
 ## 3. 负责范围及明确不负责的内容
 

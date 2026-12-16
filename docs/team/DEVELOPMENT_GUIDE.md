@@ -511,9 +511,9 @@ def render_page():
 | 岗位模型 | `career/jobs/models.py` 的 `Job` | 自己定义 `MyJob` |
 | 简历模型 | `career/schemas.py` 的 `ConfirmedResume` | 自己定义 `ResumeInfo` |
 | 已确认手动岗位 | `ManualJobStore.jobs` | 重新解析 JD |
-| 页面公共渲染 | `career/ui.py`（负责人抽取后） | 复制粘贴 `_md` / `_valid_web_url` |
+| 页面公共渲染 | `career/ui.py` 的 `md()` / `valid_web_url()` / `render_link()` | 复制粘贴，或从 `job_search_page` import |
 
-> 注：`_md`、`_valid_web_url`、`TYPE_LABELS` 等目前定义在 `career/job_search_page.py`，被 `career/job_import_page.py` 跨模块 import。这是既有代码的临时状态，负责人会在 L0 抽取到 `career/ui.py`。**在抽取完成前，组员不要自己复制这些函数，也不要从 `job_search_page` import**，等 `career/ui.py` 可用后再用。
+> `career/ui.py` 已在 L0 抽取完成，提供 `md()`、`valid_web_url()`、`render_link()` 三个函数与 `TYPE_LABELS`、`STATUS_LABELS`、`FRESHNESS_LABELS` 三个标签映射。两个页面都已改为从这里 import，**不再互相 import**。组员需要这些能力时直接用 `career/ui.py`，不要复制函数，也不要从任何 `*_page.py` 里 import。
 
 ### 5.5 允许简单模块使用简单结构
 

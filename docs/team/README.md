@@ -72,7 +72,7 @@ uv run python -m unittest discover -s tests -v
 | `app.py`、`config.py`、`pyproject.toml`、`uv.lock`、`.env.example` | 负责人 | ❌ 只能提变更方案 |
 | `career/schemas.py`、`career/jobs/models.py`、`career/jobs/provider.py`、`career/jobs/service.py`、`career/jobs/__init__.py` | 负责人 | ❌ 只能提变更方案 |
 | `career/jobs/job_radar.py`、`offerdao.py`、`snapshot_*.py`、`manual_job_*.py`、`career/parsers/`、`career/resume_service.py` | 负责人（已冻结） | ❌ 只读 |
-| `career/resume_page.py`、`career/job_import_page.py`、`career/job_search_page.py` | 负责人（已冻结） | ❌ 只读（L0 抽取 `career/ui.py` 时由负责人改） |
+| `career/resume_page.py`、`career/job_import_page.py`、`career/job_search_page.py` | 负责人（已冻结） | ❌ 只读 |
 | `agent/`、`memory/`、`rag/`、`model/`、`prompts/system.txt`、`prompts/resume.txt`、`prompts/rag.txt`、`prompts/job_import.txt` | 负责人 | ❌ 只读 |
 | `career/matching/`、`career/agent_tools/`、`career/workflows/`、`career/ui.py` | 负责人 | ❌ 只读 |
 | `career/materials/`、`career/db/`、`career/api/`、`career/materials_page.py`、`career/application_page.py`、`prompts/materials/` | 组员 A | ✅ 自己范围内 |
