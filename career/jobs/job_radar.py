@@ -110,6 +110,55 @@ def _text_list(value: object, field: str) -> list[str]:
     return items
 
 
+def _dedupe_key(row: dict) -> tuple | None:
+    """同源重复岗位的保守精确键：正文和招聘条件必须全部相同。
+
+    行须来自官方 get_job（包含完整 description/requirements）。不做模糊匹配、
+    不改写原文；任一正文或要求缺失/空白时返回 None，表示这份记录不参与内容
+    去重。URL、原始 ID 和观测时间不参与合并判断。
+    """
+    job_id = row.get("id")
+    if not isinstance(job_id, str) or not job_id.strip():
+        raise ValueError("上游岗位缺少有效 id")
+    source_id = row.get("source_id")
+    if not isinstance(source_id, str) or not source_id.strip():
+        raise ValueError("上游岗位缺少来源标识，不能确认同源重复键")
+    company = row.get("company")
+    title = row.get("title")
+    if not isinstance(company, str) or not company.strip():
+        raise ValueError("上游岗位缺少公司，不能确认重复键")
+    if not isinstance(title, str) or not title.strip():
+        raise ValueError("上游岗位缺少标题，不能确认重复键")
+    cities = _text_list(row.get("cities"), "cities")
+    labels = _text_list([row.get("recruit_type")] if row.get("recruit_type") else [], "recruit_type")
+    description = row.get("description")
+    requirements = row.get("requirements")
+    for value, field in ((description, "description"), (requirements, "requirements")):
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"上游岗位 {field} 不是字符串，不能确认重复键")
+    # 保留正文原值（包括大小写/标点差异），只把地点标签作为集合；招聘条件
+    # 进入键。身份、URL、发布日期和观测时间不参与，避免同岗重发或采集时间
+    # 差异把完整内容相同的记录拆开。
+    if not isinstance(description, str) or not description.strip():
+        return None
+    if not isinstance(requirements, str) or not requirements.strip():
+        return None
+    return (
+        source_id,
+        company.strip(),
+        title.strip(),
+        tuple(sorted(set(city.strip() for city in cities))),
+        tuple(labels),
+        row.get("grad_year"),
+        row.get("batch"),
+        row.get("degree_min"),
+        row.get("department"),
+        row.get("apply_end"),
+        description,
+        requirements,
+    )
+
+
 def row_to_job(row: dict) -> Job:
     """把官方 search_jobs/get_job 的返回记录转换为统一 Job；缺字段不推测。"""
     source_job_id = row.get("id")
@@ -282,9 +331,11 @@ class JobRadarProvider(JobProvider):
 
     def _query_snapshot(self, query: JobQuery) -> JobSearchResult:
         selected: list[dict] = []
+        # 在完整候选窗口上做身份与内容去重，再计数 offset。不同 offset 必须
+        # 对同一批候选得出相同去重结果，不能把上一轮的 offset 跳过集合混进来。
+        dedupe_keys: set[tuple] = set()
         seen: set[str] = set()
         skipped = 0
-        need = query.offset + query.limit
         # 无类型限制时上游也接受 recruit_type=None；有多个类型时按类型分别查询、按原始 ID
         # 合并。只有“需要更多类型”而前面命中仍不足 offset+limit 时才继续读下一类型。
         type_buckets = [None] if not query.recruit_types else [t.value for t in query.recruit_types]
@@ -298,34 +349,64 @@ class JobRadarProvider(JobProvider):
         with closing(self._open_readonly(jobs_path)) as jobs_conn, closing(
             self._open_readonly(text_path, compact_text=True)
         ) as text_conn:
-            def remaining():
-                return need - skipped - len(selected)
+            # 仅本次查询重读截断窗口时复用详情，不跨查询/跨进程缓存。
+            details: dict[str, dict] = {}
 
-            def collect(rows: list[dict], meta: dict) -> None:
-                nonlocal skipped
+            def get_detail(job_id: str) -> dict:
+                if job_id not in details:
+                    detailed = radar_queries.get_job(jobs_conn, text_conn, job_id)
+                    if detailed is None:
+                        raise ValueError(f"Job Radar 详情读取缺少岗位 {job_id}")
+                    details[job_id] = detailed
+                return details[job_id]
+
+            def collect(rows: list[dict]) -> tuple[bool, dict]:
+                """在上一状态的副本上试算；截断重读时不提交这份中间结果。"""
+                trial = {
+                    "seen": set(seen), "keys": set(dedupe_keys), "skipped": skipped,
+                    "selected": list(selected),
+                }
                 for row in rows:
                     job_id = row.get("id")
                     if not isinstance(job_id, str) or not job_id:
                         raise ValueError("上游岗位缺少有效 id")
-                    if job_id in seen:
+                    if job_id in trial["seen"]:
                         continue
-                    seen.add(job_id)
-                    if skipped < query.offset:
-                        skipped += 1
+                    # 先读完整正文来判断内容是否相同；一份详情供窗口与重复键共用。
+                    detailed = get_detail(job_id)
+                    key = _dedupe_key(detailed)
+                    if key is not None and key in trial["keys"]:
+                        # 同公司、标题、地点与招聘条件，且完整职责/要求原文一致；
+                        # 这是同源重复记录，保留先出现的原始 ID 与详情，不占页数。
+                        trial["seen"].add(job_id)
                         continue
-                    selected.append(row)
+                    if key is not None:
+                        trial["keys"].add(key)
+                    trial["seen"].add(job_id)
+                    if trial["skipped"] < query.offset:
+                        trial["skipped"] += 1
+                        continue
+                    trial["selected"].append(detailed)
                     # need 是“跳过 offset 后还要取的窗口终点”，不是最终返回数量。
                     # 扩大上游候选窗口后，selected 可能包含需整体跳过的前 offset 条。
-                    if len(selected) >= query.limit:
-                        break
+                    if len(trial["selected"]) >= query.limit:
+                        return True, trial
+                return False, trial
+
+            # 官方没有 offset，limit 是“从头开始最多取多少行”。先读取前
+            # offset+limit 条候选用完整正文去重，再取统一窗口；若截断后还不够，
+            # 扩大重读该类型。首次请求与 offset 无关的大小在去重后仍保持正确。
+            need = query.offset + query.limit
+
+            def remaining():
+                return need - skipped - len(selected)
 
             for bucket in type_buckets:
-                if remaining() <= 0:
+                if len(selected) >= query.limit:
                     break
-                # 官方没有 offset，limit 是“从头开始最多取多少行”。初始窗口恰好覆盖
-                # remaining，不为了少量结果多扫描；若来源截断且去重后仍不够才扩大重查。
+                # 前面的类型已经消费了去重后的窗口；本类型只补尚未满足的剩余窗口。
                 batch_size = remaining()
-                while remaining() > 0:
+                while True:
                     meta: dict = {}
                     rows = radar_queries.search_jobs(
                         jobs_conn,
@@ -353,22 +434,12 @@ class JobRadarProvider(JobProvider):
                     ):
                         raise ValueError("Job Radar 查询分页元数据不一致，无法确认结果完整性。")
 
-                    # 不修改全局 seen/skipped，先看这批里究竟有多少“新的”岗位；
-                    # 避免先前类型已见到的 ID 或同批重复占满分页窗口。
-                    unique_new = 0
-                    local_ids: set[str] = set()
-                    for row in rows:
-                        job_id = row.get("id")
-                        if not isinstance(job_id, str) or not job_id:
-                            raise ValueError("上游岗位缺少有效 id")
-                        if job_id not in seen and job_id not in local_ids:
-                            unique_new += 1
-                            local_ids.add(job_id)
-
-                    still_needed = remaining()
-                    if unique_new >= still_needed:
-                        # 已能凑齐统一返回窗口。上游还有更多命中也不必全部读取或取详情。
-                        collect(rows, meta)
+                    full, trial = collect(rows)
+                    if full:
+                        seen = trial["seen"]
+                        dedupe_keys = trial["keys"]
+                        skipped = trial["skipped"]
+                        selected = trial["selected"]
                         break
                     if reported > len(rows):
                         # 仍然截断、去重后不足窗口：扩大官方 limit 重新查这一类型。
@@ -379,22 +450,20 @@ class JobRadarProvider(JobProvider):
                             )
                         batch_size = min(MAX_BATCH, max(batch_size * 2, reported))
                         continue
-                    # 本类型已完整读完（未截断），记录其所有岗位 ID 与跳过数后进入下一类型。
-                    collect(rows, meta)
-                    break
-                if remaining() <= 0:
+                    # 完整读完本类型才提交去重/跳过状态，再进入下一类型；
+                    # 下一类型只需继续填尚未满足的统一窗口。
+                    seen = trial["seen"]
+                    dedupe_keys = trial["keys"]
+                    skipped = trial["skipped"]
+                    selected = trial["selected"]
                     break
 
             if not selected:
                 return JobSearchResult(source=SOURCE, status=JobSearchStatus.EMPTY)
 
-            # 仅为真正要返回的这一窗口调用官方 get_job；不批量加载所有命中详情。
+            # 详情已在 collect 读取用于精确去重；仅为最终窗口映射统一 Job。
             converted: list[Job] = []
-            for row in selected:
-                detailed = radar_queries.get_job(jobs_conn, text_conn, row["id"])
-                if detailed is None:
-                    # 候选命中后、读取详情前记录不存在属于快照/查询不一致，不静默丢行。
-                    raise ValueError(f"Job Radar 详情读取缺少岗位 {row['id']}")
+            for detailed in selected:
                 converted.append(row_to_job(detailed))
         return JobSearchResult(source=SOURCE, status=JobSearchStatus.OK, jobs=converted)
 

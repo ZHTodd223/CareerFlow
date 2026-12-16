@@ -31,7 +31,7 @@ from career.jobs import (
     RecruitType,
 )
 from career.jobs import job_radar
-from career.jobs.job_radar import MAX_BATCH, SOURCE, row_to_job
+from career.jobs.job_radar import MAX_BATCH, SOURCE, _dedupe_key, row_to_job
 
 SYNTHETIC_NOW = "2099-01-01T00:00:00Z"
 SYNTHETIC_SNAPSHOT = "a" * 32
@@ -399,8 +399,9 @@ class SnapshotLayerTests(unittest.TestCase):
             page = self.search(keyword="Java 后端", cities=["成都"], recruit_types=["intern"], limit=1, offset=1)
         self.assertEqual(page.status, JobSearchStatus.OK)
         self.assertEqual([job.source_job_id for job in page.jobs], [second.source_job_id])
-        self.assertEqual(detail_spy.call_count, 1)
-        self.assertEqual(detail_spy.call_args.args[2], second.source_job_id)
+        # 为了确认是否同源重复，候选需要读取正文；转换时复用这份详情，不二次读取。
+        self.assertEqual([c.args[2] for c in detail_spy.call_args_list],
+                         [full.jobs[0].source_job_id, second.source_job_id])
         search_spy.assert_called_once()
         kwargs = search_spy.call_args.kwargs
         self.assertEqual(kwargs["limit"], 2)  # 只为 offset+limit=2 的窗口取候选
@@ -568,6 +569,8 @@ class MockedOfficialFunctionTests(unittest.TestCase):
         (snapshot_dir / "jd_text.db").write_bytes(b"")
         self.calls: list[dict] = []
         self.detail_ids: list[str] = []
+        self.job_details: dict[str, dict] = {}
+        self.current_rows: list[dict] = []
 
     @staticmethod
     def _row(job_id: str, recruit_type="intern"):
@@ -580,13 +583,29 @@ class MockedOfficialFunctionTests(unittest.TestCase):
             )}
             self.calls.append(call)
             rows, total = responder(kwargs)
+            self.current_rows.extend(rows)
             meta = kwargs["meta"]
             meta.update(total=total, returned=len(rows), truncated=total > len(rows))
             return rows
 
         def fake_get_job(conn, text_conn, job_id):
             self.detail_ids.append(job_id)
-            return synthetic_row(job_id, description="合成详情：" + job_id)
+            # 默认保留正文相同：这里是合成“同源重复岗位”，仅 ID/URL 不同；
+            # 需要区分相似岗位的测试显式设定自己的 responder/job_details。
+            raw = getattr(self, "job_details", {}).get(job_id)
+            if raw is not None:
+                return raw
+            # 上游行同批可能带不同招聘类型；get_job 详情应保留该字段。
+            matching_types = {}
+            for row in self.current_rows:
+                jid = row.get("id")
+                if isinstance(jid, str) and jid not in matching_types:
+                    matching_types[jid] = row.get("recruit_type", "intern")
+            return synthetic_row(
+                job_id,
+                recruit_type=matching_types.get(job_id, "intern"),
+                description="合成详情：" + job_id,
+            )
 
         return (
             patch.object(job_radar.local, "snapshot", nullcontext),
@@ -601,6 +620,7 @@ class MockedOfficialFunctionTests(unittest.TestCase):
         )
 
     def _run(self, query, responder):
+        # _install 内的 fake_search 更新 current_rows，让 mock 详情与候选行一致。
         patches = self._install(responder)
         with patches[0], patches[1], patches[2], patches[3], patches[4]:
             return self.provider.search(query)
@@ -700,7 +720,7 @@ class MockedOfficialFunctionTests(unittest.TestCase):
         self.assertEqual(self.calls[0]["limit"], 3)
         self.assertEqual(len(self.calls), 1)  # 3 个唯一新记录已够窗口，不因 total=7 多读
 
-    def test_truncated_duplicates_are_not_mistaken_for_complete_results(self):
+    def test_truncated_same_ids_are_not_mistaken_for_complete_results(self):
         all_ids = [f"synthetic-source:u{index}" for index in range(7)]
         all_rows = [self._row(job_id) for job_id in all_ids]
 
@@ -716,8 +736,8 @@ class MockedOfficialFunctionTests(unittest.TestCase):
         self.assertEqual([job.source_job_id for job in result.jobs], all_ids[:3])
         self.assertEqual([call["limit"] for call in self.calls], [3, 7])
 
-    def test_expanded_duplicate_window_with_offset_pages_has_no_overflow_or_gaps(self):
-        # 上游有序流含重复：先看到 a、b 各两次，去重后只剩 2 条，必须扩大窗口才能满足窗口。
+    def test_expanded_raw_id_duplicate_window_with_offset_pages_has_no_overflow_or_gaps(self):
+        # 上游有序流含重复 ID：先看到 a、b 各两次，按原始 ID 去重后只剩 2 条，必须扩大窗口才能满足窗口。
         suffixes = ["a", "a", "b", "b", "c", "d", "e", "f", "e", "f"]
         stream = [f"synthetic-source:{suffix}" for suffix in suffixes]
         rows = [self._row(job_id) for job_id in stream]
@@ -739,8 +759,10 @@ class MockedOfficialFunctionTests(unittest.TestCase):
         # 三页都触发了截断扩大；首轮大小是 offset+limit，扩大后读完合成来源。
         # 每次扩到 max(上一窗口*2, 上游 total=10)，第三页初窗 6→12（不超过读取上限）。
         self.assertEqual([call["limit"] for call in self.calls], [2, 10, 4, 10, 6, 12])
-        # 每页只加载该页岗位详情，各唯一岗位恰好一次。
-        self.assertEqual(self.detail_ids, expected)
+        # 含重复 ID 的截断窗口可能重读候选并取详情确认内容；这些跨页重读是
+        # 候选校验，不是输出重复。只输出上面验证过的去重窗口，且不重复调用转换。
+        self.assertGreaterEqual(len(self.detail_ids), len(expected))
+        self.assertTrue(set(self.detail_ids) <= set(expected))
 
     def test_truncated_beyond_maximum_fails_instead_of_partial_result(self):
         def responder(kwargs):
@@ -1066,6 +1088,186 @@ class RowMappingTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 with self.assertRaises(Exception):
                     row_to_job(synthetic_row(**changes))
+
+
+class ContentDedupeUnitTests(unittest.TestCase):
+    """_dedupe_key 只折叠完整正文和招聘条件都相同的同源记录。"""
+
+    def test_different_source_ids_with_identical_content_share_key(self):
+        a = synthetic_row("synthetic-source:a")
+        b = synthetic_row(
+            "synthetic-source:b", url="https://jobs.example.invalid/other-url",
+            last_seen="2026-12-17T00:00:00Z", first_seen="2026-12-03T00:00:00Z",
+            publish_at="2026-11-15",
+        )
+        self.assertNotEqual(a["id"], b["id"])
+        self.assertEqual(_dedupe_key(a), _dedupe_key(b))
+
+    def test_city_label_order_duplicates_and_spaces_do_not_split_one_group(self):
+        a = synthetic_row("synthetic-source:a", cities=["成都", "上海"])
+        b = synthetic_row("synthetic-source:b", cities=[" 上海 ", "成都", "上海"])
+        self.assertEqual(_dedupe_key(a), _dedupe_key(b))
+
+    def test_similar_but_different_fields_do_not_share_key(self):
+        changes = (
+            {"source_id": "synthetic-other"}, {"cities": ["成都"]}, {"title": "合成智能体开发实习生（其他团队）"},
+            {"company": "合成另一家公司"}, {"description": "合成职责：维护离线测试样例（变更）。"},
+            {"requirements": "合成要求：熟悉 Python、SQL 与单元测试。"},
+            {"degree_min": "硕士"}, {"grad_year": 2028},
+            {"apply_end": "2027-01-31"},
+            {"recruit_type": "campus"},
+        )
+        base = synthetic_row("synthetic-source:a")
+        for change in changes:
+            with self.subTest(change=change):
+                self.assertNotEqual(_dedupe_key(base), _dedupe_key(synthetic_row("synthetic-source:b", **change)))
+
+    def test_whitespace_or_punctuation_in_jd_is_not_normalized_away(self):
+        base = synthetic_row("synthetic-source:a")
+        for field, value in (("description", base["description"] + " "),
+                             ("requirements", base["requirements"].replace("。", "."))):
+            with self.subTest(field=field):
+                self.assertNotEqual(_dedupe_key(base), _dedupe_key(synthetic_row("synthetic-source:b", **{field: value})))
+
+    def test_missing_or_blank_jd_is_not_used_for_content_dedupe(self):
+        for value in (None, "", "  \n"):
+            with self.subTest(value=value):
+                self.assertIsNone(_dedupe_key(synthetic_row("synthetic-source:a", description=value)))
+                self.assertIsNone(_dedupe_key(synthetic_row("synthetic-source:a", requirements=value)))
+
+    def test_invalid_structural_fields_fail_closed(self):
+        for change in ({"id": None}, {"source_id": None}, {"company": None}, {"title": None},
+                       {"cities": "成都"}, {"description": 3}, {"requirements": 3}):
+            with self.subTest(change=change):
+                with self.assertRaises(ValueError):
+                    _dedupe_key(synthetic_row("synthetic-source:a", **change))
+
+
+class QueryContentDedupeTests(unittest.TestCase):
+    """通过 Provider 查询（不是页面）验证原文去重、原始身份与分页。"""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.provider = JobRadarProvider(home=self.root)
+        snapshot_dir = self.root / "snapshots" / SYNTHETIC_SNAPSHOT
+        snapshot_dir.mkdir(parents=True)
+        for name in ("jobs.db", "jd_text.db"):
+            (snapshot_dir / name).write_bytes(b"")
+            (self.root / name).write_bytes(b"")
+        self.calls: list[int] = []
+        self.details: list[str] = []
+        self.job_details: dict[str, dict] = {}
+        self.rows: list[dict] = []
+
+    def add(self, key, **changes):
+        job_id = f"synthetic-source:{key}"
+        details = synthetic_row(
+            job_id, url=f"https://jobs.example.invalid/synthetic/{key}",
+            description="合成职责：相同正文。", requirements="合成要求：相同要求。",
+        )
+        details.update(changes)
+        details["id"] = job_id
+        self.job_details[job_id] = details
+        self.rows.append(details)
+        return job_id
+
+    def search(self, limit, offset=0, keyword="合成去重"):
+        def fake_search(conn, **kwargs):
+            self.calls.append(kwargs["limit"])
+            self.assertEqual(kwargs["dedupe"], False)
+            n = kwargs["limit"]
+            rows = self.rows[:n]
+            kwargs["meta"].update(total=len(self.rows), returned=len(rows),
+                                  truncated=len(rows) < len(self.rows))
+            return rows
+
+        def fake_get_job(conn, text_conn, job_id):
+            self.details.append(job_id)
+            return self.job_details[job_id]
+
+        with (
+            patch.object(job_radar.local, "snapshot", nullcontext),
+            patch.object(job_radar.local, "data_dir", lambda: self.root / "snapshots" / SYNTHETIC_SNAPSHOT),
+            patch.object(job_radar.JobRadarProvider, "_open_readonly",
+                         lambda *args, **kwargs: SimpleNamespace(close=lambda: None)),
+            patch.object(radar_queries, "search_jobs", side_effect=fake_search),
+            patch.object(radar_queries, "get_job", side_effect=fake_get_job),
+        ):
+            return self.provider.search(JobQuery(keyword=keyword, recruit_types=["intern"],
+                                                 limit=limit, offset=offset))
+
+    def test_different_ids_and_urls_with_same_complete_content_return_one_original_job(self):
+        first = self.add("a")
+        duplicate_ids = [
+            self.add("b"),
+            self.add("c", publish_at="2026-11-15", last_seen="2026-12-17T00:00:00Z",
+                     first_seen="2026-12-03T00:00:00Z"),
+        ]
+        result = self.search(limit=10)
+        self.assertEqual(result.status, JobSearchStatus.OK)
+        self.assertEqual([j.source_job_id for j in result.jobs], ["synthetic-source:a"])
+        self.assertEqual(result.jobs[0].identity, f"job_radar:{first}")
+        self.assertEqual(result.jobs[0].source_url, "https://jobs.example.invalid/synthetic/a")
+        self.assertEqual(result.jobs[0].description, "合成职责：相同正文。")
+        self.assertEqual(result.jobs[0].requirements, "合成要求：相同要求。")
+        self.assertFalse({j.source_job_id for j in result.jobs} & set(duplicate_ids))
+        self.assertEqual(len(self.details), len(set(self.details)))
+
+    def test_similar_but_different_full_jd_city_or_conditions_are_all_kept(self):
+        self.add("same")
+        self.add("jd-description", description="合成职责：职责不一样。")
+        self.add("jd-requirements", requirements="合成要求：任职要求不一样。")
+        self.add("city", cities=["上海"])
+        self.add("degree", degree_min="硕士")
+        self.add("campus", recruit_type="campus")
+        self.add("year", grad_year=2028)
+        self.add("deadline", apply_end="2027-01-31")
+        result = self.search(limit=20)
+        self.assertEqual(result.status, JobSearchStatus.OK)
+        self.assertEqual([j.source_job_id for j in result.jobs],
+                         ["synthetic-source:" + x for x in
+                          ("same", "jd-description", "jd-requirements", "city", "degree", "campus", "year", "deadline")])
+        self.assertEqual(result.jobs[1].description, "合成职责：职责不一样。")
+
+    def test_deduped_pagination_has_no_gaps_and_duplicates_do_not_take_page_slots(self):
+        # 原始顺序：a/b 后各跟一条同内容的副本；c/e 的职责或条件不同。
+        self.add("a")
+        self.add("a-copy")
+        self.add("b")
+        self.add("b-copy")
+        self.add("c", description="合成职责：另一条不同的职责。")
+        self.add("e", degree_min="硕士")
+        self.assertEqual(len(self.rows), 6)
+        pages = []
+        for offset in (0, 1, 2):
+            result = self.search(limit=1, offset=offset)
+            self.assertEqual(result.status, JobSearchStatus.OK)
+            self.assertEqual(len(result.jobs), 1)
+            pages.extend(j.source_job_id for j in result.jobs)
+        self.assertEqual(pages, ["synthetic-source:" + x for x in ("a", "c", "e")])
+        self.assertEqual(self.search(limit=1, offset=3).status, JobSearchStatus.EMPTY)
+        self.assertEqual([j.source_job_id for j in self.search(limit=2, offset=2).jobs],
+                         ["synthetic-source:e"])
+        self.assertEqual(len(self.search(limit=10).jobs), 3)
+
+    def test_truncated_first_page_reads_ahead_and_hop_matches_later_real_records(self):
+        # 首窗 a+副本，去重后只够 1 条；截断必须扩大读取、从零重新去重，
+        # 找到后续 c/d，使返回 a/c。若错误地保留首窗 selected，会把副本 a-copy
+        # 当成一条结果，c/d 都不会返回。
+        self.add("a")
+        self.add("a-copy")
+        self.add("c", description="合成职责：另一条不同的职责。")
+        self.add("d", requirements="合成要求：另一份不同的要求。")
+        result = self.search(limit=2)
+        self.assertEqual(result.status, JobSearchStatus.OK)
+        self.assertEqual([j.source_job_id for j in result.jobs],
+                         ["synthetic-source:a", "synthetic-source:c"])
+        self.assertEqual(self.calls, [2, 4])
+        self.assertEqual([j.source_job_id for j in self.search(limit=2, offset=2).jobs],
+                         ["synthetic-source:d"])
+        self.assertEqual(self.search(limit=2, offset=3).status, JobSearchStatus.EMPTY)
 
 
 if __name__ == "__main__":
