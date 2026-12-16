@@ -12,6 +12,7 @@ from career.jobs.provider import JobProvider
 from career.jobs.job_radar import JobRadarProvider
 from career.jobs.offerdao import OfferDaoProvider
 from career.jobs.service import JobService, JobServiceResult
+from career.jobs.manual_job_models import ManualJobStore
 
 __all__ = [
     "Job",
@@ -26,4 +27,5 @@ __all__ = [
     "JobSearchStatus",
     "JobStatus",
     "RecruitType",
+    "ManualJobStore",
 ]

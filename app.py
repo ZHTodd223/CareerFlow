@@ -4,6 +4,7 @@ from uuid import uuid4
 import streamlit as st
 
 from agent.react_agent import ReactAgent
+from career.job_import_page import render_job_import_page
 from career.job_search_page import render_job_search_page
 from career.resume_page import render_resume_page
 from config import settings
@@ -68,6 +69,7 @@ st.set_page_config(page_title="职序 · CareerFlow", page_icon=":material/work:
 pages = [
     st.Page(chat_page, title="对话", icon=":material/chat:", default=True),
     st.Page(render_job_search_page, title="岗位搜索", icon=":material/search:"),
+    st.Page(render_job_import_page, title="导入岗位", icon=":material/edit_note:"),
     st.Page(render_resume_page, title="简历管理", icon=":material/description:"),
 ]
 st.navigation(pages).run()

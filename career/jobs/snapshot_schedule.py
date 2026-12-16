@@ -31,8 +31,8 @@ def build_scheduler(*, hour: int | None = None, minute: int | None = None,
         raise ValueError("调度小时必须为 0–23")
     if type(minute) is not int or not 0 <= minute <= 59:
         raise ValueError("调度分钟必须为 0–59")
-    if type(grace) is not int or not 0 <= grace <= 86400:
-        raise ValueError("misfire_grace_seconds 必须为 0–86400")
+    if type(grace) is not int or not 1 <= grace <= 86400:
+        raise ValueError("misfire_grace_seconds 必须为 1–86400；APScheduler 要求正整数")
     update = service or SnapshotUpdateService(quiet=True)
     scheduler = BackgroundScheduler(
         timezone=BEIJING,

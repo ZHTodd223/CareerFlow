@@ -75,9 +75,24 @@ class SchedulerRegistrationTests(unittest.TestCase):
             None, datetime(2026, 12, 16, 23, 58, tzinfo=BEIJING)), datetime(2026, 12, 16, 23, 59, tzinfo=BEIJING))
         self.assertEqual(job.misfire_grace_time, 42)
         for values in ({"hour": -1}, {"hour": 24}, {"minute": -1}, {"minute": 60},
-                       {"hour": True}, {"minute": 1.5}, {"grace": -1}, {"grace": 86401}):
+                       {"hour": True}, {"minute": 1.5}, {"grace": -1}, {"grace": 0}, {"grace": 86401}):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 self.make(**values)
+
+    def test_positive_grace_minimum_and_zero_rejected_before_scheduler_can_start(self):
+        # APScheduler's Job rejects 0 ("must be either None or a positive integer").
+        # Validate at our boundary and prove valid minimum 1 really starts.
+        scheduler = self.make(grace=1)
+        self.assertEqual(scheduler.get_job(JOB_ID).misfire_grace_time, 1)
+        with self.assertRaises(ValueError):
+            self.make(grace=0)
+        with self.assertRaises(ValueError):
+            Settings(_env_file=None, jobradar_update_misfire_grace_seconds=0)
+        scheduler.start(paused=True)
+        try:
+            self.assertEqual(scheduler.get_job(JOB_ID).misfire_grace_time, 1)
+        finally:
+            scheduler.shutdown(wait=True)
 
     def test_start_paused_has_real_next_run_plan_and_shutdown_stops_scheduler(self):
         scheduler = self.make(hour=7, minute=30)
@@ -133,7 +148,7 @@ class SchedulerConfigurationTests(unittest.TestCase):
             self.assertEqual((configured.jobradar_update_hour, configured.jobradar_update_minute), (7, 15))
             self.assertEqual(configured.jobradar_update_misfire_grace_seconds, 45)
         for key, value in (("jobradar_update_hour", 24), ("jobradar_update_minute", 60),
-                           ("jobradar_update_misfire_grace_seconds", -1)):
+                           ("jobradar_update_misfire_grace_seconds", -1), ("jobradar_update_misfire_grace_seconds", 0)):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 Settings(_env_file=None, **{key: value})
 
