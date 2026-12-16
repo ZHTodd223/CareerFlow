@@ -9,11 +9,13 @@ from career.jobs.models import (
     RecruitType,
 )
 from career.jobs.provider import JobProvider
+from career.jobs.job_radar import JobRadarProvider
 
 __all__ = [
     "Job",
     "JobFreshness",
     "JobProvider",
+    "JobRadarProvider",
     "JobQuery",
     "JobSearchResult",
     "JobSearchStatus",

@@ -285,6 +285,7 @@ name = "careerflow"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "jobsearchradar" },
     { name = "langchain" },
     { name = "langchain-chroma" },
     { name = "langchain-openai" },
@@ -296,6 +297,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "jobsearchradar", specifier = "==3.0.0" },
     { name = "langchain", specifier = ">=1.3.14,<2" },
     { name = "langchain-chroma", specifier = ">=1.1.0,<2" },
     { name = "langchain-openai", specifier = ">=1.4.2,<2" },
@@ -846,6 +848,20 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/1a/07/421f1d5b65493a76e16027b848aba6a7d28073ae75944fa4289cc914d39f/jiter-0.16.0-graalpy312-graalpy250_312_native-macosx_11_0_arm64.whl", hash = "sha256:96e38eea538c8ddf853a35727c7be0741c76c13f04148ac5c116222f50ece3b3", size = 304658, upload-time = "2026-06-29T13:05:08.708Z" },
     { url = "https://files.pythonhosted.org/packages/0a/db/bba1155f01a01c3c37a89425d571da751bbedf5c54247b831a04cb971798/jiter-0.16.0-graalpy312-graalpy250_312_native-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:d284fb8d94d5855d60c44fefcab4bf966f1da6fada73992b01f6f0c9bc0c6702", size = 339719, upload-time = "2026-06-29T13:05:10.41Z" },
     { url = "https://files.pythonhosted.org/packages/78/f7/18a1afcd64f35314b68c1f23afcd9994d0bc13e65cc77517afff4e83986d/jiter-0.16.0-graalpy312-graalpy250_312_native-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:64d613743df53199b1aa256a7d328340da6d7078aac7705a7db9d7a791e9cfd2", size = 343885, upload-time = "2026-06-29T13:05:12.087Z" },
+]
+
+[[package]]
+name = "jobsearchradar"
+version = "3.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/94/c7/14cedc59ab33d907a856f34932d4258823afd47ada97444cd06fdd46440e/jobsearchradar-3.0.0.tar.gz", hash = "sha256:90cc321591f67b38d19cec53080b0bed6863950b1d697915fddf4a0bbe95088c", size = 5035317, upload-time = "2026-12-15T04:58:09.483Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4a/71/83af886d9c70a69fb5dd5e1f331e4e321bd77f4f73cb6cfd2c9279b78dcd/jobsearchradar-3.0.0-py3-none-any.whl", hash = "sha256:9d65147dbfdf3491751933eda31b6b9cf49f306eac6f8a755b9fc8145585819c", size = 330877, upload-time = "2026-12-15T04:58:07.714Z" },
 ]
 
 [[package]]

@@ -50,3 +50,7 @@ uv run streamlit run app.py --server.address 127.0.0.1
 ## 统一岗位模型与数据源接口（P2-02-B）
 
 [P2-02-B 阶段说明](docs/P2-02-B.md) 定义了 `career/jobs/` 中可供后续适配器共用的 Pydantic `Job`、`JobQuery`、四态 `JobSearchResult` 和抽象 `JobProvider.search`。字段依据、Job Radar / OfferDao 到统一模型的映射方案、新增第三个来源的方法与离线合成测试见该说明。本阶段未实现真实数据源 Provider、网络查询、快照读取、页面、Agent 工具或 P2-02-C。
+
+## Job Radar 本地快照接入（P2-02-C1）
+
+已实现实读本地快照的 `JobRadarProvider`（固定依赖 `jobsearchradar==3.0.0`，使用官方查询层与 `get_job`）。在 `.env` 配置已存在的 `JOBRADAR_HOME` 数据根目录后，用 `from career.jobs import JobQuery, JobRadarProvider; result = JobRadarProvider().search(JobQuery(keyword="AI Agent", recruit_types=["intern"], limit=5))` 即可离线查询；搜索不会自动下载或更新快照。字段/参数映射、真实快照验收结果、限制和可直接执行的本地查询命令见 [P2-02-C1 阶段说明](docs/P2-02-C1.md)。本阶段未接入 OfferDao、JobService、Streamlit 岗位页或 Agent 工具，不进入 P2-02-C2。

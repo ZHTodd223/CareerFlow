@@ -337,6 +337,19 @@ class JobSearchResultTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             JobSearchResult(source="job_radar", status="empty", error="拼错的字段")
 
+    def test_failed_and_unavailable_require_readable_message(self):
+        for status in ("failed", "unavailable"):
+            for message in ("", "   ", "\n\t"):
+                with self.subTest(status=status, message=repr(message)):
+                    with self.assertRaises(ValidationError):
+                        JobSearchResult(source="job_radar", status=status, message=message)
+            with self.subTest(status=status, message="trimmed"):
+                result = JobSearchResult(source="job_radar", status=status, message="  请检查本地配置  ")
+                self.assertEqual(result.message, "请检查本地配置")
+                self.assertEqual(result.jobs, [])
+        # empty 是查询成功无结果，不要求错误说明。
+        self.assertEqual(JobSearchResult(source="job_radar", status="empty").message, "")
+
 
 class SyntheticProvider(JobProvider):
     """测试替身：按预先给定的合成结果返回，并记录上层传入的查询。"""

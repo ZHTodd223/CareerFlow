@@ -9,9 +9,10 @@ class JobProvider(ABC):
 
     子类负责认证、请求或本地查询、分页和字段转换，只向上层返回 JobQuery /
     JobSearchResult。若来源未配置或不可用，返回 status=unavailable；来源请求或
-    解析失败返回 status=failed；查询成功无岗位返回 status=empty。这些情况不要
-    用异常交给上层猜测，也不要把失败包装成空结果。认证信息只在适配器内部使用，
-    不写入 message 或日志。详情查询、刷新等方法等确有共同需求再增加。
+    解析失败返回 status=failed，两者都必须带非空的可读 message；查询成功无岗位
+    返回 status=empty。这些情况不要用异常交给上层猜测，也不要把失败包装成空结果。
+    认证信息只在适配器内部使用，不写入 message 或日志。详情查询、刷新等方法等
+    确有共同需求再增加。
     """
 
     @abstractmethod

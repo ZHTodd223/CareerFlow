@@ -247,7 +247,7 @@ class JobSearchStatus(StrEnum):
 class JobSearchResult(BaseModel):
     """统一查询结果。失败和不可用不是空结果，上层先看 status 再处理。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     source: str = Field(
         min_length=1,
@@ -261,7 +261,7 @@ class JobSearchResult(BaseModel):
     )
     message: str = Field(
         default="",
-        description="面向用户的说明；failed/unavailable 时建议写明原因且不要包含密钥",
+        description="面向用户的说明；failed/unavailable 时必须写明可读原因且不要包含密钥",
     )
 
     @model_validator(mode="after")
@@ -270,6 +270,8 @@ class JobSearchResult(BaseModel):
             raise ValueError("status=ok 时必须返回岗位；查询成功但无岗位请用 status=empty")
         if self.status != JobSearchStatus.OK and self.jobs:
             raise ValueError("只有 status=ok 可以携带岗位；空、失败和不可用不应有岗位")
+        if self.status in (JobSearchStatus.FAILED, JobSearchStatus.UNAVAILABLE) and not self.message.strip():
+            raise ValueError("status=failed 或 unavailable 时必须提供非空的可读错误说明")
         for job in self.jobs:
             if job.source != self.source:
                 raise ValueError("查询结果中的岗位 source 必须与结果 source 一致")

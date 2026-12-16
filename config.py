@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     embedding_check_ctx_length: bool = False
     max_history_turns: int = Field(default=10, ge=1)
     top_k: int = Field(default=3, ge=1)
+    # Job Radar 官方数据根目录（其 SDK 读取 JOBRADAR_HOME）。留空表示未配置。
+    jobradar_home: str = ""
 
     @property
     def vectors_enabled(self) -> bool:
