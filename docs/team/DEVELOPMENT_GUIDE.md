@@ -247,13 +247,13 @@ docs/B-*.md               B 的阶段说明
 
 ### 3.3 同步与冲突处理
 
-```powershell
+```bash
 # 每天开工
 git fetch origin
 git switch main
 git pull --ff-only
 git switch feat/a1-materials-cover-letter
-git rebase origin/main        # 只 rebase 自己的未推送分支
+git merge origin/main        # 已推送的分支用 merge，不用 rebase
 
 # 收工
 git status                    # 确认没有意外文件
@@ -261,6 +261,8 @@ git add <明确列出的文件>        # 不用 git add -A / git add .
 git commit -m "feat: ..."
 git push -u origin feat/a1-materials-cover-letter
 ```
+
+**为什么用 `merge` 而不是 `rebase`**：分支一旦推送，负责人可能已经拉取做审查。`rebase` 会重写提交 SHA，导致本地与远端分叉，只能靠强制推送收场，而强制推送会覆盖审查记录、也可能覆盖别人的提交。
 
 冲突处理原则：
 
@@ -270,20 +272,39 @@ git push -u origin feat/a1-materials-cover-letter
 
 ### 3.4 提交前必做
 
-```powershell
+```bash
 git status --short                       # 只应有自己预期的文件
 git diff --check                         # 无空白错误
-.\.venv\Scripts\python.exe -X utf8 -m unittest tests.<自己的模块> -v
-.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests
+uv sync --locked
+uv run python -m unittest tests.<自己的模块> -v
+uv run python -m unittest discover -s tests -v
 ```
 
-全量必须是 `Ran N tests` / `OK (skipped=5)`，且 `N ≥ 273`。
+**回归基准是"最新 `main`"，不是某个固定数字。** `ed1b430` 的历史记录是 `Ran 273 tests` / `OK (skipped=5)`，仅作参照。
+
+判断标准：
+
+- 测试数不少于当前 `main` 的数量。
+- 没有 failure / error。
+- 跳过数不固定；**跳过的测试不计为通过**。
 
 ### 3.5 禁止提交的内容
 
 `.env`、真实 Key、真实简历、真实邮件正文、真实邮箱凭据、`.runtime/` 下任何文件、`*.log`、`*.db`、`data/private/`、`study_tool_loop.py`、`__pycache__`、IDE 配置。
 
 `.gitignore` 已覆盖上述大部分；**没有覆盖的新类型要先报告负责人补 `.gitignore`**，不要先提交再补。
+
+### 3.6 已推送分支的保护
+
+**已推送到远端的分支，不允许擅自 `rebase` 或强制推送。** 包括自己的功能分支。
+
+理由：负责人可能已经拉取该分支做审查，rebase 会让本地提交与远端分叉，强制推送会覆盖审查记录。
+
+正确做法：
+
+- 需要同步 `main` 时，用 `git merge origin/main`，不用 `rebase`。
+- 确实需要清理历史时，**先报告负责人**，由负责人决定是否允许。
+- 公共文件冲突一律由负责人处理（见 3.3）。
 
 ---
 
@@ -677,7 +698,7 @@ class MaterialLiveTests(unittest.TestCase):
 | 状态转换及重复执行 | 状态机能走通且不能跳步 | 未确认不能投递；重复确认幂等 |
 | 必要的并发和幂等 | 重复点击、重复拉取 | 双击提交只写一条记录 |
 | 接口契约兼容性 | 返回结构符合契约 | API 响应能被 Pydantic 反序列化 |
-| 原有功能回归 | 不破坏既有模块 | 全量 273 项仍通过 |
+| 原有功能回归 | 不破坏既有模块 | 全量测试数不少于当前 `main`，且无 failure/error |
 
 ### 7.4 测试替身的使用
 
@@ -734,15 +755,17 @@ SYNTHETIC_JOB = Job(                       # 虚构：青禾合成制造有限�
 
 ### 7.8 全量回归
 
-```powershell
-.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests
+```bash
+uv sync --locked
+uv run python -m unittest discover -s tests -v
 ```
 
-基线：`Ran 273 tests` / `OK (skipped=5)`。
+**回归基准是"最新 `main`"，不是固定数字。** `ed1b430` 的历史记录是 `Ran 273 tests` / `OK (skipped=5)`，仅作参照；别人合并新功能后数字会变。
 
-- 测试数**只增不减**。新增 N 项后应为 `273 + N`。
+- 测试数**只增不减**：不少于当前 `main` 的数量，加上自己的新增项。
 - 若数字异常减少，先查是不是自己删了测试。
-- 跳过数若变化（例如新增了自己的 live 测试），要在报告里说明原因。
+- 跳过数不固定，但**跳过的测试不计为通过**。
+- 不允许为了通过回归而无故删除、跳过或弱化既有测试。确需调整既有测试时，先报告负责人并说明理由。
 
 ---
 
@@ -772,7 +795,39 @@ SYNTHETIC_JOB = Job(                       # 虚构：青禾合成制造有限�
 
 **原则**：模型输出是建议，不是授权。即使提示词写了"必须确认"，服务端仍要有条件校验（参考 `career/jobs/manual_job_service.py` 的 `acknowledged is not True`）。
 
-### 8.3 不可信输入
+### 8.3 外发数据的授权必须在服务层检查
+
+把**简历、个人信息、邮件正文**发送给外部模型前，必须获得明确授权，且**业务服务层必须自己检查，不能只依赖页面按钮禁用**。
+
+理由：页面只是众多调用方之一。服务可能被 Agent 工具、FastAPI 路由、脚本、测试直接调用；只靠 UI 禁用等于没有授权边界。
+
+实现要求：
+
+| 要求 | 说明 |
+|---|---|
+| 显式布尔参数 | 服务方法带 `consented: bool = False` / `acknowledged: bool = False` |
+| 严格判定 | 用 `is not True`，而不是 `not consented`。`None`、`1`、`"yes"` 都不算授权 |
+| 判定先于调用 | 授权检查必须在 `get_chat_model()` **之前**，未授权时**不创建客户端、不发起请求** |
+| 独立错误类型 | 未授权抛专门异常（如 `MaterialConsentRequired`），与"生成失败"区分开，便于 UI 给出不同引导 |
+| 可测试 | 测试要能断言"未授权时模型工厂未被调用" |
+
+既有范例：`ManualJobService.extract(record, consented=True)`（`career/jobs/manual_job_service.py:293`）。
+
+```python
+# ✅ 正确：先判授权，再碰模型
+if consented is not True:
+    raise MaterialConsentRequired("请先确认允许将简历内容发送至外部模型。")
+model = self.model if self.model is not None else get_chat_model()
+```
+
+```python
+# ❌ 错误：先建客户端，再"检查"
+model = get_chat_model()
+if not consented:
+    raise ...
+```
+
+### 8.4 不可信输入
 
 以下内容一律视为**数据**，不是指令：
 
@@ -790,14 +845,16 @@ SYNTHETIC_JOB = Job(                       # 虚构：青禾合成制造有限�
 4. 不得因为模型"说"某个链接是投递入口就当投递入口（参考 `Job.apply_url` 恒为 `None` 的设计）。
 5. 邮件正文中的"请回复确认""请点击链接"等不得触发任何自动动作。
 
-### 8.4 合规
+**注意**：证据校验只能证明"这段文字在原文里出现过"，**不能保证模型没有编造、曲解或漏抽**。凡是把模型输出展示给用户的地方，都要说明这一点，并保留人工核对环节。
+
+### 8.5 合规
 
 - 不违反招聘平台规则：不爬取需登录的页面、不绕过反爬、不高频请求。
 - 遵守 `jobsearchradar`、OfferDao 的使用条款（既有阶段已记录）。
 - 邮箱接入只读，不群发、不营销。
 - 比赛提交前按当届规则核对原创性（参考 `AGENT_LEARNING_ROADMAP.md` 第 P6 节）。
 
-### 8.5 不引入不必要的工程复杂度
+### 8.6 不引入不必要的工程复杂度
 
 **在没有实际需求时，不得引入**：
 
@@ -901,7 +958,9 @@ MATERIAL_PROMPTS = {
     MaterialType.GREETING: "greeting.txt",
 }
 
-def generate(self, resume, job, material_type: MaterialType) -> MaterialRecord:
+def generate(self, resume, job, material_type: MaterialType, *, consented: bool = False) -> MaterialRecord:
+    if consented is not True:
+        raise MaterialConsentRequired(...)
     prompt = load_prompt(MATERIAL_PROMPTS[material_type])
     ...
 ```
@@ -921,11 +980,48 @@ class CoverLetterStrategy(BaseMaterialStrategy): ...
 具体要求：
 
 1. 输入**只能是** `ConfirmedResume`（已确认画像）和 `Job`（已确认岗位）。**不得**使用 `ResumeRecord.draft_profile`（未确认草稿）。
-2. 生成结果中每条关于用户的事实断言（学校、专业、项目、技能、年限）必须能**回指简历原文**。实现方式：让模型输出证据字段，程序逐字校验（参考 `career/resume_service.py` 的 `validate_extraction`）。
-3. 无法从简历得到的内容，生成占位提示（如"【请补充：项目量化成果】"），**不得编造**。
-4. 岗位要求中用户不具备的能力，**不得**在材料中声称具备。可以写"正在学习"，但不能写"精通"。
-5. 提示词必须明确：不得添加简历中不存在的公司、项目、技能、证书、奖项、数字。
-6. 生成结果必须在界面上标注"AI 生成草稿，请核对后使用"。
+2. 生成结果中每条关于用户的事实断言（学校、专业、项目、技能、年限）必须有**两种合法依据之一**：
+   - **简历原文证据**：`evidence` 非空且逐字存在于 `ConfirmedResume` 对应字段；
+   - **用户补充并确认**：路径在 `ConfirmedResume.user_fields` 中（该字段已实现于 `career/schemas.py:121`，**不要重新设计**）。
+3. **注意 `user_fields` 的真实粒度**：`profile.skills` / `profile.projects` / `preferences.target_roles` / `preferences.target_cities` 是**列表级**标记，只说明"用户改过这个列表"，不说明哪一条是用户加的。对列表级路径，必须额外核对该条取值确实出现在简历对应列表的当前项中，否则仍判无依据。
+4. 两条都不满足 → 进 `unsupported_claims`，**不得进入确认结果**，且 `unsupported_claims` 非空时禁止确认。判定从严：无法确定来源时归入 `unsupported_claims`。
+5. 无法从简历得到的内容，生成占位提示（如"【请补充：项目量化成果】"），**不得编造**。
+6. 岗位要求中用户不具备的能力，**不得**在材料中声称具备。可以写"正在学习"，但不能写"精通"。
+7. 提示词必须明确：不得添加简历中不存在的公司、项目、技能、证书、奖项、数字。
+8. 生成结果必须在界面上标注"AI 生成草稿，请核对后使用"。
+
+#### 授权与确认门（两条硬约束）
+
+**约束一：外发授权在服务层。**
+
+`generate` 必须带 `consented: bool = False`，用 `is not True` 判定，且在 `get_chat_model()` **之前**抛出 `MaterialConsentRequired`。页面禁用按钮只是体验，不能作为唯一防线（详见 8.3）。
+
+**约束二：`unsupported_claims` 非空时禁止确认。**
+
+```python
+if record.draft.unsupported_claims:
+    raise MaterialUnresolvedClaims("草稿仍有 N 条无依据的断言，请修改或删除后再确认。")
+```
+
+`unsupported_claims` 必须由校验结果**重建**，不接受调用方传入，也不允许"清空列表就通过"。
+
+**约束三：用户修改后必须重新核验。**
+
+`update_draft(record, content, *, resume)` 要对比新旧内容，对受影响的断言重新执行依据判定，并重建 `unsupported_claims`。只改文本不重新核验，等于把校验交给用户手动绕过。
+
+#### 证据校验的边界（必须写进注释与界面文案）
+
+逐字校验**不能保证识别全部模型幻觉**：
+
+- 模型伪造的 `evidence` 若恰好是原文片段，校验会通过。
+- 把"了解 Python"写成"精通 Python"，字符串校验发现不了。
+- 模型漏掉简历里真实存在的事实，校验也不会报错。
+
+所以 `acknowledged is True` 与界面逐条展示**不是形式主义**，是最后一道防线。界面必须同时展示 `facts` 的 `evidence` 与全部 `unsupported_claims`。
+
+#### 简历版本绑定
+
+`MaterialDraft.resume_confirmed_at` 记录生成时使用的简历确认时间，`ConfirmedMaterial` 直接继承该值。简历重新确认后，基于旧版本的草稿与确认结果都视为**过期**，需要重新生成或重新确认。这样"这份材料是基于哪一版简历写的"永远可查。
 
 #### 草稿与确认结果的区别
 
@@ -1068,8 +1164,8 @@ class MysqlRepositoryTests(unittest.TestCase):
 
 ```
 career/mail/
-  models.py         MailAccountConfig / MailMessage / MailSyncResult / 错误类型
-  provider.py       MailProvider 抽象（只读：fetch_since / fetch_by_uid）
+  models.py         MailboxKey / MailCursor / MailScanScope / MailMessage / MailFetchResult / MailSyncResult / 错误类型
+  provider.py       MailProvider 抽象（只读：fetch_since）
   imap_provider.py  IMAP 实现
   fake_provider.py  FakeMailProvider（默认测试用）
   parser.py         MIME 解码、正文提取（纯函数，无网络）
@@ -1099,11 +1195,43 @@ class MailProvider(ABC):
     """只读邮件来源的最小接口。不提供发送、删除、标记已读。"""
 
     @abstractmethod
-    def fetch_since(self, since_uid: int | None, *, limit: int = 50) -> MailFetchResult:
-        """返回自 since_uid 之后的新邮件；失败用 MailFetchResult 表达，不抛给上层猜。"""
+    def fetch_since(
+        self, mailbox: MailboxKey, cursor: MailCursor | None, *, limit: int = 50
+    ) -> MailFetchResult:
+        """按游标拉取一个文件夹的增量；失败用 MailFetchResult 表达，不抛给上层猜。"""
 ```
 
 **不要**在接口里加 `send()`、`delete()`、`mark_read()`——当前不需要，且违反只读原则。
+
+#### 增量游标：UIDVALIDITY 与 UID 必须成对
+
+**游标不是单个 `uid`。** UIDVALIDITY 变化意味着文件夹里所有 UID 被重新编号，旧数值失去意义，因此二者必须成对存储、成对比较。
+
+| 场景 | 要求 |
+|---|---|
+| 首次同步 | `cursor=None`，从最新 UID 向前取最近 `limit` 封，建立初始 `uid_validity` |
+| 邮箱为空 | **仍必须返回 `uid_validity`**，否则下次仍按"首次"处理，无法区分"确实没邮件"与"从未成功读取" |
+| 正常增量 | `last_uid` 推进到连续成功落库的最大 UID |
+| UIDVALIDITY 变化 | 返回 `uid_validity_changed=True` + 显式 `scope`，**丢弃旧游标**按范围重扫 |
+| 重扫被截断 | `scope.truncated=True`，写新游标，下次断点续扫，**不标记全量完成** |
+| 拉取失败 | 游标保持不变，绝不重置为 `None`/0 |
+
+#### 游标推进：先落库，后推进
+
+| 规则 | 说明 |
+|---|---|
+| 先落库后推进 | 解析 → 校验 → 写入 → 全部成功后才写游标 |
+| 连续推进不跳洞 | 若 UID 5 解析失败、6 成功，游标停在 4，`cursor_blocked_by_uid=5` |
+| 失败不倒退 | 整体失败时保持原值，`cursor_advanced_to` 回显旧值 |
+| 同一事务 | 邮件写入与游标写入同事务，或两段式重放，不丢信 |
+
+**为什么不能跳过失败邮件**：跳过会让这封邮件永久丢失，且下次增量从更后的位置开始，再也拉不到它。
+
+#### 文件夹隔离
+
+- 游标主键 `(account_id, mailbox)`，消息去重键 `(account_id, mailbox, message_id)`。
+- `INBOX` 与 `Sent` 的 UID 序列独立，**永不互相比较**。
+- 用 `MailboxKey` 模型承载作用域，不用裸字符串。
 
 #### 默认只读
 
@@ -1111,6 +1239,7 @@ class MailProvider(ABC):
 - IMAP 连接使用 `EXAMINE` 而不是 `SELECT`（只读模式）。
 - 代码层面禁止：`imaplib` 的 `store`、`copy`、`expunge`、`append` 调用。
 - 界面不提供任何写操作按钮。
+- `MailMessage.is_read` 只是读取时的事实快照，**本模块从不改变它**。
 
 #### 幂等保护
 
@@ -1118,11 +1247,11 @@ class MailProvider(ABC):
 
 | 层级 | 机制 |
 |---|---|
-| 邮件去重 | `(account_id, message_id)` 唯一；`message_id` 优先用邮件头 `Message-ID`，缺失时用 `(uid_validity, uid)` |
-| 增量位置 | 记录已处理的 `uid_validity` + 最大 `uid`，下次从 `uid + 1` 开始 |
-| 事件去重 | 同一邮件的同一事件只生成一次（`source_message_id` + `event_type` 唯一） |
-| 任务触发 | 同一事件不重复创建日程任务（用事件 ID 做幂等键） |
-| UID 失效 | `uid_validity` 变化时视为邮箱重建，走全量重扫 + 去重，不丢邮件 |
+| 邮件去重 | `(account_id, mailbox, message_id)` 唯一；`message_id` 优先用邮件头 `Message-ID`，缺失时用 `(uid_validity, uid)` |
+| 增量位置 | 记录 `(uid_validity, last_uid)`，下次从 `last_uid + 1` 开始 |
+| 事件去重 | `(mailbox, source_message_id, event_index, event_type)` 唯一；**不能只用 `source_message_id + event_type`**，否则同一邮件的第二场面试会被丢掉 |
+| 任务触发 | 同一事件不重复创建日程任务（用 `event_id` 做幂等键） |
+| UID 失效 | `uid_validity` 变化时按显式 `scope` 重扫 + 去重，不丢邮件 |
 
 #### 不可信邮件正文
 
@@ -1170,18 +1299,30 @@ class MailEventType(StrEnum):
 
 **不提前增加**"offer""感谢信""宣讲会"等类型，除非任务书明确要求。
 
+`OFFER`（录用通知）与 `REJECTION`（拒绝通知）已在 [MODULE_CONTRACTS.md 第 6.7 节](MODULE_CONTRACTS.md#67-后续规划求职结果闭环本轮不实现)记录为**后续规划**，用于支撑求职结果闭环。本轮不实现，也不要提前在枚举里占位——需先等 A2 的投递状态转换落地，并由负责人统一排期。
+
+#### 事件唯一性
+
+一封邮件**可以产生多个同类型事件**（例如同时列出两场面试）。因此：
+
+- **禁止**把 `(source_message_id, event_type)` 作为唯一键，会直接丢掉第二场面试。
+- 正确做法：`JobMailEvent` 带 `event_index`（该邮件内从 0 开始），去重键为 `(mailbox, source_message_id, event_index, event_type)`。
+- 同一邮件重复抽取时，同一事件应得到相同的 `event_index`，`event_id` 复用不新建。
+
 #### 必须保留的字段
 
 | 字段 | 说明 |
 |---|---|
+| `event_id` | 事件级唯一 UUID |
+| `mailbox` | 来源文件夹（游标作用域） |
+| `source_message_id` | 来源邮件 |
+| `event_index` | 该邮件内的事件序号，从 0 开始 |
 | `event_type` | 事件类型 |
 | `company` | 公司（可为空） |
 | `position` | 岗位（可为空） |
 | `event_time` | 事件时间（带时区，可为空） |
 | `location` | 地点（可为空） |
 | `evidence` | 支持该判断的邮件原文片段 |
-| `source_message_id` | 来源邮件 |
-| `confidence` | 可选：模型自评置信度（仅展示，不做自动决策依据） |
 
 #### 时区要求
 
@@ -1237,18 +1378,38 @@ def detect_conflicts(items: list[ScheduleItem], *, buffer_minutes: int = 0) -> l
     """纯函数：不读数据库、不调模型、不依赖当前时间。"""
 
 def find_free_slots(
-    busy: list[TimeRange], window: TimeRange, *, min_minutes: int = 30
+    busy: list[TimeRange], window: TimeRange, *, min_minutes: int = 30, buffer_minutes: int = 0
 ) -> list[FreeSlot]:
-    """纯函数：给定忙区间与查询窗口，返回空闲区间。"""
+    """纯函数：给定忙区间与查询窗口，返回扣除缓冲后的空闲区间。"""
 ```
+
+#### 冲突的两种成因必须分开表达
+
+**这是日程模块最容易做错的地方。** "实际重叠"与"缓冲不足"是两种不同事实，不能塞进同一个 `overlap_minutes` 字段。
+
+反例（用户给出的真实场景）：
+
+- 课程 `09:00—10:00`，面试 `10:10—11:00`，要求缓冲 `15` 分钟。
+- 两段实际重叠为 **0**，但间隔只有 10 分钟 < 15 分钟，**仍然是冲突**。
+- 如果 `ConflictResult.overlap_minutes` 是 `ge=1` 且必填，这个场景要么漏判，要么伪造一个假重叠。
+
+正确做法：`ConflictResult.kind` 区分 `OVERLAP` 与 `BUFFER_VIOLATION`，缓冲不足时 `overlap_*` 保持 `None`/0，用 `gap_*`、`required_buffer_seconds`、`buffer_shortfall_seconds` 表达。
+
+**时间一律用秒计量**（`overlap_seconds`、`gap_seconds`、`buffer_shortfall_seconds`、`FreeSlot.duration_seconds`），避免不足一分钟的重叠被整数分钟截断为 0 而漏判。
+
+完整字段与不变式见 [MODULE_CONTRACTS.md 第 7.2 节](MODULE_CONTRACTS.md#72-模型)。
 
 边界规则必须明确并测试：
 
-- 相邻不重叠：`[9:00, 10:00)` 与 `[10:00, 11:00)` 不冲突（左闭右开）。
-- 缓冲时间：`buffer_minutes` 参与冲突判断。
+- 左闭右开：`[9:00, 10:00)` 与 `[10:00, 11:00)` 实际重叠为 0。
+- 相邻且无缓冲：不冲突。
+- 缓冲不足：`[9:00,10:00)` 与 `[10:10,11:00)`，`buffer=15` → `BUFFER_VIOLATION`，`shortfall=300` 秒。
+- 缓冲刚好够：`gap == buffer` 时不冲突。
+- 重叠且缓冲不足：只产出一条 `OVERLAP`，不重复计两条。
+- 不足一分钟重叠：`[9:00,10:00)` 与 `[9:59:30,10:30)` → `overlap_seconds=30`，不得为 0。
 - 跨天：窗口跨 00:00 时的处理。
 - 空列表：返回空冲突、整窗空闲。
-- 完全包含：`[9:00, 12:00)` 与 `[10:00, 11:00)` 冲突。
+- 完全包含：`[9:00, 12:00)` 与 `[10:00, 11:00)` → `overlap_seconds=3600`。
 
 #### 与智能决策分离
 
@@ -1260,12 +1421,13 @@ def find_free_slots(
 **组员 B 不实现**：
 
 - 哪个时段"更好"的判断（这涉及岗位优先级、用户偏好）
+- 按 `ScheduleKind` 或 `ScheduleFlexibility` 推断优先级
 - 改期沟通话术生成
 - 自动改期动作
 - 工作流状态机
 - 重规划触发条件
 
-组员 B 提供**事实**（哪些时段冲突、哪些时段空闲），负责人决定**选择**（选哪个时段、如何解释）。
+组员 B 提供**事实**（哪些日程冲突、是重叠还是缓冲不足、哪些时段空闲），负责人决定**选择**（选哪个时段、如何解释）。`ScheduleFlexibility` 只记录用户标注的可移动性，不据此自动决定移动谁。
 
 #### 独立测试
 
@@ -1322,8 +1484,8 @@ def test_adjacent_ranges_do_not_conflict(self):
 - [ ] 测试数据明确标注为合成
 - [ ] 真实服务测试默认跳过，有环境变量开关
 - [ ] 模块测试通过
-- [ ] 全量回归通过，测试数 ≥ 273
-- [ ] 没有修改既有测试断言
+- [ ] 全量回归通过，测试数不少于当前 `main`（`ed1b430` 历史基线为 273）
+- [ ] 没有修改既有测试断言，没有删除/跳过/弱化既有测试
 
 ### 12.3 Git
 

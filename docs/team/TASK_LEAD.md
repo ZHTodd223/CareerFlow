@@ -35,7 +35,7 @@
 | P2-02-E | `8a1e04f` | Job Radar 快照更新 + APScheduler 调度 | 28 项（15 + 13） |
 | P2-02-F | `4ddde52` + `ed1b430` | 手动导入 JD → 结构化 → 确认 → `ManualJobStore` | 29 项（13 + 7 + 9 UI） |
 
-**基线**：`main @ ed1b430`，全量 `Ran 273 tests` / `OK (skipped=5)`。
+**历史基线**：`main @ ed1b430` 上为 `Ran 273 tests` / `OK (skipped=5)`。这只是该提交的记录；**回归基准始终是最新 `main`**。
 
 ### 2.2 已具备、可直接复用的能力
 
@@ -164,11 +164,31 @@ career/
 | 项 | 内容 |
 |---|---|
 | 输入 | `ConfirmedResume`、`list[Job]` |
-| 输出 | `MatchBatch`（`criteria` 已填充，`explanation` 为空） |
+| 输出 | `MatchBatch`（`criteria` 与 `preference_mismatches` 已填充，`explanation` 为空） |
 | 依赖 | `career.jobs.models.Job`、`career.schemas.ConfirmedResume` |
-| 判定维度 | `RECRUIT_TYPE`、`CITY`、`DEGREE`、`GRAD_YEAR`、`DEADLINE` |
+| 判定维度（硬性资格） | `RECRUIT_TYPE`、`DEGREE`、`GRAD_YEAR`、`DEADLINE` |
+| 偏好维度（不产生 fail） | `CITY`、`TARGET_ROLE` → 走 `preference_mismatches` |
 | 规则 | 信息不足 → `UNKNOWN`（不是 `FAIL`）；空列表 → 不判定该维度 |
-| 测试 | 每维度 × 三态（pass/fail/unknown）；空岗位；缺失字段；日期边界 |
+| 测试 | 每维度 × 三态（pass/fail/unknown）；偏好不产生 fail；空岗位；缺失字段；日期边界 |
+
+**必须区分用户偏好与招聘方资格**：
+
+- 意向城市、目标岗位是**用户筛选偏好**，不是招聘方资格限制。岗位在成都、用户意向杭州，只表示"不在意向城市"，**不能判 `FAIL`**。
+- 学历、届次、截止日期、岗位明确标注的招聘类型才是**硬性资格**，才参与 `hard_pass`。
+- `hard_pass=True` 的语义是"**未发现明确不符合的硬条件**"，**不是**"已确认满足全部招聘要求"。界面文案不能写成"完全匹配"。
+- **信息不足一律 `UNKNOWN`**：岗位未写 `degree_min`、简历未写学历/届次时，不得推断为 `PASS` 或 `FAIL`。
+
+**三个时间概念必须分开**：
+
+| 概念 | 字段 | 能否推出"不能投" |
+|---|---|---|
+| 截止时间 | `Job.deadline` | 已过 → `FAIL`（明确不符合） |
+| 招聘状态 | `Job.status` | `closed`/`expired` 可作为依据；`listed` 不等于仍在招 |
+| 数据时效 | `Job.observed_at` / `Job.freshness` | **不能**。`stale`/`not_seen` 只说明数据旧 |
+
+`freshness=stale` 不得判 `FAIL`，只能提示"数据可能已过期"。
+
+**不做评分**：不引入匹配分数、权重、综合排序分。当前没有数据支撑权重，分数会制造虚假精确感。详见 [MODULE_CONTRACTS.md 第 3.6 节](MODULE_CONTRACTS.md#36-不做评分)。
 
 ### 5.3 L2：模型解释
 
@@ -255,13 +275,13 @@ L6 全量回归 + 联调 + 演示（2 天）
 
 | 阶段 | 验收标准（全部满足） |
 |---|---|
-| **L0** | ① `career/ui.py` 存在且被两个页面使用；② 无跨页面私有 import；③ 273 项测试全绿；④ `docs/team/MODULE_CONTRACTS.md` 已发布；⑤ 契约冻结公告已发给 A/B |
+| **L0** | ① `career/ui.py` 存在且被两个页面使用；② 无跨页面私有 import；③ 全量测试与合并前 `main` 数量一致且全绿；④ `docs/team/MODULE_CONTRACTS.md` 已发布；⑤ 契约冻结公告已发给 A/B |
 | **L1** | ① 五个维度各有 pass/fail/unknown 测试；② 纯函数，不调模型；③ 空列表/缺失字段/日期边界有测试；④ `hard_pass` 只由 `criteria` 决定 |
 | **L2** | ① Fake Model 三种情况测试；② 模型不能翻转 verdict；③ 解释中的事实可回指；④ 真实模型测试单独开关且通过 |
 | **L3** | ① `search_jobs` 工具能在对话中真实调用并返回岗位；② 四种 `status` 都有测试；③ 工具内无业务逻辑；④ 副作用工具未确认返回 `denied` |
 | **L4** | ① 两个任务同时暂停，重启后只恢复一个；② 拒绝/未批准/过期版本无执行记录；③ 并发双击只写一次回执；④ 业务提交后、检查点保存前中断，重跑仍只有一条回执 |
 | **L5** | ① P5 验收剧本完整跑通；② 无空档、用户拒绝、相邻不重叠、缓冲冲突四种边界有测试；③ 重规划次数有上限；④ 模型只解释不决策 |
-| **L6** | ① 全量回归 `N ≥ 273` 且全绿；② 三条业务线（岗位→材料→投递、邮件→事件→日程、匹配→工具→工作流）联调通过；③ 演示脚本可重复执行；④ 真实/模拟清单齐全 |
+| **L6** | ① 全量回归通过且测试数不少于合并前 `main`；② 三条业务线（岗位→材料→投递、邮件→事件→日程、匹配→工具→工作流）联调通过；③ 演示脚本可重复执行；④ 真实/模拟清单齐全 |
 
 ## 8. 自动化测试要求
 
@@ -269,7 +289,7 @@ L6 全量回归 + 联调 + 演示（2 天）
 
 | 模块 | 最低覆盖 |
 |---|---|
-| `career/matching/criteria.py` | 每维度 × 三态；空输入；边界日期；类型不匹配 |
+| `career/matching/criteria.py` | 每维度 × 三态；偏好不产生 fail；空输入；边界日期；类型不匹配 |
 | `career/matching/service.py` | Fake Model 正常/异常/非法返回；模型不翻转判定；空岗位列表 |
 | `career/agent_tools/` | 每工具四种 `status`；参数校验；service 异常转 FAILED；副作用拒绝 |
 | `career/workflows/` | 图能走通；暂停与恢复；拒绝路径；过期版本；重复执行幂等 |
@@ -279,15 +299,17 @@ L6 全量回归 + 联调 + 演示（2 天）
 
 每次合并组员 PR 前，负责人必须亲自跑：
 
-```powershell
-.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests
+```bash
+uv sync --locked
+uv run python -m unittest discover -s tests -v
 ```
 
 判定：
 
-- `Ran N tests` 且 `N ≥ 273`
-- `OK (skipped=5)` 或跳过数增加时有明确理由
+- 测试数**不少于当前 `main`**（`ed1b430` 的历史记录是 273，仅作参照）
 - 无 failure / error
+- 跳过数不固定；**跳过的测试不计为通过**
+- 没有删除、跳过或弱化既有测试
 
 **不通过不合并。** 组员的"本地通过"不能替代负责人的合并前验证。
 
@@ -295,14 +317,14 @@ L6 全量回归 + 联调 + 演示（2 天）
 
 | 里程碑 | 预期测试数 |
 |---|---|
-| 基线 | 273 |
-| L0 完成 | 273（重构不加测试） |
-| A1 + B3 完成 | 273 + A1 + B3 |
+| 历史基线（`ed1b430`） | 273 |
+| L0 完成 | 与合并前 `main` 相同（纯重构不加测试） |
+| A1 + B3 完成 | 各自新增，累计增加 |
 | A2 + B1 + B2 完成 | 累计增加 |
 | A3 + L1/L2/L3 完成 | 累计增加 |
 | L4 + L5 + A4 + B4 完成 | 最终数（预计 400+） |
 
-数字只增不减。减少必须解释。
+数字只增不减。减少必须解释，且不允许通过删除既有测试来实现。
 
 ## 9. Git 提交及交付要求
 
@@ -325,10 +347,11 @@ L6 全量回归 + 联调 + 演示（2 天）
    - 有没有 SQL 拼接、吞异常、页面写业务
    - 有没有真实数据/密钥
 3. **本地拉分支跑测试**：
-   ```powershell
+   ```bash
    git fetch origin
    git switch <pr-branch>
-   .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests
+   uv sync --locked
+   uv run python -m unittest discover -s tests -v
    ```
 4. **写审查意见**：具体到文件与行，指出问题与最小失败用例。
 5. **组员修复后重跑**。

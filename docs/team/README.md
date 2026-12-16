@@ -12,7 +12,7 @@
 | 基线提交 | `ed1b430`（P2-02-F 最终验收文档）；功能提交 `4ddde52`（P2-02-F 手动导入 JD） |
 | 远端 | `https://github.com/ZHTodd223/CareerFlow.git`，`origin/main` 与本地一致 |
 | 语言与工具 | Python 3.12.13、`uv`、`unittest`（**不是 pytest**） |
-| 全量测试 | `Ran 273 tests` → 268 通过、5 项跳过（`test_resume_live` 2 项、`test_manual_job_live` 3 项，均为可选真实模型测试） |
+| 全量测试 | `ed1b430` 上为 `Ran 273 tests` → 268 通过、5 项跳过（`test_resume_live` 2 项、`test_manual_job_live` 3 项，均为可选真实模型测试）。**这是历史记录，不是永久基线**：回归基准始终是最新 `main` |
 | 页面 | `app.py` 注册 4 个 `st.Page`：对话、岗位搜索、导入岗位、简历管理 |
 | 已装依赖 | `langchain 1.3.14`、`langchain-core 1.5.3`、`langchain-openai 1.4.2`、`pydantic 2.13.4`、`pydantic-settings 2.15.0`、`streamlit 1.61.1`、`httpx 0.28.1`、`apscheduler 3.11.3`、`jobsearchradar 3.0.0`、`pypdf 6.15.0`、`langgraph 1.2.10`（**传递依赖，未在 `pyproject.toml` 声明**） |
 | **未装依赖** | `fastapi`、`sqlalchemy`、`pymysql`、`langgraph-checkpoint-sqlite`、`pytest`。`uvicorn 0.52.1` 仅作为 `chromadb` 的传递依赖出现在锁文件里，`pyproject.toml` 未声明。组员 A 的 FastAPI/MySQL 任务必须先由负责人批准并加入依赖，不能自行 `pip install` 后提交 |
@@ -20,13 +20,16 @@
 
 任何人开始开发前，先在本机执行一次基线确认：
 
-```powershell
+```bash
 git switch main
 git pull --ff-only
-.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests
+uv sync --locked
+uv run python -m unittest discover -s tests -v
 ```
 
-必须看到 `Ran 273 tests` 与 `OK (skipped=5)`。数字对不上就先停下来说明，不要在自己的分支上"顺手修好"。
+`ed1b430` 上应看到 `Ran 273 tests` / `OK (skipped=5)`。但这只是历史记录：**回归基准始终是最新 `main`**，别人合并新功能后数字会变。
+
+判断标准：测试数不少于当前 `main`、无 failure/error、**跳过的测试不计为通过**。数字对不上就先停下来说明，不要在自己的分支上"顺手修好"。
 
 ## 2. 角色与职责边界
 
@@ -122,7 +125,7 @@ git pull --ff-only
 
 **关键结论：三个人可以第一天就并行开工。** A 的 A1 和 B 的 B3 完全不依赖任何未完成模块；B1 用 `FakeMailProvider` 起步；A2 先用 `Repository` 接口 + 内存实现起步。负责人同步写 P2-03 匹配（只依赖已完成的 `ConfirmedResume` 与 `Job`）。
 
-**波次安排**（按依赖，不按日期硬绑定）：
+**波次是参考节奏，不是硬性同步点。** 真正的推进规则见下一节的依赖驱动机制。
 
 | 波次 | 组员 A | 组员 B | 负责人 |
 |---|---|---|---|
@@ -133,18 +136,26 @@ git pull --ff-only
 | W4 联调期 | 后端联调、接口测试 | 日程页面、测试数据 | P3 中断恢复与幂等、P5 冲突决策 |
 | W5 收口 | 回归、使用说明 | 回归、验收数据 | 全量回归、合并、演示串联 |
 
-## 6. 里程碑与验收门
+## 6. 里程碑与验收门（依赖驱动）
 
-每个波次结束有一道**验收门**，门不过不进入下一波次。
+**采用依赖驱动机制，不采用"全队同步"机制。**
 
-| 门 | 判定条件（全部满足） |
-|---|---|
-| G0 契约门 | 七类契约在 `MODULE_CONTRACTS.md` 定稿；三份任务书无职责重叠；每人能说清自己的第一个可测行为 |
-| G1 独立门 | A1 与 B3 的离线测试通过；两人都不依赖对方代码；全量回归仍为 273 项通过 |
-| G2 持久门 | A2 的 Repository 接口 + Fake 有测试；MySQL 实现有真实库验收记录；表结构经负责人签字 |
-| G3 接口门 | A3 每个路由有参数校验与异常映射测试；`/docs` 可打开；接口契约与 `MODULE_CONTRACTS.md` 一致 |
-| G4 联调门 | 跨模块调用使用真实服务而非 Mock 跑通一次；差异记录在案 |
-| G5 收口门 | 全量回归通过且测试数不少于 273；无新增未跟踪文件；README 与阶段文档已更新 |
+规则：**各组员通过自身任务验收，并满足下一阶段的依赖条件后，即可继续开发，不必等待其他组员完成同一波次。**
+
+例如：A 完成 A1 并通过验收后，可以直接开始 A2（A2 只依赖自己的 Repository 接口，不依赖 B 的任何产出），不需要等 B 的 B1 完成。
+
+| 门 | 判定条件（全部满足） | 谁能通过后继续 |
+|---|---|---|
+| G0 契约门 | 七类契约在 `MODULE_CONTRACTS.md` 定稿；三份任务书无职责重叠；每人能说清自己的第一个可测行为 | 全体（一次性） |
+| G1 独立门 | 该组员的第一个独立任务（A1 或 B3）离线测试通过；不依赖对方代码；全量回归通过且数不减 | **该组员单独通过即可推进**，不等另一人 |
+| G2 持久门 | A2 的 Repository 接口 + Fake 有测试；MySQL 实现有真实库验收记录；表结构经负责人签字 | 组员 A 单独通过即可进入 A3 |
+| G3 接口门 | A3 每个路由有参数校验与异常映射测试；`/docs` 可打开；接口契约与 `MODULE_CONTRACTS.md` 一致 | 组员 A 单独通过即可进入 A4 |
+| G4 联调门 | 跨模块调用使用真实服务而非 Mock 跑通一次；差异记录在案 | 涉及双方；由负责人组织 |
+| G5 收口门 | 全量回归通过且测试数不少于当前 `main`；无新增未跟踪文件；README 与阶段文档已更新 | 全体 |
+
+**唯一的强制同步点**是 G4 联调门与 G5 收口门，因为它们本质上需要多方产物同时存在。其余门都是"自己过自己那道"。
+
+**门不过怎么办**：自己修，不要等。若门的条件依赖他人产物（例如 G4），报告负责人协调，同时继续做自己范围内不依赖的部分。
 
 ## 7. 任务进度表
 
@@ -199,9 +210,10 @@ A1-2（求职信生成）/ 对应 PR #12
 - 异常：MaterialInputError（输入不足）、MaterialGenerationError（模型失败）
 
 ### 6. 自动化测试结果
-命令：.\.venv\Scripts\python.exe -X utf8 -m unittest tests.test_materials tests.test_materials_page -v
+命令：uv run python -m unittest tests.test_materials tests.test_materials_page -v
 结果：Ran 18 tests / OK
-全量回归：Ran 273 tests / OK (skipped=5)
+全量回归：uv run python -m unittest discover -s tests -v
+       → Ran N tests / OK (skipped=M)；N 不少于当前 main，M 项不计为通过
 
 ### 7. 真实验收结果
 - 真实模型（deepseek-flash）合成简历 + 合成岗位：生成 1 封求职信，未出现简历外的公司/项目
@@ -218,7 +230,11 @@ A1-2（求职信生成）/ 对应 PR #12
 满足 A1 验收项 1–4；验收项 5（页面）在 A4 完成
 ```
 
-**报告纪律**：没有真实执行过的测试不许写"通过"；跳过项要写明"跳过"及原因；Mock 结果与真实验收结果必须分栏，不得混写。
+**报告纪律**：
+
+- 没有真实执行过的测试不许写"通过"。
+- 跳过项要写明"跳过"及原因，**跳过的测试不计为通过**。
+- Mock 结果与真实验收结果必须分栏，不得混写。
 
 ## 9. 同步节奏
 
@@ -228,25 +244,36 @@ A1-2（求职信生成）/ 对应 PR #12
 |---|---|---|
 | 每天开工前 | 分支内 `git fetch origin`，看 `docs/team/README.md` 第 7 节 | 确认自己没有被别人阻塞 |
 | 每天收工前 | PR 描述追加一行进度 | 今天完成什么、明天做什么、卡在哪 |
-| 每波次结束 | 负责人在 PR 上给出 `Gx 通过 / 不通过` | 不通过要写明缺哪一项 |
+| 通过自己的验收门后 | 直接在 PR 里说明，继续下一项任务 | **不需要等同一波次的其他人** |
+| G4 联调门 / G5 收口门 | 负责人组织，在 PR 上给出 `Gx 通过 / 不通过` | 不通过要写明缺哪一项 |
 | 遇到契约冲突 | **立即停手**，在 PR 里写清冲突点并 @ 负责人 | 不自行"先兼容一下" |
 
 **阻塞的处理顺序**：先查 `MODULE_CONTRACTS.md` 有没有 Mock 方案 → 没有就按任务书的 Mock 方案自己造替身 → 仍然阻塞才找负责人。不允许用"等对方写完"作为停工理由。
 
-## 10. 与既有文档的关系
+## 10. Git 协作要点
+
+完整规则见 [DEVELOPMENT_GUIDE.md 第 3 节](DEVELOPMENT_GUIDE.md#3-git-协作规则)，这里只列四条最容易违反的：
+
+1. **一个任务一个分支**，完成后提 PR，负责人审查合并。
+2. **已推送的分支不允许擅自 `rebase` 或强制推送**，包括自己的功能分支。需要同步 `main` 时用 `git merge origin/main`。
+3. **公共文件冲突由负责人处理**，组员不自行"合并一下"。
+4. **组员不得自行合并自己的 PR**，也不得直接推 `main`。
+
+## 11. 与既有文档的关系
 
 - 本目录**不重复**记录已完成阶段的技术细节。要了解 `Job`、`ConfirmedResume`、`ManualJobStore` 的真实字段和行为，读 `career/jobs/models.py`、`career/schemas.py` 和 `docs/P2-01.md`、`docs/P2-02-F.md`。
 - 本目录**只新增**三件东西：协作规则、跨模块契约、三个人的任务书。
 - 阶段验收剧本（例如 P5 的"周三 14–16 点必修课"剧本）已在 [AGENT_LEARNING_ROADMAP.md](../../AGENT_LEARNING_ROADMAP.md) 中，任务书只引用不重写。
 - 新增阶段说明文档的命名：组员写 `docs/A-<任务号>.md`、`docs/B-<任务号>.md`；负责人沿用 `docs/P3.md`、`docs/P5.md`。
 
-## 11. 出问题时的第一反应
+## 12. 出问题时的第一反应
 
 | 症状 | 先做什么 |
 |---|---|
 | 想改的文件在别人名下 | 停手，提变更方案（模板见 DEVELOPMENT_GUIDE 第 4.6 节） |
-| 两个人都改了同一个文件 | 谁先合并谁保留；后合并者 `git rebase` 解决，**不许强推覆盖** |
-| 测试数从 273 变了 | 先查是不是自己新增/删除了测试；不是自己造成的就报告负责人 |
+| 两个人都改了同一个文件 | 谁先合并谁保留；后合并者 `git merge` 解决，**不许强推覆盖** |
+| 测试数与预期不符 | 先查是不是自己新增/删除了测试；不是自己造成的就报告负责人 |
+| 想 rebase 已推送的分支 | 停手，改用 `git merge`；确需清理历史先问负责人 |
 | 契约字段不够用 | 提契约变更，不许私自给公共模型加字段 |
 | 依赖装不上 / 需要新依赖 | 报告负责人，由负责人改 `pyproject.toml` 与 `uv.lock` |
 | 真实服务（邮箱/模型/MySQL）不可用 | 退回 Mock 继续开发，把真实验收标记为"待验"，不许伪造通过 |

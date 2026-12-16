@@ -44,19 +44,26 @@
 
 ### 2.1 基线
 
-- 分支 `main`，提交 `ed1b430`（P2-02-F 最终验收）
-- 全量测试：`Ran 273 tests` / `OK (skipped=5)`
+- 分支 `main`，历史基线提交 `ed1b430`（P2-02-F 最终验收）
+- 该提交的全量测试：`Ran 273 tests` / `OK (skipped=5)`
 - Python 3.12.13，`uv`，`unittest`
 
-**开工第一件事**：
+**开工第一件事**（跨平台通用命令，Windows / macOS / Linux 一致）：
 
-```powershell
+```bash
 git switch main
 git pull --ff-only
-.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests
+uv sync --locked
+uv run python -m unittest discover -s tests -v
 ```
 
-必须看到 273 项。数字不对先报告，不要自己修。
+**回归基准是"最新 `main`"，不是固定的 273。** 273 只是 `ed1b430` 的历史记录，别人合并新功能后数字会变。判断标准：
+
+- 测试数不少于当前 `main` 的数量。
+- 没有 failure / error。
+- 跳过数不固定，但**跳过的测试不计为通过**。
+
+数字对不上先报告，不要自己"顺手修好"。
 
 ### 2.2 已具备、你可以直接用的能力
 
@@ -291,8 +298,12 @@ MaterialRecord             # 含 draft（可编辑）与 confirmed（确认后�
 class MaterialService:
     def __init__(self, *, model=None): ...
 
-    def generate(self, resume: ConfirmedResume, job: Job, material_type: MaterialType) -> MaterialRecord: ...
-    def update_draft(self, record: MaterialRecord, content: str) -> MaterialRecord: ...
+    def generate(
+        self, resume: ConfirmedResume, job: Job, material_type: MaterialType, *, consented: bool = False
+    ) -> MaterialRecord: ...
+    def update_draft(
+        self, record: MaterialRecord, content: str, *, resume: ConfirmedResume
+    ) -> MaterialRecord: ...
     def confirm(self, record: MaterialRecord, *, acknowledged: bool = False) -> MaterialRecord: ...
 ```
 
@@ -304,7 +315,7 @@ class MaterialService:
 
 ```python
 def _validate_facts(draft: MaterialDraft, resume: ConfirmedResume) -> MaterialDraft:
-    """逐条校验事实断言的 evidence 是否在简历原文中逐字存在。
+    """逐条校验事实断言的依据。
 
     校验失败的断言：
     - 从 facts 移到 unsupported_claims
@@ -313,12 +324,59 @@ def _validate_facts(draft: MaterialDraft, resume: ConfirmedResume) -> MaterialDr
     """
 ```
 
-校验规则：
+校验规则（对应契约 4.3）：
 
-1. `MaterialFact.evidence` 非空时，必须是 `ConfirmedResume` 中某个 `evidence` 字段的**逐字子串**（或整个字段值）。
-2. `evidence` 为空且 `is_placeholder=False` → 视为无法回指的断言，进 `unsupported_claims`。
-3. `is_placeholder=True` 的断言不参与校验（它是提示用户补充的占位）。
-4. 校验不通过**不阻断**生成，但要标记出来让用户核对。
+1. `evidence` 非空 → 必须是 `ConfirmedResume` 对应字段 `evidence` 的**逐字子串**。通过则 `user_supplied=False`。
+2. `evidence` 为空 → 看 `resume_field` 路径是否在 `resume.user_fields` 中：
+   - 单字段级路径（`profile.name`/`school`/`major`/`grade`/`work_experience_years`）→ 可直接判 `user_supplied=True`。
+   - **列表级路径**（`profile.skills`、`profile.projects`、`preferences.target_roles`、`preferences.target_cities`）→ **不能只凭路径放行**。必须额外核对这条 `statement` 的取值确实出现在简历对应列表的当前项中（如 `Skill.name`、`ProjectExperience.name`），否则仍判无依据。
+3. 上述两条都不满足 → **无依据**，进 `unsupported_claims`。
+4. `is_placeholder=True` 的断言不参与校验（它是提示用户补充的占位）。
+5. 校验不通过**不阻断**生成，但要标记出来让用户核对。
+6. **判定从严**：无法确定来源时归入 `unsupported_claims`。误拦一条用户可以改，误放一条会写进最终材料。
+
+**不要重新设计简历模型**：`user_fields` 是 `ConfirmedResume` 已有字段（`career/schemas.py:121`），直接读。它的粒度是"整个技能列表被改过"，不是"哪一条技能是用户加的"——这个限制由材料侧承担，**不要通过给公共模型加字段来解决**。
+
+#### 三条硬性约束
+
+**约束一：授权在服务层检查。**
+
+```python
+if consented is not True:
+    raise MaterialConsentRequired("请先确认允许将简历内容发送至外部模型。")
+```
+
+必须在 `get_chat_model()` **之前**判断。页面禁用按钮只是体验，不能作为唯一防线。参考 `ManualJobService.extract(record, consented=True)` 的写法（`career/jobs/manual_job_service.py:293`）。
+
+**约束二：存在 `unsupported_claims` 时禁止确认。**
+
+```python
+if record.draft.unsupported_claims:
+    raise MaterialUnresolvedClaims("草稿仍有 N 条无依据的断言，请修改或删除后再确认。")
+```
+
+不允许"清空列表就通过"——`unsupported_claims` 由校验结果重建，不接受外部传入。
+
+**约束三：用户修改后必须重新核验。**
+
+`update_draft(record, content, resume=...)` 必须：
+
+1. 对比新旧 `content`，找出被修改/新增的断言。
+2. 对它们重新执行依据判定。
+3. **重建** `unsupported_claims`，不沿用旧值。
+4. 未受影响的断言保留原判定。
+
+只改 `content` 不重新核验、或直接接受调用方传来的 `unsupported_claims`，都算实现错误。
+
+#### 证据校验的边界（必须写进代码注释与界面文案）
+
+逐字校验**不能保证识别全部模型幻觉**：
+
+- 模型伪造的 `evidence` 如果恰好是原文片段，校验会通过。
+- 模型把"了解 Python"写成"精通 Python"，字符串校验发现不了。
+- 模型漏掉简历里真实存在的事实，校验也不会报错。
+
+因此：`confirm` 的 `acknowledged is True` 与界面的逐条展示**不是形式主义**，是最后一道防线。界面必须同时展示 `facts` 的 `evidence` 和全部 `unsupported_claims`。
 
 ### 5.2 A2：业务数据持久化
 
@@ -608,12 +666,18 @@ class MemoryApplicationRepository(ApplicationRepository):
 
 - [ ] 六类材料都能生成（Fake Model 测试覆盖）
 - [ ] 输入校验：未确认简历、缺 title/company、未知材料类型 → 受控异常
+- [ ] `consented` 非严格 `True` → `MaterialConsentRequired`，且**未调用模型工厂**
 - [ ] 模型失败 → `MaterialGenerationError`，不产生假草稿
 - [ ] 模型返回非法结构 → 受控异常，不崩溃
-- [ ] 事实校验：无法回指简历的断言进 `unsupported_claims`
+- [ ] 事实校验：`evidence` 逐字校验 + `user_fields` 判定，三种来源可区分
+- [ ] 无法回指的断言进 `unsupported_claims`
+- [ ] `unsupported_claims` 非空时 `confirm` 抛 `MaterialUnresolvedClaims`
+- [ ] 清空 `unsupported_claims` 不能绕过校验（由校验结果重建）
+- [ ] `update_draft` 修改后重新核验受影响断言，`unsupported_claims` 被重建
 - [ ] 占位符不参与校验
 - [ ] `update_draft` 修改使 `confirmed` 失效，`revision` 增加
 - [ ] `confirm` 必须 `acknowledged is True`
+- [ ] `MaterialDraft.resume_confirmed_at` 记录生成时简历版本，`ConfirmedMaterial` 继承该值
 - [ ] 确认快照与草稿深拷贝独立
 - [ ] 提示词与数据消息分离
 - [ ] 真实模型测试（合成数据）通过，默认跳过
@@ -700,14 +764,15 @@ class MysqlRepositoryTests(unittest.TestCase):
 
 ### 8.4 全量回归
 
-```powershell
-.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests
+```bash
+uv sync --locked
+uv run python -m unittest discover -s tests -v
 ```
 
-- 基线 273 项
-- 你的新增测试必须让数字**增加**
-- 不允许减少
-- 跳过数增加要说明原因
+- 回归基准是**最新 `main`**，不是固定数字。`ed1b430` 的历史记录是 273 项，仅作参照。
+- 你的新增测试必须让数字**增加**，且不少于当前 `main` 的数量。
+- 不允许减少，不允许为了通过而删除、跳过或弱化既有测试。
+- 跳过数不固定，但跳过的测试**不计为通过**；新增 live 测试导致跳过数变化时，在报告里说明原因。
 
 ### 8.5 禁止
 

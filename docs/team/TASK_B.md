@@ -44,19 +44,26 @@
 
 ### 2.1 基线
 
-- 分支 `main`，提交 `ed1b430`（P2-02-F 最终验收）
-- 全量测试：`Ran 273 tests` / `OK (skipped=5)`
+- 分支 `main`，历史基线提交 `ed1b430`（P2-02-F 最终验收）
+- 该提交的全量测试：`Ran 273 tests` / `OK (skipped=5)`
 - Python 3.12.13，`uv`，`unittest`
 
-**开工第一件事**：
+**开工第一件事**（跨平台通用命令，Windows / macOS / Linux 一致）：
 
-```powershell
+```bash
 git switch main
 git pull --ff-only
-.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests
+uv sync --locked
+uv run python -m unittest discover -s tests -v
 ```
 
-必须看到 273 项。数字不对先报告，不要自己修。
+**回归基准是"最新 `main`"，不是固定的 273。** 273 只是 `ed1b430` 的历史记录，别人合并新功能后数字会变。判断标准：
+
+- 测试数不少于当前 `main` 的数量。
+- 没有 failure / error。
+- 跳过数不固定，但**跳过的测试不计为通过**。
+
+数字对不上先报告，不要自己"顺手修好"。
 
 ### 2.2 已具备、你可以直接用的能力
 
@@ -283,14 +290,14 @@ class TimeRange(BaseModel):
 
 #### 输入
 
-- `MailAccountConfig`（host、port、use_ssl、mailbox）
+- `MailboxKey`（`account_id` + `mailbox`）——**游标的作用域**
+- `MailCursor | None`（`uid_validity` + `last_uid`，首次为 `None`）
 - 凭据（从 `config.py` 的 `SecretStr` 读取，**不在模型里**）
-- `since_uid`（增量起点，`None` 表示首次）
 
 #### 输出
 
-- `MailFetchResult`：`status`（ok/empty/failed/unavailable）、`messages`、`message`、`next_uid`
-- 同步后：`MailSyncResult`：`fetched`、`new_messages`、`duplicates`
+- `MailFetchResult`：`status`、`mailbox`、`uid_validity`、`messages`、`uid_validity_changed`、`scope`
+- 同步后：`MailSyncResult`：`fetched`、`new_messages`、`duplicates`、`parse_failed`、`cursor_advanced_to`、`cursor_blocked_by_uid`、`rescan_triggered`
 
 #### 依赖
 
@@ -310,26 +317,56 @@ mail_password: SecretStr = SecretStr("")   # 授权码，不是登录密码
 mail_account_id: str = "primary"
 ```
 
-**你不能自己改 `config.py`。** 在 A1 阶段（B1 第 1 步）就提这个申请，让负责人尽早加。
+**你不能自己改 `config.py`。** 在 B1 第 1 步就提这个申请，让负责人尽早加。
 
 #### 服务方法
 
 ```python
 class MailSyncService:
-    def __init__(self, provider: MailProvider, repository: MailRepository): ...
+    def __init__(
+        self, provider: MailProvider, repository: MailRepository, *, rescan_max_messages: int = 500
+    ): ...
 
-    def sync_once(self, account_id: str) -> MailSyncResult:
-        """拉取一次增量、去重、落库。幂等：重复调用不产生重复邮件。"""
+    def sync_once(self, mailbox: MailboxKey) -> MailSyncResult:
+        """拉取一次增量、解析、去重、落库，最后才推进游标。幂等。"""
 ```
+
+#### 游标设计（重点，必须理解）
+
+**游标不是单个 `uid`，而是 `(uid_validity, last_uid)` 成对出现。** 原因：UIDVALIDITY 变化意味着文件夹里所有 UID 被重新编号，旧的 `uid` 数值失去意义。
+
+| 场景 | 游标行为 |
+|---|---|
+| 首次同步 | `cursor=None`，从当前最新 UID 向前取最近 `limit` 封；建立初始 `uid_validity` |
+| 邮箱为空（`status=empty`） | **仍然返回 `uid_validity`**，据此建立初始游标；否则下次仍按"首次"处理 |
+| 正常增量 | `last_uid` 推进到连续成功落库的最大 UID |
+| UIDVALIDITY 变化 | 返回 `uid_validity_changed=True` + `scope`；**丢弃旧游标**，按 `scope` 重扫 |
+| 重扫被截断 | `scope.truncated=True`，写新 `uid_validity` + 本次已到 UID，下次断点续扫，**不标记全量完成** |
+| 拉取失败 | 游标保持不变，`cursor_advanced_to` 回显旧值，绝不设为 `None` 或 0 |
+
+#### 游标推进的四条规则
+
+1. **先落库，后推进。** 解析 → 校验 → 写入 → 全部成功后，才写游标。
+2. **连续推进，不跳洞。** `last_uid` 只能推进到"从 `old_last_uid + 1` 起连续成功"的最大 UID。若 UID 5 解析失败、6 成功，游标停在 4，`cursor_blocked_by_uid=5`。下次重试 5、6；6 因 `message_id` 重复计入 `duplicates`，不会重复入库。
+3. **失败不倒退。** 整体失败时游标保持原值。
+4. **邮件写入与游标写入在同一事务**，或先写邮件、再写游标的两段式，中间失败只重放不丢信。
+
+#### 文件夹隔离
+
+同一账户的 `INBOX` 与 `Sent` 有各自独立的 UIDVALIDITY 和 UID 序列。
+
+- 游标主键：`(account_id, mailbox)`
+- 消息去重键：`(account_id, mailbox, message_id)`
+- **不同文件夹的 UID 永不互相比较。**
 
 #### 幂等设计（重点）
 
 | 层级 | 机制 | 测试要点 |
 |---|---|---|
-| 邮件去重 | `(account_id, message_id)` 唯一 | 同一封邮件拉两次只入库一次 |
-| 增量位置 | 记录 `uid_validity` + 最大 `uid` | 第二次只拉新邮件 |
-| UIDVALIDITY 变化 | 视为邮箱重建，全量重扫 + 去重 | 不丢邮件、不重复 |
-| 拉取失败 | `next_uid=None`，保留旧位置 | 下次从旧位置继续 |
+| 邮件去重 | `(account_id, mailbox, message_id)` 唯一 | 同一封邮件拉两次只入库一次 |
+| 增量位置 | 记录 `(uid_validity, last_uid)` | 第二次只拉新邮件 |
+| UIDVALIDITY 变化 | 返回 `uid_validity_changed=True` + 显式 `scope`，按范围重扫 + 去重 | 不丢邮件、不重复 |
+| 拉取失败 | 游标保持不变，`cursor_advanced_to` 回显旧值 | 下次从旧位置继续 |
 
 **不要**用"当前时间 - N 天"作为增量依据——会漏邮件或重复拉取。
 
@@ -356,6 +393,16 @@ class MailEventType(StrEnum):
 ```
 
 **不要增加**"offer""感谢信""宣讲会"等类型，除非负责人批准。
+
+**后续规划（本轮不实现）**：`OFFER`（录用通知）与 `REJECTION`（拒绝通知）已在 [MODULE_CONTRACTS.md 第 6.7 节](MODULE_CONTRACTS.md#67-后续规划求职结果闭环本轮不实现)记录规划，用于支撑求职结果闭环。**本轮不要实现它们**，也不要提前在枚举里占位——等负责人统一排期，并先等 A2 的投递状态转换落地。
+
+#### 事件唯一性（重要）
+
+一封邮件**可以产生多个同类型事件**（例如同时列出两场面试）。因此：
+
+**禁止**把 `(source_message_id, event_type)` 作为唯一键 —— 会直接丢掉第二场面试。
+
+正确做法：`JobMailEvent` 带 `event_index`（该邮件内从 0 开始的事件序号），去重键为 `(mailbox, source_message_id, event_index, event_type)`。同一邮件重复抽取时，同一事件应得到相同的 `event_index`，`event_id` 复用不新建。
 
 #### 依赖
 
@@ -432,23 +479,74 @@ def suggest_candidate_slots(items: list[ScheduleItem], window: TimeRange, *, dur
 - 不读当前时间（由调用方传 `window`）
 - 不调模型
 - 不读数据库
-- 相同输入必然相同输出
+- 相同输入必然相同输出（含冲突列表顺序）
 - 时区不一致抛 `ValueError`
+- 左闭右开区间
+
+#### 冲突的两种成因必须分开表达
+
+这是 B3 最容易做错的地方。**"重叠"和"缓冲不足"是两种不同事实，不能混成一个字段。**
+
+用户给出的例子：
+
+- 课程 `09:00—10:00`
+- 面试 `10:10—11:00`
+- 要求缓冲 `15` 分钟
+
+两段**实际重叠为 0**，但间隔只有 10 分钟 < 15 分钟，**仍然是冲突**。
+
+如果 `ConflictResult` 只有一个 `overlap_minutes`（且 `ge=1`），这个场景根本表达不出来——要么漏判，要么伪造一个假的"重叠"。
+
+正确表达（详见契约 7.2）：
+
+| 字段 | 本例取值 | 含义 |
+|---|---|---|
+| `kind` | `BUFFER_VIOLATION` | 缓冲不足，不是重叠 |
+| `overlap_seconds` | `0` | 实际重叠为 0，**不伪造** |
+| `overlap_start` / `overlap_end` | `None` | 无重叠就没有重叠区间 |
+| `gap_start` / `gap_end` | `10:00` / `10:10` | 两段之间的真实间隔 |
+| `gap_seconds` | `600` | 间隔 10 分钟 |
+| `required_buffer_seconds` | `900` | 要求 15 分钟 |
+| `buffer_shortfall_seconds` | `300` | 差 5 分钟 |
+
+#### 字段语义与不变式
+
+| 不变式 | 说明 |
+|---|---|
+| `kind=OVERLAP` | `overlap_seconds > 0`，`overlap_start`/`overlap_end` 非 None，`gap_seconds=0`，`buffer_shortfall_seconds=0` |
+| `kind=BUFFER_VIOLATION` | `overlap_seconds == 0`，`overlap_start`/`overlap_end` 为 None，`gap_seconds >= 0`，`buffer_shortfall_seconds > 0` |
+| `buffer_shortfall_seconds` | `= required_buffer_seconds - gap_seconds`（仅 BUFFER_VIOLATION） |
+| `has_conflict` | `== bool(conflicts)` |
+| 重叠且缓冲也不足 | 只产出一条 `OVERLAP`，不重复计两条 |
+
+**为什么用秒而不是分钟**：不足一分钟的重叠（例如 09:00:00–10:00:00 与 09:59:30–10:30:00 重叠 30 秒）如果按整数分钟截断会变成 0，导致漏判。`overlap_seconds`、`gap_seconds`、`required_buffer_seconds`、`buffer_shortfall_seconds` 全部用秒，`FreeSlot.duration_seconds` 同理。
 
 #### 边界规则（必须测试）
 
 | 规则 | 说明 | 测试用例 |
 |---|---|---|
-| 左闭右开 | `[9:00, 10:00)` 与 `[10:00, 11:00)` 不冲突 | 相邻不冲突 |
-| 完全包含 | `[9:00, 12:00)` 与 `[10:00, 11:00)` 冲突 | 重叠 60 分钟 |
-| 部分重叠 | `[9:00, 10:30)` 与 `[10:00, 11:00)` 冲突 | 重叠 30 分钟 |
-| 缓冲时间 | `buffer_minutes=15` 时，间隔 10 分钟也算冲突 | 缓冲导致冲突 |
+| 左闭右开 | `[9:00, 10:00)` 与 `[10:00, 11:00)` 实际重叠为 0 | `buffer=0` 时不冲突 |
+| 缓冲不足（用户例子） | `[9:00,10:00)` 与 `[10:10,11:00)`，`buffer=15` | `BUFFER_VIOLATION`，`shortfall=300` |
+| 缓冲刚好够 | 间隔正好 15 分钟，`buffer=15` | 不冲突（`gap >= buffer`） |
+| 完全包含 | `[9:00, 12:00)` 与 `[10:00, 11:00)` | `OVERLAP`，`overlap_seconds=3600` |
+| 部分重叠 | `[9:00, 10:30)` 与 `[10:00, 11:00)` | `OVERLAP`，`overlap_seconds=1800` |
+| 不足一分钟重叠 | `[9:00,10:00)` 与 `[9:59:30,10:30)` | `OVERLAP`，`overlap_seconds=30`，**不得为 0** |
+| 重叠且缓冲不足 | `[9:00,10:10)` 与 `[10:00,11:00)`，`buffer=15` | 只一条 `OVERLAP`，不额外产生缓冲冲突 |
 | 空列表 | 无日程 → 无冲突 | `detect_conflicts([]) == []` |
 | 单日程 | 不与自己冲突 | `detect_conflicts([a]) == []` |
 | 完全空闲 | 无日程 → 整窗空闲 | `find_free_slots([], window)` |
 | 窗口外 | 窗口外的日程不影响结果 | 只算窗口内 |
 | 跨天 | 窗口跨 00:00 时的处理 | 明确定义并测试 |
 | 时长不足 | 空闲区间短于 `min_minutes` 被过滤 | 过滤 |
+
+#### 只做事实计算，不做决策
+
+日程模块**只回答事实**：
+
+- 冲突存在吗？是重叠还是缓冲不足？差多少秒？
+- 哪里有空？扣掉缓冲后还剩多少？
+
+**不做**：优先保哪个、改到哪个时段、按 `kind`/`flexibility` 推断优先级。这些是负责人 P5 的职责。详见 [MODULE_CONTRACTS.md 第 7.5 节](MODULE_CONTRACTS.md#75-与负责人的边界)。
 
 #### 服务方法
 
@@ -506,27 +604,40 @@ class ScheduleService:
 
 ```python
 class FakeMailProvider(MailProvider):
-    """从内存列表返回邮件；可模拟成功、空、失败。"""
+    """从内存列表返回邮件；可模拟成功、空、失败、UIDVALIDITY 变化。"""
 
-    def __init__(self, messages=None, *, status=MailFetchStatus.OK, error=None):
+    def __init__(self, messages=None, *, uid_validity=1, status=MailFetchStatus.OK, error=None):
         self.messages = messages or []
+        self.uid_validity = uid_validity
         self.status = status
         self.error = error
         self.calls = []
 
-    def fetch_since(self, since_uid, *, limit=50):
-        self.calls.append(since_uid)
+    def fetch_since(self, mailbox, cursor, *, limit=50):
+        self.calls.append(cursor)
         if self.error is not None:
             raise self.error
         if self.status != MailFetchStatus.OK:
-            return MailFetchResult(status=self.status, message="合成失败")
-        fresh = [m for m in self.messages if since_uid is None or m.uid > since_uid][:limit]
+            return MailFetchResult(
+                status=self.status, mailbox=mailbox,
+                uid_validity=self.uid_validity, message="合成失败",
+            )
+        changed = cursor is not None and cursor.uid_validity != self.uid_validity
+        since_uid = 0 if cursor is None or changed else cursor.last_uid
+        fresh = [m for m in self.messages if m.uid > since_uid][:limit]
         if not fresh:
-            return MailFetchResult(status=MailFetchStatus.EMPTY, next_uid=since_uid)
+            # 关键：empty 也必须带 uid_validity，否则无法建立初始游标
+            return MailFetchResult(
+                status=MailFetchStatus.EMPTY, mailbox=mailbox,
+                uid_validity=self.uid_validity,
+                uid_validity_changed=changed,
+                scope=MailScanScope(mailbox=mailbox, uid_validity=self.uid_validity, from_uid=1) if changed else None,
+            )
         return MailFetchResult(
-            status=MailFetchStatus.OK,
+            status=MailFetchStatus.OK, mailbox=mailbox,
+            uid_validity=self.uid_validity,
             messages=fresh,
-            next_uid=max(m.uid for m in fresh),
+            uid_validity_changed=changed,
         )
 ```
 
@@ -534,7 +645,7 @@ class FakeMailProvider(MailProvider):
 
 ```python
 SYNTHETIC_INTERVIEW_MAIL = MailMessage(
-    account_id="primary",
+    mailbox=MailboxKey(account_id="primary", mailbox="INBOX"),
     message_id="<synthetic-b1-1@example.invalid>",
     uid=101,
     uid_validity=1,
@@ -635,14 +746,20 @@ B3 只需要标准库 `zoneinfo`。没有理由等待。
 #### B1 验收
 
 - [ ] `MailProvider` 只有 `fetch_since` 一个方法，无发送/删除/标记已读
-- [ ] `ImapMailProvider` 用 `EXAMINE` 只读打开
+- [ ] `ImapMailProvider` 用 `EXAMINE` 只读打开，且从不改变已读状态
 - [ ] `parse_message` 是纯函数，能处理：多层 multipart、编码缺失、HTML-only、头部编码、附件
 - [ ] 附件不下载，只记 `has_attachments`
 - [ ] 超长正文截断并记录 warning
 - [ ] `sync_once` 幂等：重复调用不产生重复邮件
 - [ ] 增量：第二次只拉新邮件
-- [ ] UIDVALIDITY 变化 → 全量重扫 + 去重
-- [ ] 拉取失败 → `next_uid=None`，保留旧位置
+- [ ] `MailFetchResult` 在 `status=empty` 时**仍返回 `uid_validity`**，可据此建立初始游标
+- [ ] 游标是 `(uid_validity, last_uid)` 成对存储，不是单个 uid
+- [ ] UIDVALIDITY 变化 → 返回 `uid_validity_changed=True` + 显式 `scope`，丢弃旧游标重扫
+- [ ] 重扫被截断 → `scope.truncated=True`，写新游标，不标记全量完成
+- [ ] 拉取失败 → 游标保持不变，`cursor_advanced_to` 回显旧值，不为 `None`/0
+- [ ] 解析失败的邮件**不推进游标越过它**，`cursor_blocked_by_uid` 指向最小失败 UID
+- [ ] 部分失败后重试：失败邮件被重试，已成功邮件计入 `duplicates` 不重复入库
+- [ ] 不同文件夹游标隔离，UID 不跨文件夹比较
 - [ ] 认证失败 → `failed`，提示"授权码无效"，不重试
 - [ ] 真实邮箱验收（你自己的测试邮箱）通过，默认跳过
 - [ ] 模块测试全绿
@@ -651,11 +768,16 @@ B3 只需要标准库 `zoneinfo`。没有理由等待。
 
 - [ ] 六类事件都能识别（Fake Model 测试）
 - [ ] 一封邮件多事件 → 返回多个
+- [ ] **同一邮件多个同类型事件** → 返回多个，`event_index` 递增
+- [ ] 去重键为 `(mailbox, source_message_id, event_index, event_type)`，**不是** `source_message_id + event_type`
+- [ ] 重复抽取同一邮件 → 同一事件 `event_id` 复用，不新建
 - [ ] 无法判断 → `UNKNOWN` + `NEEDS_REVIEW`，不丢弃
 - [ ] 每个非空字段有 `evidence`，逐字校验
 - [ ] 校验失败 → 清空字段 + warning
 - [ ] 时区未知 → `event_time=None` + warning
 - [ ] 提示词与正文分离，正文中的指令不执行
+- [ ] 只读：不发送、不回复、不删除、不改变已读状态
+- [ ] 未实现 `OFFER`/`REJECTION`（本轮明确不做）
 - [ ] 真实模型测试（合成邮件）通过，默认跳过
 - [ ] 模块测试全绿
 
@@ -663,11 +785,18 @@ B3 只需要标准库 `zoneinfo`。没有理由等待。
 
 - [ ] 所有时间 `AwareDatetime`，naive 被拒绝
 - [ ] 时区不一致抛 `ValueError`
-- [ ] `detect_conflicts`：左闭右开、完全包含、部分重叠、缓冲、空列表、单日程
-- [ ] `find_free_slots`：完全空闲、窗口外、时长过滤、跨天
+- [ ] `ConflictKind` 区分 `OVERLAP` 与 `BUFFER_VIOLATION`
+- [ ] 用户例子（09:00–10:00 / 10:10–11:00 / buffer 15）→ `BUFFER_VIOLATION`，`overlap_seconds=0`，`gap_seconds=600`，`buffer_shortfall_seconds=300`
+- [ ] 缓冲不足时 `overlap_start`/`overlap_end` 为 `None`，**不伪造重叠区间**
+- [ ] 不足一分钟的重叠用秒表达，**不被截断为 0**
+- [ ] 重叠且缓冲不足时只产出一条 `OVERLAP`，不重复计两条
+- [ ] `has_conflict == bool(conflicts)`
+- [ ] `detect_conflicts`：左闭右开、完全包含、部分重叠、缓冲刚好够、空列表、单日程
+- [ ] `find_free_slots`：完全空闲、窗口外、时长过滤、跨天、扣除缓冲
 - [ ] `suggest_candidate_slots`：按时间顺序，不做优先级排序
 - [ ] 纯函数不读当前时间、不调模型、不读数据库
-- [ ] 相同输入相同输出
+- [ ] 相同输入相同输出（含冲突列表顺序）
+- [ ] 不按 `kind`/`flexibility` 推断优先级
 - [ ] CRUD 完整
 - [ ] 模块测试全绿
 
@@ -751,14 +880,15 @@ tests/fixtures/mail/
 
 ### 8.5 全量回归
 
-```powershell
-.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests
+```bash
+uv sync --locked
+uv run python -m unittest discover -s tests -v
 ```
 
-- 基线 273 项
-- 你的新增测试必须让数字**增加**
-- 不允许减少
-- 跳过数增加要说明原因
+- 回归基准是**最新 `main`**，不是固定数字。`ed1b430` 的历史记录是 273 项，仅作参照。
+- 你的新增测试必须让数字**增加**，且不少于当前 `main` 的数量。
+- 不允许减少，不允许为了通过而删除、跳过或弱化既有测试。
+- 跳过数不固定，但跳过的测试**不计为通过**；新增 live 测试导致跳过数变化时，在报告里说明原因。
 
 ### 8.6 禁止
 
