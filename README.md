@@ -54,3 +54,7 @@ uv run streamlit run app.py --server.address 127.0.0.1
 ## Job Radar 本地快照接入（P2-02-C1）
 
 已实现实读本地快照的 `JobRadarProvider`（固定依赖 `jobsearchradar==3.0.0`，使用官方查询层与 `get_job`）。在 `.env` 配置已存在的 `JOBRADAR_HOME` 数据根目录后，用 `from career.jobs import JobQuery, JobRadarProvider; result = JobRadarProvider().search(JobQuery(keyword="AI Agent", recruit_types=["intern"], limit=5))` 即可离线查询；搜索不会自动下载或更新快照。字段/参数映射、真实快照验收结果、限制和可直接执行的本地查询命令见 [P2-02-C1 阶段说明](docs/P2-02-C1.md)。本阶段未接入 OfferDao、JobService、Streamlit 岗位页或 Agent 工具，不进入 P2-02-C2。
+
+## OfferDao 官方 REST API 接入（P2-02-C2）
+
+已新增 `OfferDaoProvider`，使用 httpx 访问官方 `GET https://offerdao.ai/api/v1/postings/search`。在本机 `.env` 设置 `OFFERDAO_API_KEY`（个人 Key，留空表示未配置，不发送请求）后，可用 `from career.jobs import JobQuery, OfferDaoProvider; result = OfferDaoProvider().search(JobQuery(keyword="AI Agent", recruit_types=["intern"], limit=5))` 查询。Provider 按关键词读取候选，在本地展开多岗位 `positions`、用子岗位自己的类型/标题/职责和要求做筛选分页，限制单次请求次数和读取范围，未配置 Key 时返回 `unavailable`。映射、额度、异常四态、离线测试与少量真实验收结果见 [P2-02-C2 阶段说明](docs/P2-02-C2.md)。未接入聚合服务、岗位页面、Agent 或 P2-02-D；不提交真实 Key 或完整原始招聘数据。

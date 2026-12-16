@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     top_k: int = Field(default=3, ge=1)
     # Job Radar 官方数据根目录（其 SDK 读取 JOBRADAR_HOME）。留空表示未配置。
     jobradar_home: str = ""
+    # OfferDao 个人 API Key；空白表示未配置，不发送请求。SecretStr 避免默认打印泄露。
+    offerdao_api_key: SecretStr = SecretStr("")
 
     @property
     def vectors_enabled(self) -> bool:
