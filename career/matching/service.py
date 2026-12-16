@@ -1,7 +1,10 @@
 """岗位匹配编排：把已确认简历与岗位列表变成可解释的匹配结果。
 
-L1 只做确定性硬条件筛选与偏好判定：不调用模型、不读数据库、不写文件、不联网。
-模型解释属于 L2，因此这里的 ``explanation`` 恒为空字符串。
+这里只做确定性硬条件筛选与偏好判定：不调用模型、不读数据库、不写文件、不联网。
+``match`` 永远不会隐式调用模型，因此批量筛选的成本与结果都是可预期的。
+
+模型解释是独立入口 ``MatchExplanationService.explain``；因此本模块产出的
+``explanation`` 恒为空字符串 —— 解释与判定分开存放，模型失败才不会污染判定。
 """
 from datetime import date, datetime, timezone
 
@@ -36,8 +39,8 @@ def deduplicate_jobs(jobs: list[Job]) -> list[Job]:
 class MatchingService:
     """岗位匹配服务。
 
-    L1 版本不接收 ``model`` 参数：本轮不调用模型，留着就是未使用的参数。
-    L2 增加模型解释时会以可选关键字参数的形式补上，属纯增量。
+    不接收 ``model`` 参数：本服务的职责是确定性判定。需要模型解释时用
+    ``MatchExplanationService``，两者不共用状态，模型调用也不会混进批量筛选。
     """
 
     def __init__(self) -> None:

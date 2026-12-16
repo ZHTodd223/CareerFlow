@@ -42,7 +42,8 @@
 | `Job` / `JobQuery` / `JobSearchResult` / `JobProvider` | 负责人 | 负责人 | 已实现（冻结） |
 | `ResumeProfile` / `JobPreferences` / `ConfirmedResume` | 负责人 | 负责人 | 已实现（冻结） |
 | `ConfirmedImportJob` / `ManualJobStore` | 负责人 | 负责人 | 已实现（冻结） |
-| 岗位匹配结果 `MatchResult` | 负责人 | 负责人 | 待实现 |
+| 岗位匹配结果 `JobMatch` / `MatchBatch` | 负责人 | 负责人 | 已实现（L1） |
+| 单岗位 AI 解释 `JobMatchExplanation` | 负责人 | 负责人 | 已实现（L2） |
 | 个性化材料 `MaterialRecord` 等 | 负责人定契约，组员 A 实现 | 组员 A | 待实现 |
 | 投递记录 `Application` | 负责人定契约，组员 A 实现 | 组员 A | 待实现 |
 | 招聘邮件事件 `JobMailEvent` | 负责人定契约，组员 B 实现 | 组员 B | 待实现 |
@@ -136,7 +137,7 @@ class JobProvider(ABC):
 
 ## 3. 契约一：岗位匹配结果
 
-**状态**：L1 已实现（`career/matching/`），L2 模型解释待实现。**归属**：负责人。**实现波次**：W1–W2。
+**状态**：L1 确定性判定与 L2 单岗位 AI 解释均已实现（`career/matching/`）。**归属**：负责人。**实现波次**：W1–W2。
 
 ### 3.1 设计目标
 
@@ -226,7 +227,13 @@ class JobMatch(BaseModel):
         default_factory=list,
         description="用户偏好不一致项；不影响 hard_pass",
     )
-    explanation: str = Field(default="", description="模型给出的匹配说明；仅解释，不改判定")
+    explanation: str = Field(
+        default="",
+        description=(
+            "兼容字段，当前恒为空字符串。L2 的 AI 分析放在独立的 "
+            "JobMatchExplanation.analysis，不写回这里"
+        ),
+    )
     gaps: list[str] = Field(
         default_factory=list,
         description=(
@@ -254,7 +261,7 @@ class MatchBatch(BaseModel):
 ```python
 # career/matching/service.py
 class MatchingService:
-    def __init__(self, *, model=None): ...   # model 供 L2 使用；L1 版本不带该参数
+    def __init__(self): ...                  # 确定性判定，不接收 model
 
     def match(
         self,
@@ -264,11 +271,13 @@ class MatchingService:
         as_of: date,                          # 必填：截止判定的参照日
         max_candidates: int = 50,
     ) -> MatchBatch:
-        """对岗位做硬条件筛选 + 模型解释。不生成材料，不写数据库。"""
+        """对岗位做硬条件筛选。不调用模型、不生成材料、不写数据库。"""
 
     def match_one(self, resume: ConfirmedResume, job: Job, *, as_of: date) -> JobMatch:
         """单个岗位的匹配结果。"""
 ```
+
+**`MatchingService` 不接收 `model` 参数**（与本文早期草案不同，已按 L2 实施调整）：批量筛选是纯确定性路径，"不隐式调用模型"是硬要求。模型解释走下面的独立入口，两者不共用状态。
 
 **约定**：
 
@@ -282,6 +291,76 @@ class MatchingService:
 - 输出顺序等于输入去重后的顺序，**不排序、不打分**。
 
 **L1 的实现限制（如实记录，不是遗漏）**：`ConfirmedResume` 目前没有学历、毕业届次与招聘类型偏好字段，因此 `DEGREE`、`GRAD_YEAR`、`RECRUIT_TYPE` 三个维度在 L1 只能产出 `UNKNOWN`，`reason` 中会明确写出缺什么。真正能产出 `PASS`/`FAIL` 的是 `STATUS` 与 `DEADLINE`。补齐简历字段需要改公共模型与 P2-01 的既有测试，不在 L1 范围内。
+
+### 3.8 L2：单岗位 AI 解释
+
+**位置**：`career/matching/explanation_*.py`、`prompts/matching_explanation.txt`。
+
+模型只做分析与解释，**不修改任何确定性判定**。它与 `MatchingService` 是两个入口，不共用状态：
+
+```python
+# career/matching/explanation_service.py
+class MatchExplanationService:
+    def __init__(self, *, model=None): ...   # model 供 Fake Model 注入
+
+    def explain(
+        self,
+        resume: ConfirmedResume,     # 当前已确认画像
+        job: Job,                    # 当前岗位
+        *,
+        as_of: date,                 # 必填：本次重新判定的参照日
+        consented: bool = False,     # 严格 is not True 才算未授权
+    ) -> JobMatchExplanation: ...
+```
+
+**为什么入参是 `resume + job + as_of` 而不是一个旧的 `JobMatch`**：`JobMatch` 没有保存画像版本，`job_identity` 相同也不代表岗位正文没被改写。直接复用旧结果会把旧判定挂到新画像上。因此每次解释都用**当前输入重新执行一次 `match_one`**，把新结果放进 `JobMatchExplanation.match`，再基于同一份输入做模型分析。不引入版本管理框架，只用两个字段绑定版本：`resume_confirmed_at`（画像版本）与 `job_fingerprint`（岗位内容指纹，覆盖标题/公司/城市/招聘类型/职责/要求/学历/届次/截止/状态，**不含** `observed_at` 与 `freshness`）。`is_explanation_current(explanation, resume=, job=)` 判断旧分析是否仍然有效。
+
+**模型输出结构 `MatchAnalysis`**（`explanation_models.py`）：
+
+```python
+class MatchAnalysis(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    summary: str                                     # 1–600 字
+    match_points: list[MatchPoint]                   # 最多 8 条
+    gaps: list[SkillGap]                             # 最多 8 条
+    advice: list[PreparationAdvice]                  # 最多 6 条
+```
+
+`MatchPoint.evidence` / `SkillGap.evidence` 是 `list[EvidenceRef]`（`source`、`field`、`quote`）。**结构中没有任何 `verdict`、`hard_pass`、`score`、`criteria` 字段**，模型若输出这些键，`extra="forbid"` 让整次分析判为 `failed`。
+
+`GapKind` 只有 `no_evidence`（简历未体现）与 `needs_verification`（需核实）两个取值，**从类型层面取消"明确不会某技能"的表达**。
+
+**四态结果 `JobMatchExplanation.status`**：
+
+| 取值 | 含义 | 是否带 `analysis` |
+|---|---|---|
+| `not_requested` | 未进行 AI 分析：岗位存在明确 `FAIL`，按策略不调用模型 | 否 |
+| `ok` | 本次分析通过结构与事实依据校验，`issues` 为空 | 是 |
+| `needs_review` | 分析可用，但有内容被剔除或需人工核对，`issues` 非空 | 是 |
+| `failed` | 模型调用失败、输出非法，或全部条目未通过校验 | 否 |
+
+`ok` **只**表示本次 AI 分析通过了当前程序的结构与证据校验，**不**代表岗位完全匹配、也不代表简历事实全部真实。L1 的 `UNKNOWN` 与 `[数据时效]` 提示不改变该状态。
+
+**事实依据校验（`explanation_validation.py`）**：
+
+| 规则 | 不通过时 |
+|---|---|
+| `field` 必须在允许集合内（`resume.skills`/`resume.projects`/`resume.work_experience_years`/`job.title`/`job.company`/`job.cities`/`job.description`/`job.requirements`） | 剔除该条 + issue |
+| `source` 必须与 `field` 前缀同源 | 剔除 + issue |
+| `quote` 非空，且是对应字段**送入提示词的同一段文本**的逐字子串 | 剔除 + issue |
+| 匹配点必须有简历侧与岗位侧依据；`skill` 类必须含 `resume.skills`，`project` 类必须含 `resume.projects` | 剔除 + issue |
+| `subject` 必须逐字匹配已确认画像中的技能名或项目名 | 剔除 + issue |
+| `no_evidence`：必须有岗位依据、**不得**有简历依据，且该技能在简历文本中检索不到 | 剔除 + issue |
+| `needs_verification`：必须同时有简历与岗位依据，且该技能在简历文本中能检索到 | 剔除 + issue |
+| 建议必须指向一条**通过校验**的差距，指向不存在的差距时整条删除（不是清空 `related_gap` 保留） | 剔除 + issue |
+| 发生任何剔除时，模型原始 `summary` 不再采用，改由程序按通过条目数量重建 | — |
+| 没有任何可核对条目 | `status=failed` |
+
+**能力边界**：逐字校验只能证明"这段文字在给定字段里出现过"，**不能**保证结论正确，也不能消除曲解、遗漏或把"了解"说成"精通"。`claim`、`summary`、`note`、`advice` 是自由文本，仍可能存在曲解或虚构，只能靠提示词约束 + 界面标注"AI 生成分析，请核对"。**不宣称能完全消除模型幻觉。**
+
+**外发最小化**：只发 `skills[].name`、`projects[].{name,description,tech_stack}`、`work_experience_years.value`、`title`、`company`、`cities`、`description`、`requirements`。姓名、学校、专业、年级、意向城市/岗位、`user_fields`、所有链接、`status`、`freshness`、`degree_min`、`grad_year`、`recruit_types` 与**全部判定结果**都不外发。判定结果不外发是有意的：模型看不到判定，就无从推翻判定。
+
+**调用纪律**：业务层只调用模型一次，不重试、不二次审查、不遍历候选列表；存在明确 `FAIL` 的岗位在授权检查之前就返回 `not_requested`，既不建客户端也不发请求。
 
 ### 3.5 时间与状态的三个不同概念
 
@@ -1559,7 +1638,7 @@ def make_search_jobs_tool(service: JobService):
 |---|---|---|
 | 简历（已实现） | `ResumeError(ValueError)` | `ResumeFileError`、`ResumeExtractionError`、`ResumeWorkflowError` |
 | 手动导入（已实现） | `ImportNotice(ValueError)` | 由 `ManualJobNotice` 枚举区分 |
-| 岗位匹配 | `MatchingError(ValueError)` | `MatchingInputError`、`MatchingGenerationError` |
+| 岗位匹配（已实现） | `MatchingError(ValueError)` | `MatchingInputError`、`MatchingConsentRequired` |
 | 材料（A） | `MaterialError(ValueError)` | `MaterialInputError`、`MaterialConsentRequired`、`MaterialGenerationError`、`MaterialConfirmationRequired`、`MaterialUnresolvedClaims`、`MaterialValidationError` |
 | 持久化（A） | `RepositoryError(Exception)` | `ApplicationDuplicateError`、`ApplicationTransitionError`、`RepositoryUnavailableError` |
 | 邮件（B） | `MailError(ValueError)` | `MailAuthError`、`MailFetchError`、`MailParseError`、`MailCursorError` |
@@ -1567,6 +1646,8 @@ def make_search_jobs_tool(service: JobService):
 | Agent 工具 | 不抛异常 | 统一用 `ToolResult.status` |
 
 **`MaterialConsentRequired` 为什么必须是独立类型**：未授权与"生成失败"是不同原因，页面要给出不同引导（前者让用户勾选授权，后者提示稍后重试）。混用会导致用户以为模型坏了。
+
+**岗位匹配为什么没有 `MatchingGenerationError`**：模型失败必须能同时带回未受影响的 L1 判定结果，异常做不到这一点，因此改用 `JobMatchExplanation.status=failed` 表达。抛出的异常只覆盖"调用方用错"（输入类型不对、参照日非法、未授权）。
 
 **`MailCursorError` 的用途**：游标损坏、UIDVALIDITY 与游标不一致却无法重扫、仓储层游标读写失败。它与 `MailFetchError`（网络/协议失败）分开，便于区分"该重试网络"还是"该重建游标"。
 
@@ -1610,6 +1691,7 @@ def make_search_jobs_tool(service: JobService):
 | `Job` | 直接构造合成实例（模型已实现） | 测试文件内 | 无需替换（已实现） |
 | `ManualJobStore` | 直接构造（已实现） | 测试文件内 | 无需替换 |
 | `MatchingService` | 构造 `JobMatch` 合成实例 | `tests/test_materials.py` 内 | 负责人 W2 完成后 |
+| `MatchExplanationService` | Fake Model（实现 `with_structured_output`） | `tests/test_matching_explanation.py` 内 | 已实现（L2） |
 | `MaterialService` | 构造 `MaterialRecord` 合成实例 | `tests/test_api.py`、负责人工具测试 | A1 完成后 |
 | `ApplicationRepository` | `MemoryApplicationRepository` | `career/db/memory_repository.py` | 始终可用；MySQL 用环境变量切换 |
 | `MailProvider` | `FakeMailProvider` | `career/mail/fake_provider.py` | 始终可用；真实 IMAP 用环境变量切换 |
@@ -1672,6 +1754,7 @@ class FakeMailProvider(MailProvider):
 |---|---|---|
 | `RUN_RESUME_LIVE_TESTS=1` | 简历真实模型测试（已存在） | 跳过 |
 | `RUN_JOB_IMPORT_LIVE_TESTS=1` | 手动导入真实模型测试（已存在） | 跳过 |
+| `RUN_MATCHING_LIVE_TESTS=1` | L2 单岗位匹配解释真实模型验收（已存在） | 跳过 |
 | `RUN_MATERIAL_LIVE_TESTS=1` | A1 真实模型测试（待新增） | 跳过 |
 | `RUN_MAIL_LIVE_TESTS=1` | B1 真实邮箱测试（待新增） | 跳过 |
 | `RUN_MYSQL_TESTS=1` | A2 真实 MySQL 测试（待新增） | 跳过 |

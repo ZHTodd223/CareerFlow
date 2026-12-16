@@ -196,11 +196,14 @@ career/
 
 | 项 | 内容 |
 |---|---|
-| 输入 | `ConfirmedResume`、`Job`、已计算的 `criteria` |
-| 输出 | `JobMatch.explanation`、`gaps` |
-| 依赖 | `get_chat_model()` |
-| 约束 | 模型**不得**翻转 `verdict`；解释中的事实必须能回指简历或岗位原文 |
-| 测试 | Fake Model 正常/异常/返回非法；模型说"其实符合"时 `hard_pass` 不变 |
+| 输入 | 当前 `ConfirmedResume`、当前 `Job`、显式 `as_of`（**不是**外部传入的旧 `JobMatch`） |
+| 输出 | `JobMatchExplanation`（`status` + 重新判定的 `match` + `analysis` + `issues`） |
+| 入口 | `MatchExplanationService.explain(resume, job, *, as_of, consented)`，与 `MatchingService` 分开 |
+| 依赖 | `get_chat_model()`（Fake Model 可注入） |
+| 约束 | 模型**不得**翻转 `verdict`；输出结构无判定字段；事实必须能回指送入提示词的原文 |
+| 授权 | `consented is not True` 时在 `get_chat_model()` **之前**抛 `MatchingConsentRequired` |
+| 硬条件 FAIL | 默认返回 `status=not_requested`，不建客户端、不发请求 |
+| 测试 | Fake Model 正常/无授权/虚构/推翻 FAIL/非法结构/异常保留 L1/FAIL 不触发；真实模型验收 `RUN_MATCHING_LIVE_TESTS=1` |
 
 ### 5.4 L3：Agent 工具
 
