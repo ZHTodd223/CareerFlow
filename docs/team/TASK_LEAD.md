@@ -166,7 +166,7 @@ career/
 | 输入 | `ConfirmedResume`、`list[Job]` |
 | 输出 | `MatchBatch`（`criteria` 与 `preference_mismatches` 已填充，`explanation` 为空） |
 | 依赖 | `career.jobs.models.Job`、`career.schemas.ConfirmedResume` |
-| 判定维度（硬性资格） | `RECRUIT_TYPE`、`DEGREE`、`GRAD_YEAR`、`DEADLINE` |
+| 判定维度（硬性资格） | `STATUS`、`RECRUIT_TYPE`、`DEGREE`、`GRAD_YEAR`、`DEADLINE` |
 | 偏好维度（不产生 fail） | `CITY`、`TARGET_ROLE` → 走 `preference_mismatches` |
 | 规则 | 信息不足 → `UNKNOWN`（不是 `FAIL`）；空列表 → 不判定该维度 |
 | 测试 | 每维度 × 三态（pass/fail/unknown）；偏好不产生 fail；空岗位；缺失字段；日期边界 |
@@ -276,7 +276,7 @@ L6 全量回归 + 联调 + 演示（2 天）
 | 阶段 | 验收标准（全部满足） |
 |---|---|
 | **L0** | ① `career/ui.py` 存在且被两个页面使用；② 无跨页面私有 import；③ 全量测试与合并前 `main` 数量一致且全绿；④ `docs/team/MODULE_CONTRACTS.md` 已发布；⑤ 契约冻结公告已发给 A/B |
-| **L1** | ① 五个维度各有 pass/fail/unknown 测试；② 纯函数，不调模型；③ 空列表/缺失字段/日期边界有测试；④ `hard_pass` 只由 `criteria` 决定 |
+| **L1** | ① 五个维度各有 pass/fail/unknown 测试（`DEGREE`/`GRAD_YEAR`/`RECRUIT_TYPE` 当前只能 unknown，已如实记录）；② 纯函数，不调模型；③ 空列表/缺失字段/日期边界有测试；④ `hard_pass` 只由 `criteria` 决定 |
 | **L2** | ① Fake Model 三种情况测试；② 模型不能翻转 verdict；③ 解释中的事实可回指；④ 真实模型测试单独开关且通过 |
 | **L3** | ① `search_jobs` 工具能在对话中真实调用并返回岗位；② 四种 `status` 都有测试；③ 工具内无业务逻辑；④ 副作用工具未确认返回 `denied` |
 | **L4** | ① 两个任务同时暂停，重启后只恢复一个；② 拒绝/未批准/过期版本无执行记录；③ 并发双击只写一次回执；④ 业务提交后、检查点保存前中断，重跑仍只有一条回执 |
