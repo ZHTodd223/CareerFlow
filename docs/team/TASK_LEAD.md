@@ -62,7 +62,7 @@
 ### 2.4 当前工作区注意事项
 
 - 根目录 `study_tool_loop.py` 是未跟踪的历史学习实验，**不处理、不提交**。
-- `career/job_import_page.py` 跨模块 import `career/job_search_page` 的 `FRESHNESS_LABELS`、`STATUS_LABELS`、`TYPE_LABELS`、`_md`、`_render_link`、`_valid_web_url` 六个名字（其中五个是下划线私有函数/常量）。这是既有技术债，需在 L0 抽取到 `career/ui.py` 并改为公开名。
+- `career/job_import_page.py` 曾跨模块 import `career/job_search_page` 的六个名字（其中五个是下划线私有名）。**L0 已完成**：这些名字已抽取到 `career/ui.py` 并改为公开名，两个页面都从 `career/ui.py` import，不再互相依赖。
 - `langgraph` 在 `uv.lock` 中作为 `langchain` 的传递依赖存在，`pyproject.toml` 未声明。P3 使用前必须显式声明。
 - `fastapi`、`sqlalchemy`、`pymysql`、`langgraph-checkpoint-sqlite` 均**未安装**，A 的 A2/A3 需要负责人批准后加入。
 
@@ -127,8 +127,8 @@ career/
     __init__.py
     decision.py              优先级与取舍规则（确定性）
     replan.py                重规划触发与影响范围
-  ui.py                      L0
-    _md / _valid_web_url / _render_link / 标签映射
+  ui.py                      L0（已完成）
+    md / valid_web_url / render_link / 三个标签映射
 ```
 
 ### 4.2 技术选择

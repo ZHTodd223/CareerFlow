@@ -1,22 +1,20 @@
 """Streamlit 岗位搜索页面：只负责表单、会话结果与展示，来源调用在 JobService。"""
 import re
 from dataclasses import dataclass, field
-from urllib.parse import urlsplit
 
 import streamlit as st
 
 from career.jobs import (
     Job,
-    JobFreshness,
     JobQuery,
     JobSearchResult,
     JobSearchStatus,
-    JobStatus,
     JobService,
     RecruitType,
 )
 from career.jobs.service import SOURCE_LABELS
 from career.jobs.snapshot_update import SnapshotStatus, read_snapshot_status
+from career.ui import FRESHNESS_LABELS, STATUS_LABELS, TYPE_LABELS, md, render_link, valid_web_url
 
 SOURCE_OPTIONS = ("job_radar", "offerdao")
 TYPE_OPTIONS = (
@@ -27,26 +25,6 @@ TYPE_OPTIONS = (
     RecruitType.PART_TIME,
     RecruitType.OTHER,
 )
-TYPE_LABELS = {
-    RecruitType.INTERN: "实习",
-    RecruitType.CAMPUS: "校招",
-    RecruitType.SOCIAL: "社招",
-    RecruitType.FULL_TIME: "正式 / 全职",
-    RecruitType.PART_TIME: "兼职",
-    RecruitType.OTHER: "其他（原始标签保留）",
-}
-FRESHNESS_LABELS = {
-    JobFreshness.RECENT: "近期观测（recent）",
-    JobFreshness.STALE: "可能已迟滞（stale）",
-    JobFreshness.NOT_SEEN: "最近成功采集中未重现（not_seen）",
-    JobFreshness.UNKNOWN: "时效未知",
-}
-STATUS_LABELS = {
-    JobStatus.LISTED: "来源未标关闭或过期（listed）",
-    JobStatus.CLOSED: "来源已标记关闭（closed）",
-    JobStatus.EXPIRED: "已过标注截止日期（expired）",
-    JobStatus.UNKNOWN: "状态未知",
-}
 RESULT_STATUS_LABELS = {
     JobSearchStatus.OK: "成功（ok）",
     JobSearchStatus.EMPTY: "无匹配岗位（empty）",
@@ -56,7 +34,6 @@ RESULT_STATUS_LABELS = {
 BADGE_COLORS = {"job_radar": "blue", "offerdao": "green"}
 UPDATE_LABELS = {"success": "更新成功", "no_update": "无需更新", "failed": "更新失败"}
 DEFAULT_PER_SOURCE_LIMIT = 20
-_MARKDOWN_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-.!|>~])")
 
 
 @dataclass
@@ -81,36 +58,14 @@ def parse_cities(text: str) -> list[str]:
     return cities
 
 
-def _md(value: object) -> str:
-    """把来源标题等纯文本安全显示在 Markdown 中，不把其内容当作格式指令。"""
-    return _MARKDOWN_SPECIAL.sub(r"\\\1", str(value))
-
-
-def _valid_web_url(url: str | None) -> bool:
-    """页面再次确认链接是 HTTP(S) 且有主机名，才生成可点击入口。"""
-    if not isinstance(url, str) or not url.strip():
-        return False
-    text = url.strip()
-    try:
-        parsed = urlsplit(text)
-        _ = parsed.port
-    except ValueError:
-        return False
-    return (
-        parsed.scheme.lower() in ("http", "https")
-        and bool(parsed.hostname)
-        and not any(char.isspace() for char in text)
-    )
-
-
 def _date_text(value) -> str:
     return value.isoformat() if value else "未提供"
 
 
 def _query_summary(query: JobQuery, sources: tuple[str, ...]) -> str:
     """用已提交的 JobQuery 生成摘要，不读取表单草稿。"""
-    keyword = f"「{_md(query.keyword)}」" if query.keyword else "不限"
-    cities = "、".join(_md(city) for city in query.cities) if query.cities else "不限城市"
+    keyword = f"「{md(query.keyword)}」" if query.keyword else "不限"
+    cities = "、".join(md(city) for city in query.cities) if query.cities else "不限城市"
     types = "、".join(TYPE_LABELS[t] for t in query.recruit_types) if query.recruit_types else "不限类型"
     source_text = "、".join(SOURCE_LABELS[source] for source in sources)
     return (
@@ -119,35 +74,28 @@ def _query_summary(query: JobQuery, sources: tuple[str, ...]) -> str:
     )
 
 
-def _render_link(url: str | None, label: str, missing: str) -> None:
-    if _valid_web_url(url):
-        st.link_button(label, url)
-    else:
-        st.caption(missing)
-
-
 def _render_job(job: Job, index: int) -> None:
     """展示一条来源原文岗位；所有内容取自保存的 Job，不调用任何 Provider。"""
     source_label = SOURCE_LABELS.get(job.source, job.source)
     with st.container(border=True):
         st.badge(source_label, color=BADGE_COLORS.get(job.source, "gray"))
-        st.markdown(f"**{_md(job.title)}**")
-        st.write(f"公司：{_md(job.company)}")
-        cities = "、".join(_md(city) for city in job.cities) if job.cities else "未注明"
+        st.markdown(f"**{md(job.title)}**")
+        st.write(f"公司：{md(job.company)}")
+        cities = "、".join(md(city) for city in job.cities) if job.cities else "未注明"
         st.caption(f"城市：{cities}")
         if job.recruit_types:
             types = "、".join(TYPE_LABELS[t] for t in job.recruit_types)
             if job.recruit_labels:
-                types += f"（原始标签：{' / '.join(_md(label) for label in job.recruit_labels)}）"
+                types += f"（原始标签：{' / '.join(md(label) for label in job.recruit_labels)}）"
         elif job.recruit_labels:
-            types = "未识别（原始标签：" + " / ".join(_md(label) for label in job.recruit_labels) + "）"
+            types = "未识别（原始标签：" + " / ".join(md(label) for label in job.recruit_labels) + "）"
         else:
             types = "未注明"
         st.caption(f"招聘类型：{types}")
         deadline = job.deadline.isoformat() if job.deadline else "未注明"
         st.caption(f"发布日期：{_date_text(job.published_at)} ｜ 截止日期：{deadline}")
         if job.validity_note:
-            st.caption(f"有效期说明：{_md(job.validity_note)}（原文，非日期）")
+            st.caption(f"有效期说明：{md(job.validity_note)}（原文，非日期）")
         observed = job.observed_at.isoformat() if job.observed_at else "未提供"
         st.caption(
             f"来源状态：{STATUS_LABELS[job.status]} ｜ 时效：{FRESHNESS_LABELS[job.freshness]} ｜ "
@@ -155,19 +103,19 @@ def _render_job(job: Job, index: int) -> None:
         )
         link_columns = st.columns(3)
         with link_columns[0]:
-            _render_link(job.source_url, "来源链接", "来源链接：未提供")
+            render_link(job.source_url, "来源链接", "来源链接：未提供")
         with link_columns[1]:
-            _render_link(job.detail_url, "平台详情", "平台详情：未提供")
+            render_link(job.detail_url, "平台详情", "平台详情：未提供")
         with link_columns[2]:
-            _render_link(job.apply_url, "投递入口", "投递入口：未确认")
+            render_link(job.apply_url, "投递入口", "投递入口：未确认")
 
         with st.expander("查看完整职责与任职要求", expanded=False):
-            degree = _md(job.degree_min) if job.degree_min else "未提供"
+            degree = md(job.degree_min) if job.degree_min else "未提供"
             grad_year = str(job.grad_year) if job.grad_year else "未提供"
             st.caption(f"最低学历：{degree} ｜ 毕业届次：{grad_year}")
             st.caption("薪资：未提供（当前统一岗位模型不含结构化薪资，不推断）。")
             if job.validity_note:
-                st.caption(f"来源有效期说明：{_md(job.validity_note)}；不等同于明确截止日期。")
+                st.caption(f"来源有效期说明：{md(job.validity_note)}；不等同于明确截止日期。")
             st.markdown("**岗位职责**")
             if job.description:
                 st.text(job.description)

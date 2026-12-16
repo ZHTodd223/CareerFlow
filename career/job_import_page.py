@@ -13,7 +13,7 @@ from career.jobs.manual_job_models import (
     ManualJobStore,
 )
 from career.jobs.manual_job_service import MAX_JD_CHARS, ManualJobService, SOURCE
-from career.job_search_page import FRESHNESS_LABELS, STATUS_LABELS, TYPE_LABELS, _md, _render_link, _valid_web_url
+from career.ui import FRESHNESS_LABELS, STATUS_LABELS, TYPE_LABELS, md, valid_web_url
 from config import settings
 
 RECORD_KEY = "manual_jd_record"
@@ -72,18 +72,18 @@ def _show_record_library() -> None:
     for snapshot in store.snapshots:
         job = snapshot.job
         with st.container(border=True):
-            st.markdown(f"**{_md(job.title)}**")
+            st.markdown(f"**{md(job.title)}**")
             st.caption(
-                f"公司：{_md(job.company)} ｜ 城市：{'、'.join(_md(c) for c in job.cities) or '未注明'}"
+                f"公司：{md(job.company)} ｜ 城市：{'、'.join(md(c) for c in job.cities) or '未注明'}"
                 f" ｜ 招聘类型：{'、'.join(TYPE_LABELS[t] for t in job.recruit_types) or '未识别'}"
             )
             st.caption(
-                f"来源：manual ｜ 最低学历：{_md(job.degree_min) if job.degree_min else '未注明'}"
+                f"来源：manual ｜ 最低学历：{md(job.degree_min) if job.degree_min else '未注明'}"
                 f" ｜ 毕业届次：{job.grad_year if job.grad_year else '未注明'}"
                 f" ｜ 发布日期：{job.published_at or '未注明'} ｜ 截止日期：{job.deadline or '未注明'}"
             )
             if job.validity_note:
-                st.caption(f"有效期说明：{_md(job.validity_note)}（原文，不是日期）")
+                st.caption(f"有效期说明：{md(job.validity_note)}（原文，不是日期）")
             st.caption(
                 f"时效：{FRESHNESS_LABELS[job.freshness]} ｜ 状态：{STATUS_LABELS[job.status]}"
                 " ｜ 观测时间：未提供（手动导入不是来源观测）；不推断当前是否仍在招聘。"
@@ -93,7 +93,7 @@ def _show_record_library() -> None:
                 st.text(job.requirements or "任职要求：未填写")
                 st.text(snapshot.jd_text)
                 st.text(f"统一岗位身份：source={job.source}，source_job_id={job.source_job_id}")
-            if _valid_web_url(job.source_url):
+            if valid_web_url(job.source_url):
                 st.link_button("原始链接", job.source_url)
             else:
                 st.caption("原始链接：未提供")
@@ -127,16 +127,16 @@ def _show_confirmed(snapshot) -> None:
     st.success("已确认生成统一岗位，只保存在当前 Streamlit 会话；下面的内容是确认时的快照。")
     st.caption(f"确认时间：{snapshot.confirmed_at.isoformat()} ｜ 来源：manual ｜ 本地岗位 ID：{job.source_job_id}")
     st.caption(
-        f"公司：{_md(job.company)} ｜ 城市：{'、'.join(_md(c) for c in job.cities) or '未注明'}"
+        f"公司：{md(job.company)} ｜ 城市：{'、'.join(md(c) for c in job.cities) or '未注明'}"
         f" ｜ 招聘类型：{'、'.join(TYPE_LABELS[t] for t in job.recruit_types) or '未识别'}"
     )
     st.caption(
-        f"最低学历：{_md(job.degree_min) if job.degree_min else '未注明'}"
+        f"最低学历：{md(job.degree_min) if job.degree_min else '未注明'}"
         f" ｜ 毕业届次：{job.grad_year if job.grad_year else '未注明'}"
         f" ｜ 发布日期：{job.published_at or '未注明'} ｜ 截止日期：{job.deadline or '未注明'}"
     )
     if job.validity_note:
-        st.caption(f"有效期说明：{_md(job.validity_note)}（原文，非日期）")
+        st.caption(f"有效期说明：{md(job.validity_note)}（原文，非日期）")
     st.caption(
         f"时效：{FRESHNESS_LABELS[job.freshness]} ｜ 状态：{STATUS_LABELS[job.status]}"
         " ｜ 观测时间：未提供。手动粘贴不代表来源观测或当前仍在招聘。"
@@ -149,7 +149,7 @@ def _show_confirmed(snapshot) -> None:
         st.markdown("**确认时的原始 JD**")
         st.text(snapshot.jd_text)
         st.caption("投递入口未确认；source_url 仅为用户提供的原始链接。")
-    if _valid_web_url(job.source_url):
+    if valid_web_url(job.source_url):
         st.link_button("原始链接", job.source_url)
     else:
         st.caption("原始链接：未提供")
