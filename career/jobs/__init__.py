@@ -11,6 +11,7 @@ from career.jobs.models import (
 from career.jobs.provider import JobProvider
 from career.jobs.job_radar import JobRadarProvider
 from career.jobs.offerdao import OfferDaoProvider
+from career.jobs.service import JobService, JobServiceResult
 
 __all__ = [
     "Job",
@@ -18,6 +19,8 @@ __all__ = [
     "JobProvider",
     "JobRadarProvider",
     "OfferDaoProvider",
+    "JobService",
+    "JobServiceResult",
     "JobQuery",
     "JobSearchResult",
     "JobSearchStatus",

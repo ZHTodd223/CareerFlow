@@ -58,3 +58,7 @@ uv run streamlit run app.py --server.address 127.0.0.1
 ## OfferDao 官方 REST API 接入（P2-02-C2）
 
 已新增 `OfferDaoProvider`，使用 httpx 访问官方 `GET https://offerdao.ai/api/v1/postings/search`。在本机 `.env` 设置 `OFFERDAO_API_KEY`（个人 Key，留空表示未配置，不发送请求）后，可用 `from career.jobs import JobQuery, OfferDaoProvider; result = OfferDaoProvider().search(JobQuery(keyword="AI Agent", recruit_types=["intern"], limit=5))` 查询。Provider 按关键词读取候选，在本地展开多岗位 `positions`、用子岗位自己的类型/标题/职责和要求做筛选分页，限制单次请求次数和读取范围，未配置 Key 时返回 `unavailable`。映射、额度、异常四态、离线测试与少量真实验收结果见 [P2-02-C2 阶段说明](docs/P2-02-C2.md)。未接入聚合服务、岗位页面、Agent 或 P2-02-D；不提交真实 Key 或完整原始招聘数据。
+
+## 双数据源岗位搜索与页面（P2-02-D，已合并 P2-02-G）
+
+启动 `uv run streamlit run app.py --server.address 127.0.0.1`，在左侧导航选择“岗位搜索”。先在本机 `.env` 配置已存在快照的 `JOBRADAR_HOME`，如需同时查 OfferDao 再配有效个人 `OFFERDAO_API_KEY`（未配置不影响 Job Radar）。页面默认同时选择两个来源、默认实习，支持关键词、单/多/不限城市、类型、每源返回数量与来源独立翻页；每源独立应用数量限制（如每源 20 条、两源最多 40 条，不是全市场岗位数）。只有提交“搜索”或点击某来源翻页才会重新查询，展开职责/要求、修改未提交条件与普通 rerun 只读会话中保存的 `JobSearchResult`。展示每条岗位的来源、类型、日期、状态/时效、原文职责/要求及经校验的来源/详情/投放入口；缺失字段与状态不推断。`JobService` 负责双源并行与异常隔离，不做跨来源去重或全局排序。启动步骤、隔离与额度行为、合成测试、真实页面验收及限制见 [P2-02-D 阶段说明](docs/P2-02-D.md)。原 P2-02-G 必要的聚合/异常隔离/综合测试已并入本阶段，未接入 Agent 或大模型岗位匹配，不进入 P2-02-E。
