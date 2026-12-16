@@ -136,7 +136,7 @@ class JobProvider(ABC):
 
 ## 3. 契约一：岗位匹配结果
 
-**状态**：待实现。**归属**：负责人（`career/matching/`）。**实现波次**：W1–W2。
+**状态**：L1 已实现（`career/matching/`），L2 模型解释待实现。**归属**：负责人。**实现波次**：W1–W2。
 
 ### 3.1 设计目标
 
@@ -177,6 +177,7 @@ class MatchVerdict(StrEnum):
 
 class CriterionKind(StrEnum):
     """招聘方硬性资格维度。只列出岗位侧能提供依据的。"""
+    STATUS = "status"                  # 来源状态（Job.status 为 closed/expired）
     RECRUIT_TYPE = "recruit_type"      # 招聘类型（岗位明确标注 vs 用户明确排除）
     DEGREE = "degree"                  # 最低学历（Job.degree_min）
     GRAD_YEAR = "grad_year"            # 毕业届次（Job.grad_year）
@@ -226,7 +227,14 @@ class JobMatch(BaseModel):
         description="用户偏好不一致项；不影响 hard_pass",
     )
     explanation: str = Field(default="", description="模型给出的匹配说明；仅解释，不改判定")
-    gaps: list[str] = Field(default_factory=list, description="明确的差距，来自 fail 或 unknown 条件")
+    gaps: list[str] = Field(
+        default_factory=list,
+        description=(
+            "面向用户的差距与待核实项。前缀区分来源："
+            "[明确不符合] 来自 fail、[待确认] 来自 unknown、"
+            "[数据时效] 来自 freshness 为 stale/not_seen 的独立提示"
+        ),
+    )
     matched_at: AwareDatetime
 
 
@@ -244,31 +252,36 @@ class MatchBatch(BaseModel):
 ### 3.4 服务接口
 
 ```python
-# career/matching/service.py（待实现）
+# career/matching/service.py
 class MatchingService:
-    def __init__(self, *, model=None): ...
+    def __init__(self, *, model=None): ...   # model 供 L2 使用；L1 版本不带该参数
 
     def match(
         self,
         resume: ConfirmedResume,
         jobs: list[Job],
         *,
+        as_of: date,                          # 必填：截止判定的参照日
         max_candidates: int = 50,
     ) -> MatchBatch:
         """对岗位做硬条件筛选 + 模型解释。不生成材料，不写数据库。"""
 
-    def explain(self, resume: ConfirmedResume, job: Job) -> JobMatch:
-        """单个岗位的完整匹配（含模型解释）。"""
+    def match_one(self, resume: ConfirmedResume, job: Job, *, as_of: date) -> JobMatch:
+        """单个岗位的匹配结果。"""
 ```
 
 **约定**：
 
-- `criteria` 的顺序固定为 `RECRUIT_TYPE`、`DEGREE`、`GRAD_YEAR`、`DEADLINE`，只包含能判断的维度。**`CITY` 不在 `criteria` 中**，它走 `preference_mismatches`。
+- `criteria` 的顺序固定为 `STATUS`、`RECRUIT_TYPE`、`DEGREE`、`GRAD_YEAR`、`DEADLINE`，只包含能判断的维度。**`CITY` 不在 `criteria` 中**，它走 `preference_mismatches`。
+- **`as_of` 必须由调用方显式传入**，不默认 `date.today()`。截止判定依赖参照日；用当前日期会让同一批输入在跨日时给出不同结果，测试也无法复现。
 - `hard_pass` 只由 `criteria` 决定，**不受 `explanation` 影响**。模型不能说"其实可以"就翻转 `fail`。
 - `hard_pass=True` 的语义是"没有发现明确的资格不符"，**不是"确认满足全部招聘要求"**。界面文案必须体现这一点，不能写成"完全匹配"。
 - **信息不足一律 `UNKNOWN`**：岗位未写 `degree_min`、简历未写学历/届次时，不得推断为 `PASS` 或 `FAIL`。
-- `explanation` 只能解释，不能引入简历/岗位中不存在的事实，也不能覆盖确定性判定。
+- `explanation` 只能解释，不能引入简历/岗位中不存在的事实，也不能覆盖确定性判定。L1 阶段恒为空字符串。
 - 空岗位列表返回 `MatchBatch(matches=[], total_candidates=0)`，不抛异常。
+- 输出顺序等于输入去重后的顺序，**不排序、不打分**。
+
+**L1 的实现限制（如实记录，不是遗漏）**：`ConfirmedResume` 目前没有学历、毕业届次与招聘类型偏好字段，因此 `DEGREE`、`GRAD_YEAR`、`RECRUIT_TYPE` 三个维度在 L1 只能产出 `UNKNOWN`，`reason` 中会明确写出缺什么。真正能产出 `PASS`/`FAIL` 的是 `STATUS` 与 `DEADLINE`。补齐简历字段需要改公共模型与 P2-01 的既有测试，不在 L1 范围内。
 
 ### 3.5 时间与状态的三个不同概念
 
@@ -277,14 +290,26 @@ class MatchingService:
 | 概念 | 字段 | 含义 | 能否推出"不能投" |
 |---|---|---|---|
 | **截止时间** | `Job.deadline` | 招聘方标注的报名截止日期 | 已过 → `DEADLINE` 判 `FAIL`（明确不符合） |
-| **招聘状态** | `Job.status` | 来源是否标记关闭/过期 | `closed`/`expired` → 可作为不符合依据；`listed` **不等于**仍在招 |
+| **招聘状态** | `Job.status` | 来源是否标记关闭/过期 | `closed`/`expired` → `STATUS` 判 `FAIL`；`listed` **不等于**仍在招 |
 | **数据时效** | `Job.observed_at` / `Job.freshness` | 这条记录最近一次被观测到的时间 | **不能**。`stale`/`not_seen` 只说明数据旧，不说明岗位已关 |
 
 规则：
 
-- `freshness=stale` 或 `not_seen` **不得**判 `FAIL`，只能在 `reason` 或 `gaps` 中提示"数据可能已过期，请核实"。
+- `freshness=stale` 或 `not_seen` **不得**判 `FAIL`，也**不得**进入 `criteria`（因此不影响 `hard_pass`），只能在 `gaps` 中追加一条以 `[数据时效]` 开头的独立待核实提示。该提示只要求用户核实，**不得**表述为"岗位已关闭"或"已过期"。
+
+**城市与岗位名称的匹配口径（两者必须分开）**：
+
+| 维度 | 口径 | 已知局限 |
+|---|---|---|
+| `CITY` | 去掉全部空白，再去掉明确的行政区划后缀（当前只有"市"），然后**精确相等** | 不做简称还原（"杭"≠"杭州"）、不做行政区划推断（"杭州西湖区"≠"杭州"）、不建行政区划库 |
+| `TARGET_ROLE` | 去掉全部空白后**字面精确相等** | 无法识别"后端开发"与"Java 后端开发实习生"这类包含关系，也无法识别同义词与中英文差异，会偏保守地报出不符 |
+
+两者都**不使用双向子串匹配**：子串包含会把"杭"误判成"杭州"，把"京"误判成"北京"。城市匹配做有限的写法规范化，岗位名称暂时只做字面匹配并如实标注局限，需要更宽松的匹配时应由调用方先把目标岗位写成与岗位名称一致的说法。
 - `deadline` 为空 **不得**推断为"长期有效"或"已过期"，按 `UNKNOWN` 处理。
 - 没有 `deadline` 且 `status=unknown` 时，`DEADLINE` 维度不产生 `CriterionResult`（无从判断），而不是伪造一个 `PASS`。
+- `status=listed` 或 `unknown` 时，`STATUS` 维度同样**不产生** `CriterionResult`。`listed` 只表示来源没标关闭，不能当作"确认可投"。
+
+**为什么 `STATUS` 必须是独立的 `CriterionKind`**：`Job.status` 是招聘方侧最明确的不符合依据之一（岗位已关闭），如果不进 `criteria`，`hard_pass` 就会漏掉它，用户会看到一个"硬条件通过"的已关闭岗位。它与 `DEADLINE` 分开是因为二者成因不同：一个是来源主动关闭，一个是自然到期，用户需要分别理解。
 
 ### 3.6 不做评分
 
