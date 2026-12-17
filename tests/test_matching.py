@@ -573,20 +573,42 @@ class MatchingServiceTests(unittest.TestCase):
 
 
 class PurityTests(unittest.TestCase):
-    """L1 不得引入模型、网络、Streamlit 或数据库依赖。"""
+    """L1 确定性层不得引入模型、网络、Streamlit 或数据库依赖。
 
-    def test_matching_modules_do_not_import_forbidden_modules(self):
-        forbidden = ("streamlit", "model.factory", "requests", "httpx", "sqlalchemy", "pymysql")
+    L2 的模型解释是独立入口，只有 ``explanation_service.py`` 允许访问模型工厂。
+    原守卫保护的确定性行为一条不少：纯规则模块仍然禁止一切外部依赖，模型调用点
+    被显式写进白名单，而不是靠放宽断言。
+    """
+
+    MODEL_ENTRY = "model.factory"
+    MODEL_ALLOWED = {"explanation_service.py"}
+    EXTERNAL_FORBIDDEN = ("streamlit", "requests", "httpx", "sqlalchemy", "pymysql")
+
+    @staticmethod
+    def _imports(text: str, name: str) -> bool:
+        return f"import {name}" in text or f"from {name}" in text
+
+    def test_rule_modules_do_not_import_forbidden_modules(self):
+        """纯规则模块与解释模块都不得引入 UI、网络、数据库依赖。"""
         root = Path("career/matching")
         for path in sorted(root.glob("*.py")):
             text = path.read_text(encoding="utf-8")
-            for name in forbidden:
-                self.assertNotIn(
-                    f"import {name}", text, f"{path.name} 不应依赖 {name}"
+            for name in self.EXTERNAL_FORBIDDEN:
+                self.assertFalse(
+                    self._imports(text, name), f"{path.name} 不应依赖 {name}"
                 )
-                self.assertNotIn(
-                    f"from {name}", text, f"{path.name} 不应依赖 {name}"
-                )
+
+    def test_only_explanation_service_imports_model_factory(self):
+        """模型调用点唯一：除显式解释服务外，任何匹配模块都不得碰模型工厂。"""
+        root = Path("career/matching")
+        for path in sorted(root.glob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            if path.name in self.MODEL_ALLOWED:
+                continue
+            self.assertFalse(
+                self._imports(text, self.MODEL_ENTRY),
+                f"{path.name} 不应依赖 {self.MODEL_ENTRY}；模型调用只允许在 {self.MODEL_ALLOWED}",
+            )
 
     def test_no_cross_page_private_import(self):
         """L0 之后不应再出现从 job_search_page 的跨模块 import。"""

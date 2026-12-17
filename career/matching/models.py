@@ -82,7 +82,12 @@ class JobMatch(BaseModel):
         description="用户偏好不一致项；不影响 hard_pass",
     )
     explanation: str = Field(
-        default="", description="模型给出的匹配说明；仅解释，不改判定。L1 恒为空"
+        default="",
+        description=(
+            "模型给出的匹配说明；仅解释，不改判定。"
+            "当前恒为空：L2 的 AI 分析结果放在独立的 JobMatchExplanation.analysis，"
+            "不写回本字段，避免模型输出与确定性判定混在一起"
+        ),
     )
     gaps: list[str] = Field(default_factory=list, description="明确的差距，来自 fail 或 unknown 条件")
     matched_at: AwareDatetime
