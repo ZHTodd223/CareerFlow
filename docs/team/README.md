@@ -170,8 +170,9 @@ uv run python -m unittest discover -s tests -v
 | L2 | P2-03 模型解释与不确定性标注 | 负责人 | 已合并 | 已合并（PR #4） | L1（已满足） |
 | L3-A | P2-05 Agent 工具（search_jobs / match_jobs / explain_job_match） | 负责人 | 已合并（PR #6） | — | 无（只用已实现的 L1/L2） |
 | L3-B | 其余工具（材料/投递/日程/邮件） | 负责人 | 未开始 | — | A1、A2、B2、B3 |
-| L4-A | P3-01 审批图骨架（interrupt / Command / 内存检查点） | 负责人 | 待审查 | — | L3-A |
-| L4-B | P3-02 跨进程恢复（SQLite 检查点）、幂等与事务 | 负责人 | 未开始 | — | L4-A、A2 |
+| L4-A | P3-01 审批图骨架（interrupt / Command / 内存检查点） | 负责人 | 已合并（PR #7） | — | L3-A |
+| L4-B | P3-02 跨进程恢复（SQLite 检查点 + 演示业务仓储） | 负责人 | 待审查 | — | L4-A |
+| L4-C | P3-03 MySQL 仓储、并发审批与事务一致性 | 负责人 | 未开始 | — | L4-B、A2 |
 | L5 | P5 冲突决策与动态重规划 | 负责人 | 未开始 | — | L4、B3、B2 |
 | A1 | 个性化求职材料生成 | 组员 A | 未开始 | — | 无 |
 | A2 | 业务数据持久化（Repository + MySQL） | 组员 A | 未开始 | — | 表结构待负责人确认 |
