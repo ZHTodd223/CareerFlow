@@ -1,0 +1,80 @@
+"""Agent 工具的注册入口。
+
+把"哪些工具、绑定哪个服务实例"集中在这里，``agent/react_agent.py`` 只调用
+一个函数。这样拆开的原因很实际：
+
+- **求职业务工具不依赖 Embedding 配置。** 关掉知识库后 ``search_jobs`` /
+  ``match_jobs`` / ``explain_job_match`` 仍然可用，因为它们只需要
+  ``JobService`` / ``MatchingService`` / ``MatchExplanationService``。
+- **知识库与长期记忆工具依赖 Embedding 配置**，只在 ``vectors_enabled`` 为真时
+  才组装，保持原有行为。
+- 注册顺序稳定，便于测试断言"关闭 Embedding 后仍有三个求职工具"。
+"""
+from dataclasses import dataclass
+
+from langchain_core.tools import BaseTool
+
+from career.agent_tools.job_tools import (
+    make_explain_job_match_tool,
+    make_match_jobs_tool,
+    make_search_jobs_tool,
+)
+from career.agent_tools.session_state import (
+    DEFAULT_SESSION_STORE,
+    ToolSessionStore,
+)
+from career.jobs.service import JobService
+from career.matching.explanation_service import MatchExplanationService
+from career.matching.service import MatchingService
+
+
+@dataclass(frozen=True)
+class CareerTools:
+    """一组已绑定的求职业务工具，按注册顺序排列。
+
+    ``services`` 暴露工厂实际用到的服务实例，测试可以断言"工具用的是注入的
+    那一个"，而不是工具内部自己 new 出来的。
+    """
+
+    tools: tuple[BaseTool, ...]
+    session_store: ToolSessionStore
+    job_service: JobService
+    matching_service: MatchingService
+    explanation_service: MatchExplanationService
+
+
+def build_career_tools(
+    *,
+    session_store: ToolSessionStore = DEFAULT_SESSION_STORE,
+    job_service: JobService | None = None,
+    matching_service: MatchingService | None = None,
+    explanation_service: MatchExplanationService | None = None,
+) -> CareerTools:
+    """组装三个求职业务工具。
+
+    所有依赖都可以注入；省略时按默认构造。``JobService`` 默认同时查询
+    Job Radar 与 OfferDao 两个来源（``JobService`` 自身的行为）。
+    """
+    jobs = job_service if job_service is not None else JobService()
+    matching = matching_service if matching_service is not None else MatchingService()
+    explanation = (
+        explanation_service
+        if explanation_service is not None
+        else MatchExplanationService()
+    )
+
+    tools = (
+        make_search_jobs_tool(jobs, store=session_store),
+        make_match_jobs_tool(matching, store=session_store),
+        make_explain_job_match_tool(explanation, store=session_store),
+    )
+    return CareerTools(
+        tools=tools,
+        session_store=session_store,
+        job_service=jobs,
+        matching_service=matching,
+        explanation_service=explanation,
+    )
+
+
+__all__ = ["CareerTools", "build_career_tools"]

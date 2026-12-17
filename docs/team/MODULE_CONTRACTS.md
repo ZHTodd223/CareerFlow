@@ -48,7 +48,7 @@
 | 投递记录 `Application` | 负责人定契约，组员 A 实现 | 组员 A | 待实现 |
 | 招聘邮件事件 `JobMailEvent` | 负责人定契约，组员 B 实现 | 组员 B | 待实现 |
 | 日程 `ScheduleItem` / `ConflictResult` | 负责人定契约，组员 B 实现 | 组员 B | 待实现 |
-| Agent 工具结果 `ToolResult` | 负责人 | 负责人 | 待实现 |
+| Agent 工具结果 `ToolResult` | 负责人 | 负责人 | 已实现（L3-A） |
 
 ---
 
@@ -1570,82 +1570,224 @@ class ScheduleService:
 
 ## 8. 契约六：Agent 工具调用结果
 
-**状态**：待实现。**归属**：负责人（`career/agent_tools/`）。**实现波次**：W2–W3。
+**状态**：已实现（L3-A）。**归属**：负责人（`career/agent_tools/`）。
+
+**L3-A 范围**：只实现 `search_jobs`、`match_jobs`、`explain_job_match` 三个工具。
+`generate_material`（依赖 A1）、`list_applications`（依赖 A2）、`check_schedule_conflicts` /
+`find_free_slots`（依赖 B3）、`list_mail_events`（依赖 B2）**尚未实现**，等对应模块合并后
+按同一范式增量加入。
 
 ### 8.1 设计目标
 
-把 A/B 的业务服务封装成 Agent 可调用的工具，**工具只做参数转换与调用，不重复实现业务逻辑**。
+把已实现的业务服务封装成 Agent 可调用的工具，**工具只做参数校验、可信对象读取、
+Service 调用、结果摘要与异常映射，不重复实现业务逻辑**。
 
-### 8.2 工具结果模型
+### 8.2 工具结果模型（已实现）
+
+**位置**：`career/agent_tools/models.py`。
 
 ```python
-# career/agent_tools/models.py（待实现）
-from enum import StrEnum
-from pydantic import BaseModel, ConfigDict, Field
-
-
 class ToolStatus(StrEnum):
     OK = "ok"
     EMPTY = "empty"
     FAILED = "failed"
-    DENIED = "denied"        # 需要人工确认但未确认
+    DENIED = "denied"                # 需要人工授权但未授权
+    UNAVAILABLE = "unavailable"      # L3-A 新增：缺前置条件或对象不存在
+
+
+class ToolReason(StrEnum):
+    """机器可读原因码，放在 ToolResult.data["reason"]。"""
 
 
 class ToolResult(BaseModel):
-    """所有 Agent 工具的统一返回结构。
-
-    工具不抛异常给模型；失败用 status 表达，便于模型解释与重试。
-    """
     model_config = ConfigDict(extra="forbid")
 
     status: ToolStatus
-    summary: str = Field(description="一句话结果摘要，给模型读")
-    data: dict = Field(default_factory=dict, description="结构化结果；不同工具不同")
-    message: str = Field(default="", description="failed/denied 时的可读原因")
+    summary: str                      # 一句话摘要，给模型读
+    data: dict = {}                   # 结构化摘要；不同工具不同
+    message: str = ""                 # failed/denied/unavailable 的可读原因
 ```
 
-### 8.3 工具清单（按依赖，只列当前需要的）
+**`unavailable` 为什么必须与 `failed` 分开**：`failed` 表示外部服务或参数出错，换个时间重试
+可能成功；`unavailable` 表示前置条件不满足（没有已确认画像、岗位 identity 不在当前对话、
+没有会话上下文），**重试同一请求不会变好**，必须先让用户去完成一步。混用会让模型反复重试
+一个永远不会成功的调用，也会让用户以为服务坏了。
+
+**`data["reason"]` 的取值**（`ToolReason`）：`no_confirmed_resume`、`consent_required`、
+`job_not_found`、`no_session_context`、`invalid_argument`、`service_error`、
+`all_sources_failed`、`all_sources_unavailable`、`partial_source_failure`、
+`no_matching_jobs`、`explanation_failed`、`explanation_not_requested`。
+
+**纪律**：原因码用于测试断言与后续工作流分支；中文文案只给人看，**不得**用来做逻辑判断。
+
+### 8.3 工具清单（L3-A 已实现三个）
 
 | 工具名 | 依赖 | 状态 |
 |---|---|---|
-| `search_jobs` | `JobService`（已实现） | 待实现 |
-| `match_jobs` | `MatchingService`（负责人） | 待实现 |
-| `generate_material` | `MaterialService`（A） | 待实现，依赖 A1 |
-| `list_applications` | `ApplicationRepository`（A） | 待实现，依赖 A2 |
-| `check_schedule_conflicts` | `ScheduleService`（B） | 待实现，依赖 B3 |
-| `find_free_slots` | `ScheduleService`（B） | 待实现，依赖 B3 |
-| `list_mail_events` | `MailEventService`（B） | 待实现，依赖 B2 |
+| `search_jobs` | `JobService` | **已实现** |
+| `match_jobs` | `MatchingService` | **已实现** |
+| `explain_job_match` | `MatchExplanationService` | **已实现** |
+| `generate_material` | `MaterialService`（A1） | 待实现，依赖 A1 |
+| `list_applications` | `ApplicationRepository`（A2） | 待实现，依赖 A2 |
+| `check_schedule_conflicts` / `find_free_slots` | `ScheduleService`（B3） | 待实现，依赖 B3 |
+| `list_mail_events` | `MailEventService`（B2） | 待实现，依赖 B2 |
 
-**不实现**：`send_email`、`apply_job`、`reschedule_event`、`delete_mail`。这些涉及外部副作用，当前阶段不做。
+**不实现**：`send_email`、`apply_job`、`reschedule_event`、`delete_mail`。这些涉及外部副作用，
+当前阶段不做。L3-A 的三个工具**全部只读**，没有任何外部写操作。
 
-### 8.4 工具实现纪律
+### 8.4 三个工具的签名与返回（已实现）
+
+**位置**：`career/agent_tools/job_tools.py`，工厂函数形式，Service 由工厂注入。
 
 ```python
-# career/agent_tools/job_tools.py（待实现）
-def make_search_jobs_tool(service: JobService):
-    """工厂函数绑定服务实例；工具内不 new 服务、不读配置。"""
-
-    @tool
-    def search_jobs(keyword: str, cities: list[str], limit: int = 10) -> dict:
-        """按关键词与城市查询岗位。只返回摘要，不返回完整 JD。"""
-        ...
-    return search_jobs
+def make_search_jobs_tool(service: JobService, *, store=..., ...): ...
+def make_match_jobs_tool(matching: MatchingService, *, store=..., as_of=...): ...
+def make_explain_job_match_tool(explanation: MatchExplanationService, *, store=..., as_of=...): ...
 ```
 
-要求：
+**模型可见的参数**（`runtime` 由框架注入，不在 schema 里）：
+
+| 工具 | 参数 | 说明 |
+|---|---|---|
+| `search_jobs` | `keyword: str\|None`、`cities: list[str]\|None`、`recruit_types: list[str]\|None`、`limit: int = 10` | `limit` 上限 **20**（比 `JobQuery` 的 100 更小：对话场景不需要 100 条）；默认查询两个来源 |
+| `match_jobs` | `job_identities: list[str]` | 只能是 `search_jobs` 返回过的 identity |
+| `explain_job_match` | `job_identity: str` | 只能是 `search_jobs` 返回过的 identity |
+
+**三个工具都没有 `resume` / `job` / `consented` / `session_id` 参数。** 这不是疏漏：
+
+- 简历与岗位对象由程序持有，模型拿不到、也传不进来（见 8.5）。
+- 授权由应用层写入，模型无法自证（见 8.6）。
+- 会话 ID 通过 `config.configurable["careflow_session_id"]` 传入，模型改不了。
+
+**`search_jobs` 的 `data` 结构**：
+
+```python
+{
+  "query": {...},                    # 归一后的查询条件
+  "sources": [                       # 每个来源各自一条，部分失败必须保留
+    {"source", "source_label", "status", "status_label", "job_count", "message"}
+  ],
+  "jobs": [                          # 岗位摘要；不含 description / requirements
+    {"identity", "title", "company", "cities", "source", "source_label",
+     "recruit_types", "status", "freshness", "deadline", "degree_min", "grad_year"}
+  ],
+  "job_count": int,
+  "session_job_count": int,
+  "dropped_job_count": int,
+  "is_partial": bool,
+  "reason": str,                     # 仅非纯 ok 时出现
+}
+```
+
+**来源状态合成规则**（`_aggregate_status`）：
+
+| 各来源状态 | 工具状态 | 说明 |
+|---|---|---|
+| 至少一个 `ok` | `ok` | `is_partial=True`，`message` 列出失败来源 |
+| 全部 `empty` | `empty` | 查询成功但没有结果 |
+| 全部 `failed` | `failed` | 来源故障，不是"没有岗位" |
+| 其余（全 `unavailable`，或 failed 与 unavailable 混合） | `unavailable` | 来源不可用 |
+
+**`match_jobs` / `explain_job_match` 的 `data`**：都带 `identity`、`hard_pass`、`criteria`
+（含 `verdict` 与中文 `verdict_label`）、`preference_mismatches`、`gaps`。
+`explain_job_match` 额外带 `status`（`ExplanationStatus`）与**仅在 ok/needs_review 时**出现的
+`analysis`（已通过证据校验的模型输出）。**不返回完整 JD。**
+
+### 8.5 可信对象只能由程序持有
+
+**硬约束**：模型不得提供 `ConfirmedResume` 或 `Job` 的完整对象作为可信业务输入。
+
+实现方式：
+
+1. 工具参数里**没有** `resume` / `job` / `job_object` 之类字段，只有 identity 字符串。
+2. `match_jobs` / `explain_job_match` 按 identity 从 `ToolSessionState` 取真实 `Job`；
+   取不到就返回 `unavailable` + `job_not_found`，**不做模糊匹配、不用同名岗位顶替**。
+3. `ConfirmedResume` 只来自应用层写入：Streamlit 聊天页每次重跑时把简历页面的
+   `record.confirmed` 同步进 `ToolSessionState.confirmed_resume`。
+4. 没有已确认画像时返回 `unavailable` + `no_confirmed_resume`，**不猜、不自动执行**。
+
+### 8.6 授权门：模型生成的 `consented=True` 不算授权
+
+**硬约束**：涉及简历信息使用、或向外部模型返回画像相关分析结果时，必须通过实际用户授权，
+并由应用层传递。**不得把模型生成的 `consented=True` 当作用户确认。**
+
+实现方式（两层）：
+
+| 层 | 做法 |
+|---|---|
+| 工具层 | `explain_job_match` 读 `ToolSessionState.consent_for_external_model`，`is not True` 时返回 `denied`，**不调用服务**。这个字段只能由 `app._sync_tool_context` 从侧边栏勾选框写入。 |
+| 服务层 | `MatchExplanationService.explain(..., consented=True)` 自身仍在 `get_chat_model()` **之前**检查 `consented`；两层都过才发请求。 |
+
+工具不接受 `consented` 参数，因此模型在工具调用里写 `{"consented": true}` 会被框架按未声明
+字段丢弃，授权状态不受影响。这一条有专门的端到端测试
+（`test_model_cannot_supply_consent_parameter`）。
+
+### 8.7 会话内状态：生命周期与隔离
+
+**位置**：`career/agent_tools/session_state.py`。
+
+```python
+class ToolSessionState:          # 属于一个对话
+    session_id: str
+    confirmed_resume: ConfirmedResume | None
+    consent_for_external_model: bool
+    dropped: int
+    def remember_jobs(jobs: list[Job]) -> list[Job]: ...
+    def job(identity: str) -> Job | None: ...     # 返回深拷贝
+    def jobs() -> list[Job]: ...
+
+class ToolSessionStore:          # 按 session_id 分发
+    def for_session(session_id: str) -> ToolSessionState: ...
+```
+
+| 项 | 约定 |
+|---|---|
+| 生命周期 | **仅进程内存**，不落盘、不进数据库；进程重启即丢失（旧岗位快照不宜继续用于匹配） |
+| 数量上限 | `MAX_SESSION_JOBS = 50`；超出时丢弃**最早写入**的岗位，并在 `dropped` 留痕 |
+| 覆盖 | 同一 identity 再次查询到时用新快照覆盖并移到末尾（来源可能改写了正文） |
+| 隔离 | 按 `session_id` 分开；不同对话的岗位与授权互不可见 |
+| 不污染 | 工具只读 `confirmed_resume` 与 `consent_for_external_model`，**不写**；只有应用层写 |
+
+**为什么不用 LangGraph 的 store 或数据库**：本机单用户单进程，对话内状态只需要活一次会话；
+引入持久化会带来"旧快照继续参与匹配"的正确性问题，超出 L3-A 范围。
+
+### 8.8 工具实现纪律
 
 1. **工具只调 service**，不写业务逻辑、不拼 SQL、不直接调模型。
-2. 工具参数用 Pydantic 校验（LangChain `@tool` 支持类型注解）。
-3. 工具返回 `ToolResult.model_dump()`（dict），不返回 Pydantic 对象。
+   `career/agent_tools/` 下**禁止** `import model.factory`（有纯度测试守卫）。
+2. 工具参数用类型注解声明，框架据此生成 JSON Schema；工具内部再做一次显式校验，
+   因为框架层对 `list[str]` 等类型不做强校验。
+3. 工具返回 `ToolResult.as_dict()`（普通 dict），不返回 Pydantic 对象。
 4. 工具内部捕获 service 异常，转成 `status=FAILED` + 可读 `message`，**不把异常抛给模型**。
-5. 涉及外部副作用的工具，必须有 `confirmed: bool = False` 参数，未确认返回 `status=DENIED`。
-6. 工具返回的 `data` 要控制体积：不返回完整 JD、不返回完整邮件正文（模型上下文有限）。
+5. 涉及外部副作用的工具（本轮未实现）必须有 `confirmed: bool = False` 参数，
+   未确认返回 `status=DENIED`。
+6. 工具返回的 `data` 控制体积：不返回完整 JD、不返回完整简历；标题/公司名按字符上限裁剪。
 
-### 8.5 与 A/B 的联调
+### 8.9 注册入口与 Embedding 解耦
 
-- A 提供 `MaterialService.generate(resume, job, material_type) -> MaterialRecord`。
+**位置**：`career/agent_tools/registry.py` 的 `build_career_tools(...)`，
+由 `agent/react_agent.py` 的 `build_tools(...)` 调用。
+
+**硬约束**：求职业务工具**不依赖 Embedding 配置**。关闭知识库后，`search_jobs` /
+`match_jobs` / `explain_job_match` 仍然注册且可用。
+
+注册顺序固定：
+
+```
+search_jobs, match_jobs, explain_job_match,   # 不依赖 Embedding
+[rag_summarize, save_memory, recall_memory]   # 仅 vectors_enabled 为真时追加
+```
+
+原有行为全部保留：`vectors_enabled` 为假时仍只组装求职工具（原先返回空列表，现在返回
+三个求职工具）；显式传 `tools=[]` 仍然禁用所有工具。
+
+### 8.10 与 A/B 的联调
+
+- A 提供 `MaterialService.generate(resume, job, material_type, *, consented=False) -> MaterialRecord`。
 - B 提供 `ScheduleService.check_conflicts(window, buffer_minutes) -> ConflictCheckResult`。
 - 负责人写工具时**只依赖这两个签名**。A/B 改签名必须先改契约。
+- 后续工具沿用 L3-A 的范式：工厂函数绑定 Service、`ToolResult` 返回、授权/前置条件用
+  `denied` / `unavailable` 表达、可信对象存 `ToolSessionState`。
 
 ---
 
@@ -1681,8 +1823,17 @@ def make_search_jobs_tool(service: JobService):
 | 外部服务失败 | `failed` | 不用空结果伪装 |
 | 未配置/不可用 | `unavailable` | 不用 `failed` 混淆 |
 | 需要人工确认但未确认 | `denied`（工具层） | 不静默执行 |
+| 缺前置条件（无已确认画像、identity 不存在） | `unavailable` + `data["reason"]`（工具层） | 不猜、不自动执行、不模糊匹配 |
 
 **为什么用枚举不用异常**：上层需要区分"没有"和"坏了"，异常只能表达"坏了"。既有 `JobSearchResult` 已确立这个范式。
+
+**工具层的 `unavailable` 有两种含义，靠 `data["reason"]` 区分**：
+
+- `all_sources_unavailable`：数据源不可用（对应 `JobSearchStatus.UNAVAILABLE`）；
+- `no_confirmed_resume` / `job_not_found` / `no_session_context`：缺前置条件。
+
+两者对模型的动作指引相同（"不要重试，先让用户补一步"），所以共用 `unavailable`，
+但原因码不同，便于页面给出不同引导。
 
 ### 9.3 状态字段总览
 
@@ -1696,7 +1847,7 @@ def make_search_jobs_tool(service: JobService):
 | `Application` | `status` | `ApplicationStatus`（待实现） |
 | `MaterialRecord` | 由 `draft`/`confirmed` 表达 | 无独立枚举（沿用简历范式） |
 | `ConflictResult` | `kind` | `ConflictKind`：`OVERLAP` / `BUFFER_VIOLATION`（待实现） |
-| `ToolResult` | `status` | `ToolStatus`（待实现） |
+| `ToolResult` | `status` | `ToolStatus`（已实现，L3-A；含 `unavailable`） |
 
 **状态字段的判定纪律**：枚举只表达"已被证据支持的状态"。信息不足时用 `unknown`/`UNKNOWN`，**不得用默认值代替判断**（例如 `MailMessage.is_read` 只是读取时的事实快照，不是本模块的行为）。
 
@@ -1711,7 +1862,7 @@ def make_search_jobs_tool(service: JobService):
 | `ConfirmedResume` | 直接构造合成实例（模型已实现） | 测试文件内 | 无需替换（已实现） |
 | `Job` | 直接构造合成实例（模型已实现） | 测试文件内 | 无需替换（已实现） |
 | `ManualJobStore` | 直接构造（已实现） | 测试文件内 | 无需替换 |
-| `MatchingService` | 构造 `JobMatch` 合成实例 | `tests/test_materials.py` 内 | 负责人 W2 完成后 |
+| `MatchingService` | 构造 `JobMatch` 合成实例 | `tests/test_materials.py` 内 | 已实现（L1） |
 | `MatchExplanationService` | Fake Model（实现 `with_structured_output`） | `tests/test_matching_explanation.py` 内 | 已实现（L2） |
 | `MaterialService` | 构造 `MaterialRecord` 合成实例 | `tests/test_api.py`、负责人工具测试 | A1 完成后 |
 | `ApplicationRepository` | `MemoryApplicationRepository` | `career/db/memory_repository.py` | 始终可用；MySQL 用环境变量切换 |
@@ -1719,7 +1870,9 @@ def make_search_jobs_tool(service: JobService):
 | `JobMailEvent` | 直接构造合成实例 | 测试文件内 | 无需替换（模型定义后即可构造） |
 | `ScheduleService` | 直接用内存 Repository | `career/schedule/repository.py` | 始终可用 |
 | `get_chat_model()` | Fake Model（实现 `with_structured_output`） | 测试文件内 | 真实模型测试单独开关 |
-| `ToolResult` | 直接构造 | 测试文件内 | 无需替换 |
+| `ToolResult` | 直接构造 | 测试文件内 | 无需替换（L3-A 已实现） |
+| `JobService`（工具用） | `FakeJobProvider` 注入 `JobService(providers=...)` | `tests/test_agent_tools.py` 内 | 无需替换；真实来源测试单独开关 |
+| `ToolSessionStore` | 每个测试新建独立实例 | `tests/test_agent_tools.py` 内 | 无需替换（L3-A 已实现） |
 
 ### 10.1 Fake Model 的最小形态
 
