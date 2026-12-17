@@ -128,6 +128,11 @@ class JobMatchExplanation(BaseModel):
 
     @model_validator(mode="after")
     def _check_consistency(self) -> "JobMatchExplanation":
+        # 结果必须自带一份判定快照：Pydantic 默认不复制传入的模型实例，
+        # 若继续持有调用方那个 Job 对象，调用方之后修改岗位字段会悄悄改写
+        # 已经产出的旧分析（含 hard_pass 与 gaps）。这里显式深拷贝，
+        # 让"旧结果"真正是快照，而不是对可变对象的引用。
+        object.__setattr__(self, "match", self.match.model_copy(deep=True))
         if self.job_identity != self.match.job.identity:
             raise ValueError("job_identity 必须与 match.job.identity 一致")
         has_analysis = self.analysis is not None
@@ -166,22 +171,56 @@ def job_fingerprint(job: Job) -> str:
 
     只比 ``job.identity`` 不够：同一个来源 ID 的正文可能被改写，届时旧分析
     引用的是已经不存在的原文。
+
+    指纹**不含** ``observed_at`` 与 ``freshness``：数据时效变化不改变模型分析
+    所依据的正文。时效是否需要刷新由 :func:`is_explanation_current` 单独判断。
     """
     payload = {name: getattr(job, name) for name in FINGERPRINT_FIELDS}
     text = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def is_explanation_current(
+def is_analysis_current(
     explanation: JobMatchExplanation, *, resume: ConfirmedResume, job: Job
 ) -> bool:
-    """旧分析是否仍对应当前画像版本与当前岗位内容。
+    """AI 语义分析本身是否仍对应当前画像版本与当前岗位正文。
 
-    三者都要一致：画像确认时间、岗位身份、岗位内容指纹。任一变化都视为过期，
-    需要重新发起解释（而不是把旧结论挂到新画像上）。
+    只看模型分析所依据的内容：画像确认时间、岗位身份、岗位内容指纹。
+    **不**看 ``as_of`` 与数据时效 —— 它们不改变模型读到的正文，只影响确定性
+    判定与待核实提示。需要判断"能否直接展示整份结果"时用
+    :func:`is_explanation_current`。
     """
     return (
         explanation.resume_confirmed_at == resume.confirmed_at
         and explanation.job_identity == job.identity
         and explanation.job_fingerprint == job_fingerprint(job)
+    )
+
+
+def is_explanation_current(
+    explanation: JobMatchExplanation,
+    *,
+    resume: ConfirmedResume,
+    job: Job,
+    as_of: date,
+) -> bool:
+    """旧分析结果能否**整份**直接展示给用户（含其中的 L1 判定快照）。
+
+    保守取值：下面五项任一变化都返回 ``False``，调用方应重新调用 ``explain``
+    或重新执行 ``MatchingService.match_one`` 后再展示。
+
+    1. 画像确认时间 —— 换了简历版本；
+    2. 岗位身份 —— 换了一个岗位；
+    3. 岗位内容指纹 —— 同一个岗位的正文被改写；
+    4. ``as_of`` —— 参照日不同。**跨越截止日期时必须失效**：旧快照里的
+       ``hard_pass`` 是按旧参照日算出来的，继续展示会给出"仍可投递"的假象；
+    5. 数据时效 —— 旧快照的 ``gaps`` 带有当时的 ``[数据时效]`` 提示，
+       时效变化后继续展示就是过时的确定性提示。
+
+    ``as_of`` 要求调用方显式传入，与本模块其余接口一致：不隐含取当天。
+    """
+    return (
+        is_analysis_current(explanation, resume=resume, job=job)
+        and explanation.as_of == as_of
+        and explanation.match.job.freshness == job.freshness
     )

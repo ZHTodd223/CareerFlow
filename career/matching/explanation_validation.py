@@ -15,6 +15,7 @@ from career.matching.explanation_input import (
     EVIDENCE_FIELDS,
     RESUME_PROJECTS,
     RESUME_SKILLS,
+    project_texts,
 )
 from career.matching.explanation_models import (
     EvidenceRef,
@@ -123,6 +124,7 @@ def _validate_points(
         for project in resume.profile.projects
         if project.name.strip()
     }
+    project_blocks = project_texts(resume)
 
     kept: list[MatchPoint] = []
     for index, point in enumerate(analysis.match_points, start=1):
@@ -134,20 +136,6 @@ def _validate_points(
         if not subject:
             issues.append(f"{label}未给出技能或项目名称，已剔除")
             continue
-        if point.kind is MatchPointKind.SKILL:
-            if subject not in skills:
-                issues.append(
-                    f"{label}声称的技能「{point.subject}」不在已确认简历技能列表中，已剔除"
-                )
-                continue
-            required_field = RESUME_SKILLS
-        else:
-            if subject not in projects:
-                issues.append(
-                    f"{label}声称的项目「{point.subject}」不在已确认简历项目列表中，已剔除"
-                )
-                continue
-            required_field = RESUME_PROJECTS
 
         refs, problems = _validate_refs(point.evidence, evidence_fields)
         issues.extend(f"{label}：{problem}" for problem in problems)
@@ -156,9 +144,41 @@ def _validate_points(
         if not has_resume or not has_job:
             issues.append(f"{label}缺少简历侧或岗位侧依据，已剔除")
             continue
-        if not any(ref.field == required_field for ref in refs):
-            issues.append(f"{label}缺少 {required_field} 的原文依据，已剔除")
-            continue
+
+        resume_refs = [ref for ref in refs if ref.source is EvidenceSource.RESUME]
+        if point.kind is MatchPointKind.SKILL:
+            if subject not in skills:
+                issues.append(
+                    f"{label}声称的技能「{point.subject}」不在已确认简历技能列表中，已剔除"
+                )
+                continue
+            # 技能匹配点的简历证据必须真的提到这项技能：只引用任意一段简历原文
+            # 不能说明与该技能有关，否则真实但无关的证据也能通过。
+            if not any(
+                ref.field == RESUME_SKILLS and _corpus_mentions(ref.quote, point.subject)
+                for ref in resume_refs
+            ):
+                issues.append(
+                    f"{label}的简历证据未提及技能「{point.subject}」，已剔除"
+                )
+                continue
+        else:
+            if subject not in projects:
+                issues.append(
+                    f"{label}声称的项目「{point.subject}」不在已确认简历项目列表中，已剔除"
+                )
+                continue
+            block = project_blocks.get(subject, "")
+            # 项目匹配点的简历证据必须落在所声明项目自己的文本块内：
+            # 引用别的项目里同样出现过的原文，不足以说明与该项目的关联。
+            if not any(
+                ref.field == RESUME_PROJECTS and ref.quote.strip() in block
+                for ref in resume_refs
+            ):
+                issues.append(
+                    f"{label}的简历证据不属于项目「{point.subject}」，已剔除"
+                )
+                continue
         kept.append(point.model_copy(update={"evidence": refs}))
     return kept
 
@@ -184,6 +204,16 @@ def _validate_gaps(
         has_job = any(ref.source is EvidenceSource.JOB for ref in refs)
         if not has_job:
             issues.append(f"{label}缺少岗位侧依据，已剔除")
+            continue
+        # 岗位证据必须真的提到这项技能。逐字校验只保证"这段原文存在"，
+        # 一条真实但与技能无关的岗位要求同样能通过，那会让差距失去依据。
+        if not any(
+            ref.source is EvidenceSource.JOB and _corpus_mentions(ref.quote, skill)
+            for ref in refs
+        ):
+            issues.append(
+                f"{label}的岗位证据未提及技能「{skill}」，无法确认关联，已剔除"
+            )
             continue
         mentioned = _corpus_mentions(corpus, skill)
         if gap.kind is GapKind.NO_EVIDENCE:

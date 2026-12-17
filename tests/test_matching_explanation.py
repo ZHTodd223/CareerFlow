@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from career.jobs.models import Job, JobStatus
+from career.jobs.models import Job, JobFreshness, JobStatus
 from career.matching.errors import MatchingConsentRequired, MatchingInputError
 from career.matching.explanation_input import (
     JOB_REQUIREMENTS,
@@ -25,6 +25,7 @@ from career.matching.explanation_models import (
     JobMatchExplanation,
     MatchAnalysis,
     MatchPointKind,
+    is_analysis_current,
     is_explanation_current,
     job_fingerprint,
 )
@@ -484,6 +485,149 @@ class GapSemanticsTests(unittest.TestCase):
         )
 
 
+class EvidenceRelevanceTests(unittest.TestCase):
+    """证据不仅要真实存在，还要与所声明的技能或项目相关。"""
+
+    def setUp(self) -> None:
+        self.resume = make_resume()
+        self.job = make_job()
+
+    def _explain(self, values: dict[str, object]) -> JobMatchExplanation:
+        service = MatchExplanationService(model=FakeExplanationModel(values))
+        return service.explain(self.resume, self.job, as_of=AS_OF, consented=True)
+
+    def test_gap_job_evidence_must_name_the_skill(self):
+        """真实但与技能无关的岗位证据不得放行。"""
+        result = self._explain(
+            analysis_values(
+                match_points=[],
+                advice=[],
+                gaps=[
+                    {
+                        "kind": "no_evidence",
+                        "skill": "Kubernetes",
+                        "note": "岗位提到容器编排，简历未体现。",
+                        # 原文真实存在，但讲的是 Python，与 Kubernetes 无关
+                        "evidence": [
+                            ref(EvidenceSource.JOB, JOB_REQUIREMENTS, "熟悉 Python")
+                        ],
+                    }
+                ],
+            )
+        )
+        # 唯一一条差距被剔除后没有可核对内容，整体判失败而不是"空成功"
+        self.assertIs(result.status, ExplanationStatus.FAILED)
+        self.assertIsNone(result.analysis)
+        self.assertTrue(any("未提及技能" in issue for issue in result.issues))
+
+    def test_gap_job_evidence_naming_skill_is_kept(self):
+        result = self._explain(
+            analysis_values(
+                match_points=[],
+                advice=[],
+                gaps=[
+                    {
+                        "kind": "no_evidence",
+                        "skill": "Docker",
+                        "note": "岗位提到容器化，简历未体现。",
+                        "evidence": [
+                            ref(EvidenceSource.JOB, JOB_REQUIREMENTS, "熟悉 Docker")
+                        ],
+                    }
+                ],
+            )
+        )
+        self.assertEqual(len(result.analysis.gaps), 1)
+
+    def test_skill_point_resume_evidence_must_name_the_skill(self):
+        """技能匹配点的简历证据必须提到该技能，不能是任意简历原文。"""
+        result = self._explain(
+            analysis_values(
+                gaps=[],
+                advice=[],
+                match_points=[
+                    {
+                        "kind": "skill",
+                        "subject": "Python",
+                        "claim": "岗位要求 Python，简历列出该技能。",
+                        # 引用的是技能列表里另一项，与 Python 无关
+                        "evidence": [
+                            ref(EvidenceSource.RESUME, RESUME_SKILLS, "SQL"),
+                            ref(EvidenceSource.JOB, JOB_REQUIREMENTS, "熟悉 Python"),
+                        ],
+                    }
+                ],
+            )
+        )
+        self.assertIs(result.status, ExplanationStatus.FAILED)
+        self.assertIsNone(result.analysis)
+        self.assertTrue(any("未提及技能" in issue for issue in result.issues))
+
+    def test_project_point_resume_evidence_must_belong_to_that_project(self):
+        """项目匹配点的简历证据必须落在该项目自己的文本块内。"""
+        resume = make_resume()
+        resume.profile.projects.append(
+            ProjectExperience(
+                name="云杉课程表助手",
+                description="用脚本解析课表。",
+                tech_stack=["Python"],
+                evidence="云杉课程表助手",
+            )
+        )
+        service = MatchExplanationService(
+            model=FakeExplanationModel(
+                analysis_values(
+                    gaps=[],
+                    advice=[],
+                    match_points=[
+                        {
+                            "kind": "project",
+                            "subject": PROJECT_NAME,
+                            "claim": "项目技术栈覆盖岗位要求。",
+                            # 引用的是另一个项目的技术栈
+                            "evidence": [
+                                ref(
+                                    EvidenceSource.RESUME,
+                                    RESUME_PROJECTS,
+                                    "技术栈：Python",
+                                ),
+                                ref(EvidenceSource.JOB, JOB_REQUIREMENTS, "熟悉 Python"),
+                            ],
+                        }
+                    ],
+                )
+            )
+        )
+        result = service.explain(resume, self.job, as_of=AS_OF, consented=True)
+        self.assertIs(result.status, ExplanationStatus.FAILED)
+        self.assertIsNone(result.analysis)
+        self.assertTrue(any("不属于项目" in issue for issue in result.issues))
+
+    def test_project_point_with_own_block_evidence_is_kept(self):
+        result = self._explain(
+            analysis_values(
+                gaps=[],
+                advice=[],
+                match_points=[
+                    {
+                        "kind": "project",
+                        "subject": PROJECT_NAME,
+                        "claim": "项目技术栈覆盖岗位要求的关系型数据库。",
+                        "evidence": [
+                            ref(
+                                EvidenceSource.RESUME,
+                                RESUME_PROJECTS,
+                                "技术栈：FastAPI、PostgreSQL",
+                            ),
+                            ref(EvidenceSource.JOB, JOB_REQUIREMENTS, "了解 PostgreSQL"),
+                        ],
+                    }
+                ],
+            )
+        )
+        self.assertEqual(len(result.analysis.match_points), 1)
+
+
 class AdviceTests(unittest.TestCase):
     """建议必须挂在通过校验的差距上，不保留无依据建议。"""
 
@@ -606,7 +750,7 @@ class DeterministicInterfaceTests(unittest.TestCase):
 
 
 class VersionConsistencyTests(unittest.TestCase):
-    """画像版本与岗位内容一致性：不能仅凭 job_identity 判断旧分析有效。"""
+    """画像版本、岗位内容与参照日一致性：不能仅凭 job_identity 判断旧分析有效。"""
 
     def setUp(self) -> None:
         self.resume = make_resume()
@@ -617,17 +761,102 @@ class VersionConsistencyTests(unittest.TestCase):
 
     def test_same_inputs_are_current(self):
         self.assertTrue(
-            is_explanation_current(self.result, resume=make_resume(), job=make_job())
+            is_explanation_current(
+                self.result, resume=make_resume(), job=make_job(), as_of=AS_OF
+            )
         )
 
     def test_reconfirmed_resume_makes_explanation_stale(self):
         newer = make_resume(confirmed_at=CONFIRMED_AT + timedelta(hours=1))
-        self.assertFalse(is_explanation_current(self.result, resume=newer, job=self.job))
+        self.assertFalse(
+            is_explanation_current(self.result, resume=newer, job=self.job, as_of=AS_OF)
+        )
 
     def test_changed_job_content_makes_explanation_stale(self):
         changed = make_job(requirements="熟悉 Python；熟悉 Kubernetes。")
         self.assertEqual(changed.identity, self.job.identity)
-        self.assertFalse(is_explanation_current(self.result, resume=self.resume, job=changed))
+        self.assertFalse(
+            is_explanation_current(
+                self.result, resume=self.resume, job=changed, as_of=AS_OF
+            )
+        )
+
+    def test_crossing_deadline_makes_explanation_stale(self):
+        """跨越截止日期后旧 hard_pass 不得继续使用。"""
+        job = make_job(deadline=date(2026, 12, 20))
+        result = MatchExplanationService(model=FakeExplanationModel()).explain(
+            self.resume, job, as_of=AS_OF, consented=True
+        )
+        self.assertTrue(result.match.hard_pass)
+        # 同一份结果在截止日之前仍有效
+        self.assertTrue(
+            is_explanation_current(result, resume=self.resume, job=job, as_of=AS_OF)
+        )
+        # 参照日推进到截止日之后：旧快照的 hard_pass 已不可信
+        self.assertFalse(
+            is_explanation_current(
+                result, resume=self.resume, job=job, as_of=date(2026, 12, 21)
+            )
+        )
+        refreshed = MatchingService().match_one(
+            self.resume, job, as_of=date(2026, 12, 21)
+        )
+        self.assertFalse(refreshed.hard_pass)
+
+    def test_freshness_change_makes_explanation_stale(self):
+        """数据时效变化后不得继续展示旧的确定性提示。"""
+        job = make_job(freshness=JobFreshness.RECENT)
+        result = MatchExplanationService(model=FakeExplanationModel()).explain(
+            self.resume, job, as_of=AS_OF, consented=True
+        )
+        self.assertFalse(any(gap.startswith("[数据时效]") for gap in result.match.gaps))
+
+        stale_job = make_job(freshness=JobFreshness.STALE)
+        self.assertEqual(stale_job.identity, job.identity)
+        self.assertFalse(
+            is_explanation_current(
+                result, resume=self.resume, job=stale_job, as_of=AS_OF
+            )
+        )
+        refreshed = MatchingService().match_one(self.resume, stale_job, as_of=AS_OF)
+        self.assertTrue(any(gap.startswith("[数据时效]") for gap in refreshed.gaps))
+
+    def test_analysis_stays_valid_when_only_as_of_changes(self):
+        """as_of 与时效只影响判定刷新，不影响模型分析本身的有效性。"""
+        self.assertTrue(
+            is_analysis_current(self.result, resume=self.resume, job=self.job)
+        )
+        self.assertFalse(
+            is_explanation_current(
+                self.result, resume=self.resume, job=self.job, as_of=date(2027, 1, 1)
+            )
+        )
+
+    def test_original_job_mutation_does_not_rewrite_snapshot(self):
+        """结果持有深拷贝快照，调用方之后修改原 Job 不影响旧分析。"""
+        job = make_job(requirements="熟悉 Python；了解 PostgreSQL；熟悉 Docker。")
+        result = MatchExplanationService(model=FakeExplanationModel()).explain(
+            self.resume, job, as_of=AS_OF, consented=True
+        )
+        before_criteria = [item.model_dump() for item in result.match.criteria]
+        before_hard_pass = result.match.hard_pass
+        before_requirements = result.match.job.requirements
+
+        job.requirements = "完全不同的要求"
+        job.title = "被改写的标题"
+
+        self.assertEqual(
+            [item.model_dump() for item in result.match.criteria], before_criteria
+        )
+        self.assertEqual(result.match.hard_pass, before_hard_pass)
+        self.assertEqual(result.match.job.requirements, before_requirements)
+        self.assertEqual(result.match.job.title, "后端开发实习生")
+
+    def test_fingerprint_ignores_observed_at(self):
+        """时效与观测时间不进入岗位内容指纹。"""
+        first = make_job(freshness=JobFreshness.RECENT)
+        second = make_job(freshness=JobFreshness.STALE)
+        self.assertEqual(job_fingerprint(first), job_fingerprint(second))
 
     def test_identity_mismatch_is_rejected_by_model(self):
         payload = self.result.model_dump()

@@ -63,19 +63,36 @@ def _skills_text(resume: ConfirmedResume) -> str:
     return "\n".join(skill.name for skill in resume.profile.skills if skill.name.strip())
 
 
-def _projects_text(resume: ConfirmedResume) -> str:
-    blocks: list[str] = []
+def _project_block(project) -> str:
+    """单个项目的文本块。项目级关联校验也用它，保证"模型看到的"与"程序比对的"一致。"""
+    lines: list[str] = []
+    if project.name.strip():
+        lines.append(f"项目：{project.name}")
+    if project.description.strip():
+        lines.append(f"描述：{project.description}")
+    stacks = [item for item in project.tech_stack if item.strip()]
+    if stacks:
+        lines.append("技术栈：" + "、".join(stacks))
+    return "\n".join(lines)
+
+
+def project_texts(resume: ConfirmedResume) -> dict[str, str]:
+    """项目名（去空白、小写）→ 该项目自己的文本块。
+
+    用于确认"引用的简历证据确实属于所声明的那个项目"，而不是别的项目里恰好
+    出现过的原文。
+    """
+    mapping: dict[str, str] = {}
     for project in resume.profile.projects:
-        lines: list[str] = []
-        if project.name.strip():
-            lines.append(f"项目：{project.name}")
-        if project.description.strip():
-            lines.append(f"描述：{project.description}")
-        stacks = [item for item in project.tech_stack if item.strip()]
-        if stacks:
-            lines.append("技术栈：" + "、".join(stacks))
-        if lines:
-            blocks.append("\n".join(lines))
+        name = "".join(project.name.split()).casefold()
+        if not name:
+            continue
+        mapping[name] = _project_block(project)
+    return mapping
+
+
+def _projects_text(resume: ConfirmedResume) -> str:
+    blocks = [block for block in project_texts(resume).values() if block.strip()]
     return "\n\n".join(blocks)
 
 

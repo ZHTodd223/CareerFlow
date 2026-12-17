@@ -313,7 +313,23 @@ class MatchExplanationService:
     ) -> JobMatchExplanation: ...
 ```
 
-**为什么入参是 `resume + job + as_of` 而不是一个旧的 `JobMatch`**：`JobMatch` 没有保存画像版本，`job_identity` 相同也不代表岗位正文没被改写。直接复用旧结果会把旧判定挂到新画像上。因此每次解释都用**当前输入重新执行一次 `match_one`**，把新结果放进 `JobMatchExplanation.match`，再基于同一份输入做模型分析。不引入版本管理框架，只用两个字段绑定版本：`resume_confirmed_at`（画像版本）与 `job_fingerprint`（岗位内容指纹，覆盖标题/公司/城市/招聘类型/职责/要求/学历/届次/截止/状态，**不含** `observed_at` 与 `freshness`）。`is_explanation_current(explanation, resume=, job=)` 判断旧分析是否仍然有效。
+**为什么入参是 `resume + job + as_of` 而不是一个旧的 `JobMatch`**：`JobMatch` 没有保存画像版本，`job_identity` 相同也不代表岗位正文没被改写。直接复用旧结果会把旧判定挂到新画像上。因此每次解释都用**当前输入重新执行一次 `match_one`**，把新结果放进 `JobMatchExplanation.match`，再基于同一份输入做模型分析。不引入版本管理框架，只用两个字段绑定版本：`resume_confirmed_at`（画像版本）与 `job_fingerprint`（岗位内容指纹，覆盖标题/公司/城市/招聘类型/职责/要求/学历/届次/截止/状态，**不含** `observed_at` 与 `freshness`）。
+
+**快照保护**：`JobMatchExplanation` 在校验器中把 `match` **深拷贝**一份。Pydantic 默认不复制传入的模型实例，若继续持有调用方那个 `Job` 对象，调用方之后修改岗位字段会悄悄改写已产出的旧分析（含 `hard_pass` 与 `gaps`）。深拷贝让"旧结果"真正是快照。
+
+**两个有效性判断必须分开**（`explanation_models.py`）：
+
+| 函数 | 判断范围 | 用途 |
+|---|---|---|
+| `is_analysis_current(explanation, resume=, job=)` | 画像确认时间 + 岗位身份 + 岗位内容指纹 | AI 语义分析本身是否仍对应当前输入 |
+| `is_explanation_current(explanation, resume=, job=, as_of=)` | 上述三项 + `as_of` + 数据时效 | 整份结果（含其中的 L1 判定快照）能否直接展示 |
+
+`is_explanation_current` 采用**最保守的失效口径**，五项任一变化即返回 `False`：
+
+- `as_of` 变化 —— **跨越截止日期时必须失效**：旧快照的 `hard_pass` 是按旧参照日算出的，继续展示会给出"仍可投递"的假象；
+- 数据时效（`Job.freshness`）变化 —— 旧快照的 `gaps` 带有当时的 `[数据时效]` 提示，时效变化后继续展示就是过时的确定性提示。
+
+失效后由调用方重新调用 `explain`（或重新执行 `match_one`），不引入缓存、持久化或版本管理框架。`as_of` 与时效**不**进入岗位内容指纹，因此它们的变化只让整份结果失效，不会让模型分析本身"看起来像换了岗位"。
 
 **模型输出结构 `MatchAnalysis`**（`explanation_models.py`）：
 
@@ -350,11 +366,16 @@ class MatchAnalysis(BaseModel):
 | `quote` 非空，且是对应字段**送入提示词的同一段文本**的逐字子串 | 剔除 + issue |
 | 匹配点必须有简历侧与岗位侧依据；`skill` 类必须含 `resume.skills`，`project` 类必须含 `resume.projects` | 剔除 + issue |
 | `subject` 必须逐字匹配已确认画像中的技能名或项目名 | 剔除 + issue |
+| **技能关联**：`skill` 类匹配点的简历证据必须提到该技能名 | 剔除 + issue |
+| **项目关联**：`project` 类匹配点的简历证据必须落在该项目**自己的**文本块内（不是别的项目里同样出现过的原文） | 剔除 + issue |
+| **差距关联**：`SkillGap` 至少有一条岗位证据提到该技能名 | 剔除 + issue |
 | `no_evidence`：必须有岗位依据、**不得**有简历依据，且该技能在简历文本中检索不到 | 剔除 + issue |
 | `needs_verification`：必须同时有简历与岗位依据，且该技能在简历文本中能检索到 | 剔除 + issue |
 | 建议必须指向一条**通过校验**的差距，指向不存在的差距时整条删除（不是清空 `related_gap` 保留） | 剔除 + issue |
 | 发生任何剔除时，模型原始 `summary` 不再采用，改由程序按通过条目数量重建 | — |
 | 没有任何可核对条目 | `status=failed` |
+
+**证据关联性校验的边界**：上面三条"关联"规则解决的是"证据真实但与该技能/项目无关"这一类问题——真实存在却讲的是别的内容，逐字校验发现不了。判定方式是最保守的字符串核对：ASCII 按词边界、中文按去空白子串，只在**已校验通过的引用**范围内比对，**不做**语义理解、不做同义词或缩写展开、不额外调用模型。因此它仍可能误判：把"Spring Boot"与"SpringBoot"当作不同技能，或把一句话里顺带提到的技能名当作相关依据。无法确认关联时一律剔除，宁可少报也不虚报。
 
 **能力边界**：逐字校验只能证明"这段文字在给定字段里出现过"，**不能**保证结论正确，也不能消除曲解、遗漏或把"了解"说成"精通"。`claim`、`summary`、`note`、`advice` 是自由文本，仍可能存在曲解或虚构，只能靠提示词约束 + 界面标注"AI 生成分析，请核对"。**不宣称能完全消除模型幻觉。**
 
