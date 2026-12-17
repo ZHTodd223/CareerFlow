@@ -3,19 +3,35 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage
 
 from agent.middleware import log_before_model, monitor_tool
+from career.agent_tools.job_tools import SESSION_CONFIG_KEY
+from career.agent_tools.registry import build_career_tools
+from career.agent_tools.session_state import ToolSessionStore
 from config import ROOT, settings
 from memory.conversation import Conversation
 from model.factory import get_chat_model, get_embedding_model
 
 
-def build_tools(model, user):
+def build_tools(model, user, *, session_store=None):
     """为当前用户组装工具列表。
 
     model 用于检索后的总结，user 用于限定偏好所属用户。
-    未配置嵌入服务时返回空列表；配置完整时返回一个知识工具和两个记忆工具。
+
+    工具分两组，注册顺序固定：
+
+    1. **求职业务工具**（``search_jobs`` / ``match_jobs`` / ``explain_job_match``）
+       只依赖已实现的 ``career/jobs`` 与 ``career/matching``，**不依赖 Embedding**。
+       因此关闭知识库后岗位搜索与匹配工具仍然可用。
+    2. **知识库与长期记忆工具**只在 ``vectors_enabled`` 为真时组装，行为与之前一致。
+
+    ``session_store`` 用于保存当前对话的可信岗位对象；省略时新建一个，
+    这样不同对话之间不会互相污染。
     """
+    store = session_store if session_store is not None else ToolSessionStore()
+    tools = list(build_career_tools(session_store=store).tools)
+
     if not settings.vectors_enabled:
-        return []
+        return tools
+
     from memory.semantic import memory_tools
     from rag.rag_service import knowledge_tool
     from rag.vector_store import open_store
@@ -27,7 +43,7 @@ def build_tools(model, user):
     knowledge_search = knowledge_tool(knowledge, model, settings.top_k)
     preference_tools = memory_tools(preferences, user, settings.top_k)
 
-    tools = [knowledge_search]
+    tools.append(knowledge_search)
     tools.extend(preference_tools)
     return tools
 
@@ -35,11 +51,21 @@ def build_tools(model, user):
 class ReactAgent:
     """协调模型、工具和历史存储，供命令行及网页复用。"""
 
-    def __init__(self, user="local", *, model=None, tools=None, conversation=None):
+    def __init__(
+        self,
+        user="local",
+        *,
+        model=None,
+        tools=None,
+        conversation=None,
+        session_store=None,
+    ):
         """创建一个可执行工具循环的 Agent。
 
         星号后的参数只能按名称传入。测试可以注入假模型、工具列表和临时历史文件，
         从而无需真实 API。tools=None 自动组装工具，tools=[] 明确禁用所有工具。
+        session_store 保存当前对话的可信岗位对象与授权状态，界面用它写入
+        已确认画像和用户授权。
         """
         self.user = user
         if conversation:
@@ -52,9 +78,16 @@ class ReactAgent:
         else:
             chat_model = get_chat_model()
 
+        # 即使显式禁用工具，也保留存储对象：界面写入授权和画像的路径保持一致。
+        self.session_store = (
+            session_store if session_store is not None else ToolSessionStore()
+        )
+
         # None 表示自动组装工具；空列表表示测试或调用方明确禁用所有工具。
         if tools is None:
-            agent_tools = build_tools(chat_model, user)
+            agent_tools = build_tools(
+                chat_model, user, session_store=self.session_store
+            )
         else:
             agent_tools = tools
 
@@ -68,6 +101,10 @@ class ReactAgent:
             middleware=middleware,
         )
 
+    def session_state(self, session: str):
+        """当前对话的可信对象状态；界面用它写入画像与授权。"""
+        return self.session_store.for_session(session)
+
     def ask(self, question: str, session: str) -> str:
         """执行一轮问答并返回最终正文。
 
@@ -75,6 +112,9 @@ class ReactAgent:
         先加载当前用户在该会话的历史，再追加一次新问题。框架在 invoke 内完成
         模型请求、工具执行和结果回填。只有得到完整回答后才写入历史。
         参数错误或执行失败向调用方抛出异常，由界面决定怎样提示。
+
+        会话 ID 通过 ``config.configurable`` 传给工具：它是运行上下文，不是工具
+        参数，模型无法修改，因此不会读到别的对话里的岗位。
         """
         # 分开校验，按原有顺序在遇到第一个空参数时立即报错。
         if not question.strip():
@@ -83,16 +123,15 @@ class ReactAgent:
             raise ValueError("问题和会话 ID 不能为空")
 
         messages = self.conversation.history(self.user, session, settings.max_history_turns)
-        print("① 历史消息：", messages)
-
         messages.append({"role": "user", "content": question})
-        print("② 拼接后的消息：", messages)
 
         # invoke 等待工具循环结束。递归限制约束图的执行步数，并非工具调用次数。
         graph_input = {"messages": messages}
-        invoke_config = {"recursion_limit": 16}
+        invoke_config = {
+            "recursion_limit": 16,
+            "configurable": {SESSION_CONFIG_KEY: session},
+        }
         state = self.agent.invoke(graph_input, config=invoke_config)
-        print("③ Agent 返回的状态：", state)
 
         final = state["messages"][-1]
         if not isinstance(final, AIMessage):
