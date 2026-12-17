@@ -16,6 +16,7 @@ from career.materials.models import (
     MaterialConfirmationRequired,
     MaterialConsentRequired,
     MaterialDraft,
+    MaterialFact,
     MaterialGenerationError,
     MaterialGenerationOutput,
     MaterialInputError,
@@ -35,6 +36,48 @@ from model.factory import get_chat_model
 
 def _ensure_aware(value: datetime) -> bool:
     return value.tzinfo is not None and value.utcoffset() is not None
+
+
+def _unresolved_claims(record: MaterialRecord) -> list[dict]:
+    """确认前的防线：草稿仍声称的无依据断言。
+
+    仅当当前草稿仍保留未解决记录，或 facts 中出现明显越界断言（如硬性个人事实信号却
+    缺少可核对证据）时拒绝确认；不把正文整体重跑，以免误伤已确认的合法内容。
+    """
+    if record.draft is None:
+        return []
+    content = record.draft.content
+    unresolved: list[dict] = []
+    seen: set[str] = set()
+
+    # 1. 草稿上仍存在的无依据断言。
+    for claim in record.draft.unsupported_claims:
+        if claim.statement and claim.statement in content and claim.statement not in seen:
+            seen.add(claim.statement)
+            unresolved.append(claim.model_dump())
+
+    # 2. 服务在生成/修改时根据完整简历核验出的无依据断言：即使调用方清空
+    #    draft.unsupported_claims，只要对应断言仍在正文中，就重新暴露为未解决。
+    for statement in record.unsupported_statements:
+        if statement and statement in content and statement not in seen:
+            seen.add(statement)
+            unresolved.append(
+                MaterialFact(statement=statement, resume_field="", evidence="").model_dump()
+            )
+
+    # 3. facts 中无原文证据且未标记用户补充的断言不可确认。
+    for fact in record.draft.facts:
+        if fact.is_placeholder or fact.statement in seen:
+            continue
+        if fact.statement not in content:
+            continue
+        if fact.evidence or fact.user_supplied:
+            continue
+        if fact_rules.CLAIM_SIGNAL_PATTERN.search(fact.statement):
+            seen.add(fact.statement)
+            unresolved.append(fact.model_dump())
+
+    return unresolved
 
 
 class MaterialService:
@@ -97,7 +140,10 @@ class MaterialService:
             }
             for fact in output.facts
         ]
-        return fact_rules.render_generation_content(output.parts, raw_facts), raw_facts
+        return (
+            fact_rules.render_generation_content(output.opening, output.body, output.closing, raw_facts),
+            raw_facts,
+        )
 
     def generate(
         self,
@@ -142,7 +188,13 @@ class MaterialService:
         self._validate_output(content)
 
         facts, unsupported = fact_rules.validate_generated_facts(
-            output.parts, raw_facts, resume_snapshot, material_type, content
+            output.body,
+            raw_facts,
+            resume_snapshot,
+            material_type,
+            content,
+            opening=output.opening,
+            closing=output.closing,
         )
         draft = MaterialDraft(
             material_type=material_type,
@@ -158,6 +210,7 @@ class MaterialService:
             draft=draft,
             confirmed=None,
             revision=0,
+            unsupported_statements=[claim.statement for claim in unsupported],
         )
 
     def update_draft(
@@ -212,6 +265,7 @@ class MaterialService:
                 "draft": updated_draft,
                 "confirmed": None,
                 "revision": record.revision + 1,
+                "unsupported_statements": [claim.statement for claim in new_unsupported],
             },
         )
 
@@ -230,9 +284,12 @@ class MaterialService:
             raise MaterialInputError("材料草稿格式无效，无法确认。")
         if record.draft.material_type != record.material_type:
             raise MaterialInputError("材料草稿类型与记录不一致，无法确认。")
-        if record.draft.unsupported_claims:
+        # 确认前按当前内容重新检查：调用方可能篡改草稿并清空 unsupported_claims，
+        # 这里根据仍存在的原始无依据断言记录与当前正文重新暴露未解决断言。
+        unresolved = _unresolved_claims(record)
+        if unresolved:
             raise MaterialUnresolvedClaims(
-                f"草稿仍有 {len(record.draft.unsupported_claims)} 条无依据的断言，请修改或删除后再确认。"
+                f"草稿仍有 {len(unresolved)} 条无依据的断言，请修改或删除后再确认。"
             )
         if acknowledged is not True:
             raise MaterialConfirmationRequired("请先核对材料内容与事实依据，并确认后再生成快照。")

@@ -47,11 +47,23 @@ QUANTIFY_PATTERN = re.compile(
     r"|\b\d+\s*\+"
 )
 AWARD_SIGNAL_PATTERN = re.compile(r"获奖|奖项|荣誉|证书|认证|专利|论文|资格")
+# 整句必须核验的硬性个人事实信号：出现任一信号时，问候语/建议等非事实豁免全部失效。
+PERSONAL_CLAIM_PATTERN = re.compile(
+    r"我叫|名字?是|本人|今年\s*\d+\s*岁|\d+\s*岁|年龄"
+    r"|曾在|任职|就职|任职于|曾获得|获得过|曾获|荣获"
+    r"|工作\s*\d+\s*年|任职\s*\d+\s*年|实习\s*\d+|工作经验|实习经历|工作经历"
+    r"|曾经|曾负责|曾参与|曾任|曾担任|毕业于|就读于|主修"
+)
+NON_FACT_SUBJECT_PATTERN = re.compile(
+    r"^(?:建议|可能的问题|请谈谈|为什么|如何|面试官|考察|建议你|你可以|建议您|您可以|值得|需要|应当|应该)"
+)
+
 CLAIM_SIGNAL_PATTERN = re.compile(
     r"实习|工作|任职|就职|曾经|曾负责|参与|带队|负责|主导|开发|项目|公司|企业|团队|经验|经历|"
     r"掌握|熟悉|精通|了解|擅长|熟练|具备|技能|能力|"
     r"提升|降低|减少|增长|节省|优化|覆盖|服务|处理|累计|达到|贡献|获奖|奖项|荣誉|证书|认证|专利|论文|"
-    r"就读|毕业|学历|本科|硕士|博士|大学|学院|专业|年级"
+    r"就读|毕业|学历|本科|硕士|博士|大学|学院|专业|年级|"
+    r"我叫|名字|本人|岁|年龄|曾"
 )
 COMPOUND_CLAUSE_SPLITTER = re.compile(r"[，,；;]|(?:并且|而且|同时|以及|并|且)")
 PROJECT_CONNECTOR_PATTERN = re.compile(
@@ -148,32 +160,68 @@ def _field_values(resume: ConfirmedResume, resume_field: str) -> list[str]:
     return []
 
 
+def _list_item_evidence_matches(resume: ConfirmedResume, resume_field: str, statement: str, evidence: str) -> bool:
+    """技能/项目证据必须绑定到断言中提到的具体列表项，禁止跨项引用。"""
+    if resume_field == "profile.skills":
+        mentioned = [
+            skill for skill in resume.profile.skills if skill.name.strip() and skill.name.strip() in statement
+        ]
+        return any(skill.evidence.strip() and evidence in skill.evidence.strip() for skill in mentioned)
+    if resume_field == "profile.projects":
+        mentioned = [
+            project
+            for project in resume.profile.projects
+            if project.name.strip() and project.name.strip() in statement
+        ]
+        if mentioned:
+            return any(
+                project.evidence.strip() and evidence in project.evidence.strip() for project in mentioned
+            )
+        # 断言只描述项目细节未重复项目名时，证据必须在某个项目证据中出现，
+        # 但该项目的名称/描述/技术栈必须与断言语义一致（由 path matcher 进一步检查）。
+        return any(
+            project.evidence.strip() and evidence in project.evidence.strip()
+            for project in resume.profile.projects
+        )
+    return any(evidence in item for item in _field_evidence_values(resume, resume_field))
+
+
 def _project_fragments(statement: str) -> list[str]:
     parts = re.split(r"[，,；;。.!！？?]|并且|而且|同时", statement)
     return [part.strip() for part in parts if part.strip()]
 
 
 def _project_sentence_matches(statement: str, resume: ConfirmedResume, evidence: str) -> bool:
+    """项目断言：必须与当前项目及该项目的原文证据一致。"""
     projects = list(resume.profile.projects)
     if not projects:
         return False
+    mentioned = [
+        project for project in projects if project.name.strip() and project.name.strip() in statement
+    ]
+    if not mentioned:
+        return False
     project_texts: list[str] = []
-    for project in projects:
+    for project in mentioned:
         project_texts.extend(
             item.strip()
             for item in [project.name, project.description, project.evidence, *project.tech_stack]
             if item.strip()
         )
-    known_text = " ".join(project_texts) + " " + evidence
+    known_text = " ".join(project_texts)
+    if evidence and not any(evidence in item for item in project_texts):
+        return False
     residual = statement
     found_known = False
     for item in sorted(project_texts, key=len, reverse=True):
         if item and item in residual:
             residual = residual.replace(item, " ")
             found_known = True
-            break
     if not found_known:
         return False
+    for token in re.findall(r"[A-Za-z][A-Za-z0-9+#.]+", statement):
+        if token not in known_text:
+            return False
     if WORK_EXPERIENCE_PATTERN.search(residual) and not WORK_EXPERIENCE_PATTERN.search(known_text):
         return False
     if QUANTIFY_PATTERN.search(residual) and not QUANTIFY_PATTERN.search(known_text):
@@ -192,18 +240,14 @@ def _statement_matches_path(
     resume: ConfirmedResume,
     evidence: str,
 ) -> bool:
-    """判断 statement 是否只声明了该字段/列表项能够支持的内容。"""
     if resume_field in SCALAR_PATHS or resume_field == PREFERENCE_SCALAR_PATH:
         return any(value in statement for value in _field_values(resume, resume_field))
 
     if resume_field == "profile.skills":
         skill_names = [skill.name.strip() for skill in resume.profile.skills if skill.name.strip()]
-        mentioned_skills = [name for name in skill_names if name in statement]
-        if not mentioned_skills:
+        mentioned = [name for name in skill_names if name in statement]
+        if not mentioned:
             return False
-        for token in re.findall(r"[A-Za-z][A-Za-z0-9+#.]+", statement):
-            if not any(token in name or name in token for name in mentioned_skills):
-                return False
         joined = evidence + " " + " ".join(_all_evidence_texts(resume))
         if WORK_EXPERIENCE_PATTERN.search(statement) and not WORK_EXPERIENCE_PATTERN.search(joined):
             return False
@@ -214,10 +258,6 @@ def _statement_matches_path(
         return True
 
     if resume_field == "profile.projects":
-        if any(char in statement for char in "，,；;"):
-            fragments = _project_fragments(statement)
-            if len(fragments) > 1:
-                return all(_project_sentence_matches(part, resume, evidence) for part in fragments)
         return _project_sentence_matches(statement, resume, evidence)
 
     if resume_field in ("preferences.target_roles", "preferences.target_cities"):
@@ -226,25 +266,36 @@ def _statement_matches_path(
     return False
 
 
-def _is_protected_non_fact_sentence(statement: str, material_type: MaterialType) -> bool:
+def _is_clear_non_fact(statement: str) -> bool:
     stripped = statement.strip()
     if not stripped:
         return True
     if PLACEHOLDER_PATTERN.match(stripped):
         return True
-    if material_type is MaterialType.RESUME_SUGGESTION:
-        if re.search(r"建议|可以|应当|应该|请|改进|优化|补充|突出|删除|避免|改为|尝试", stripped):
-            return True
-    if material_type is MaterialType.INTERVIEW_PREP:
-        if re.search(r"建议|可以|如何|为什么|谈谈|介绍|准备|面试官|可能|考察|回答|思路|注意|请", stripped):
-            return True
-    if re.match(r"^(?:尊敬的|您好|你好|亲爱的|此致|敬礼|顺祝|祝好|谢谢|感谢|期待|邮件主题|主题)", stripped):
+    if re.match(
+        r"^(?:尊敬的|您好|你好|亲爱的|此致|敬礼|顺祝|祝好|谢谢|感谢|期待|邮件主题|主题|口头版|文字版)",
+        stripped,
+    ):
         return True
-    if re.match(r"^(?:口头版|文字版)", stripped):
+    if NON_FACT_SUBJECT_PATTERN.search(stripped):
         return True
-    if re.search(r"对.{0,20}岗位(?:很|非常)?感兴趣|希望(?:能)?加入|期待(?:能)?加入|愿意", stripped):
+    if re.search(r"对.{0,20}岗位(?:很|非常)?感兴趣|希望(?:能)?加入|期待(?:能)?加入", stripped):
         return True
     return False
+
+
+def _is_protected_non_fact_sentence(statement: str, material_type: MaterialType) -> bool:
+    """允许的非事实文案：整句属于问候/建议/问题等，且不含硬性个人事实信号。
+
+    不再按材料类型整句放行；只要出现“我叫/曾在/任职/年龄”等硬性信号即视为事实断言，
+    交由证据校验判断，避免“您好，我曾在某公司任职三年”这类句子被豁免。
+    """
+    stripped = statement.strip()
+    if not stripped:
+        return True
+    if PERSONAL_CLAIM_PATTERN.search(stripped):
+        return False
+    return _is_clear_non_fact(stripped)
 
 
 def _validate_statement_for_field(
@@ -256,9 +307,12 @@ def _validate_statement_for_field(
     if resume_field not in VALID_PATHS:
         return True, False
     if evidence:
-        field_evidences = _field_evidence_values(resume, resume_field)
-        if not any(evidence in item for item in field_evidences):
-            return True, False
+        if resume_field in ("profile.skills", "profile.projects"):
+            if not _list_item_evidence_matches(resume, resume_field, statement, evidence):
+                return True, False
+        else:
+            if not any(evidence in item for item in _field_evidence_values(resume, resume_field)):
+                return True, False
         if not _statement_matches_path(statement, resume_field, resume, evidence):
             return True, False
         return False, False
@@ -290,9 +344,9 @@ def _has_unsupported_claim_patterns(statement: str, resume: ConfirmedResume) -> 
     return False
 
 
-def _placeholder_statements(parts: list[str]) -> list[str]:
+def _placeholder_statements(sections: list[str]) -> list[str]:
     found: list[str] = []
-    for part in parts:
+    for part in sections:
         for sentence in _split_sentences(part):
             clean = _strip_bullet(sentence)
             if PLACEHOLDER_PATTERN.match(clean) and clean not in found:
@@ -300,16 +354,29 @@ def _placeholder_statements(parts: list[str]) -> list[str]:
     return found
 
 
-def render_generation_content(parts: list[str], raw_facts: list[dict]) -> str:
-    blocks = [part.strip() for part in parts if isinstance(part, str) and part.strip()]
+def render_generation_content(
+    opening: list[str],
+    body: list[str],
+    closing: list[str],
+    raw_facts: list[dict],
+) -> str:
+    """按阅读顺序组装：开头文案 → 事实 → 正文文案 → 结尾文案。
+
+    事实位于结尾（落款/祝福语）之前，避免追加到落款之后。
+    """
+    blocks = [part.strip() for part in opening if isinstance(part, str) and part.strip()]
     existing = "\n".join(blocks)
     for fact in raw_facts:
         statement = str(fact.get("statement", "")).strip()
-        if not statement:
-            continue
-        if statement not in existing:
+        if statement and statement not in existing:
             blocks.append(statement)
             existing = "\n".join(blocks)
+    for part in body:
+        if isinstance(part, str) and part.strip():
+            blocks.append(part.strip())
+    for part in closing:
+        if isinstance(part, str) and part.strip():
+            blocks.append(part.strip())
     return "\n".join(blocks)
 
 
@@ -319,17 +386,19 @@ def validate_generated_facts(
     resume: ConfirmedResume,
     material_type: MaterialType,
     content: str | None = None,
+    opening: list[str] | None = None,
+    closing: list[str] | None = None,
 ) -> tuple[list[MaterialFact], list[MaterialFact]]:
-    """校验模型提供的事实候选，同时检查正文与列表一致性。"""
+    opening = opening or []
+    closing = closing or []
     if content is None:
-        content = render_generation_content(parts, raw_facts)
+        content = render_generation_content(opening, parts, closing, raw_facts)
     facts: list[MaterialFact] = []
     unsupported: list[MaterialFact] = []
 
-    # 普通文案中出现个人事实断言、但没有在 facts 中申报 → 作为无依据断言处理。
     declared_statements = [str(item.get("statement", "")).strip() for item in raw_facts]
     declared_text = "\n".join(declared_statements)
-    for part in parts:
+    for part in [*opening, *parts, *closing]:
         for sentence in _split_sentences(part):
             clean = _strip_bullet(sentence)
             if not clean or PLACEHOLDER_PATTERN.match(clean) or clean in declared_text:
@@ -339,8 +408,7 @@ def validate_generated_facts(
             if _contains_claim_signal(clean):
                 unsupported.append(MaterialFact(statement=clean, resume_field="", evidence=""))
 
-    # 正文中的占位符始终登记为占位符（即使模型把它放在 parts 中）。
-    for placeholder in _placeholder_statements(parts):
+    for placeholder in _placeholder_statements([*opening, *parts, *closing]):
         facts.append(MaterialFact(statement=placeholder, is_placeholder=True))
 
     seen_signatures: set[tuple[str, str, str, bool]] = set()
@@ -374,31 +442,29 @@ def validate_generated_facts(
                     )
                 continue
 
-        clauses = _split_clauses(statement)
-        if len(clauses) <= 1:
-            bad, user_supplied = _validate_statement_for_field(statement, resume_field, resume, evidence)
-            if bad or _has_unsupported_claim_patterns(statement, resume):
-                unsupported.append(MaterialFact(statement=statement, resume_field=resume_field, evidence=evidence))
-            else:
-                facts.append(
-                    MaterialFact(
-                        statement=statement,
-                        resume_field=resume_field,
-                        evidence="" if user_supplied else evidence,
-                        user_supplied=user_supplied,
-                    )
+        whole_bad, whole_user_supplied = _validate_statement_for_field(
+            statement, resume_field, resume, evidence
+        )
+        if not whole_bad and not _has_unsupported_claim_patterns(statement, resume):
+            facts.append(
+                MaterialFact(
+                    statement=statement,
+                    resume_field=resume_field,
+                    evidence="" if whole_user_supplied else evidence,
+                    user_supplied=whole_user_supplied,
                 )
+            )
             continue
 
-        all_clauses_supported = True
+        clauses = _split_clauses(statement)
         clause_results: list[tuple[str, bool]] = []
         for clause in clauses:
             bad, user_supplied = _validate_statement_for_field(clause, resume_field, resume, evidence)
             if bad or _has_unsupported_claim_patterns(clause, resume):
-                all_clauses_supported = False
+                clause_results = []
                 break
             clause_results.append((clause, user_supplied))
-        if not all_clauses_supported:
+        if not clause_results:
             unsupported.append(MaterialFact(statement=statement, resume_field=resume_field, evidence=evidence))
         else:
             for clause, user_supplied in clause_results:
@@ -451,16 +517,17 @@ def _changed_fragment_is_supported(fragment: str, resume: ConfirmedResume) -> li
                 continue
             evidences = _field_evidence_values(resume, path)
             matching_evidence = next((ev for ev in evidences if value in ev), "")
-            if matching_evidence and _statement_matches_path(fragment, path, resume, matching_evidence):
-                bound.append(
-                    MaterialFact(
-                        statement=fragment,
-                        resume_field=path,
-                        evidence=matching_evidence,
-                        user_supplied=False,
+            if matching_evidence and _list_item_evidence_matches(resume, path, fragment, matching_evidence):
+                if _statement_matches_path(fragment, path, resume, matching_evidence):
+                    bound.append(
+                        MaterialFact(
+                            statement=fragment,
+                            resume_field=path,
+                            evidence=matching_evidence,
+                            user_supplied=False,
+                        )
                     )
-                )
-                break
+                    break
             if path in resume.user_fields and _statement_matches_path(fragment, path, resume, ""):
                 bound.append(
                     MaterialFact(
@@ -474,6 +541,39 @@ def _changed_fragment_is_supported(fragment: str, resume: ConfirmedResume) -> li
     return bound
 
 
+def _segments(text: str) -> list[str]:
+    return [_strip_bullet(line) for line in text.splitlines() if line.strip()]
+
+
+def find_modified_fragments(old_content: str, new_content: str) -> list[str]:
+    old_units = _segments(old_content)
+    new_units = _segments(new_content)
+    fragments: list[str] = []
+    for unit in new_units:
+        if unit in old_units:
+            continue
+        remaining = unit
+        for old in sorted(old_units, key=len, reverse=True):
+            if old and old in remaining:
+                index = remaining.find(old)
+                before = remaining[:index].strip(" ，,；;\n\t")
+                after = remaining[index + len(old):].strip(" ，,；;\n\t")
+                if before:
+                    fragments.append(before)
+                if after:
+                    fragments.append(after)
+                remaining = ""
+                break
+        if remaining:
+            fragments.append(remaining.strip(" ，,；;\n\t"))
+    unique: list[str] = []
+    for fragment in fragments:
+        if not fragment or fragment in "\n".join(unique):
+            continue
+        unique.append(fragment)
+    return unique
+
+
 def revalidate_after_edit(
     record_content_old: str,
     record_content_new: str,
@@ -482,47 +582,31 @@ def revalidate_after_edit(
     resume: ConfirmedResume,
     material_type: MaterialType = MaterialType.COVER_LETTER,
 ) -> tuple[list[MaterialFact], list[MaterialFact], str]:
-    """对比新旧正文，保留完整未变化的断言判定，对新增/修改片段重新核验。"""
     new_content = record_content_new.strip()
     old_content = record_content_old.strip()
 
     new_facts: list[MaterialFact] = []
     new_unsupported: list[MaterialFact] = []
-    seen_old_fact_ids: set[int] = set()
 
     for old_fact in old_facts:
         if old_fact.statement in old_content and old_fact.statement in new_content:
             new_facts.append(old_fact.model_copy(deep=True))
-            seen_old_fact_ids.add(id(old_fact))
     for old_claim in old_unsupported:
         if old_claim.statement in old_content and old_claim.statement in new_content:
             new_unsupported.append(old_claim.model_copy(deep=True))
 
-    removed_statements = {fact.statement for fact in old_facts if fact.statement in old_content and fact.statement not in new_content}
-    removed_statements.update(
-        claim.statement for claim in old_unsupported if claim.statement in old_content and claim.statement not in new_content
-    )
-    kept_old = {
-        fact.statement
-        for fact in old_facts
-        if fact.statement in old_content and fact.statement in new_content
-    }
-    kept_old.update(
-        claim.statement
-        for claim in old_unsupported
-        if claim.statement in old_content and claim.statement in new_content
-    )
+    kept_old = {item.statement for item in new_facts} | {item.statement for item in new_unsupported}
 
-    old_segments = _segments(old_content)
-    new_segments = _segments(new_content)
-    for segment in new_segments:
-        if segment in old_segments:
+    for segment in _segments(new_content):
+        if segment in _segments(old_content):
             continue
-        if segment in kept_old or segment in removed_statements:
+        if segment in kept_old:
             continue
         if PLACEHOLDER_PATTERN.match(segment):
             if not any(fact.is_placeholder and fact.statement == segment for fact in new_facts):
                 new_facts.append(MaterialFact(statement=segment, is_placeholder=True))
+            continue
+        if re.match(r"^(?:尊敬的|您好|你好|亲爱的|此致|敬礼|顺祝|祝好|谢谢|感谢|期待|邮件主题|主题|口头版|文字版)", segment):
             continue
         if _is_protected_non_fact_sentence(segment, material_type):
             continue
@@ -535,21 +619,19 @@ def revalidate_after_edit(
             if segment not in {item.statement for item in new_unsupported}:
                 new_unsupported.append(MaterialFact(statement=segment, resume_field="", evidence=""))
 
-    # 处理在旧断言上追加/扩写的情况：拆分后的新片段若包含旧完整断言之外的剩余部分，
-    # 其剩余片段必须单独核验。
-    changed_fragments = find_modified_fragments(old_content, new_content)
-    for fragment in changed_fragments:
+    for fragment in find_modified_fragments(old_content, new_content):
         if fragment in kept_old or PLACEHOLDER_PATTERN.match(fragment):
             continue
-        # 如果新片段本身就是旧完整断言（未改动），跳过。
-        if fragment in old_segments:
+        if fragment in _segments(old_content):
             continue
         parts = _split_clauses(fragment) if len(_split_clauses(fragment)) > 1 else [fragment]
         for part in parts:
             part = part.strip().strip("，,；;。.!！？? ")
             if not part or part in kept_old:
                 continue
-            if part in {item.statement for item in new_facts} or part in {item.statement for item in new_unsupported}:
+            if part in {item.statement for item in new_facts} or part in {
+                item.statement for item in new_unsupported
+            }:
                 continue
             if PLACEHOLDER_PATTERN.match(part):
                 if not any(fact.is_placeholder and fact.statement == part for fact in new_facts):
@@ -593,40 +675,6 @@ def revalidate_after_edit(
         return result
 
     return dedupe_facts(new_facts), dedupe_claims(new_unsupported), new_content
-
-
-def _segments(text: str) -> list[str]:
-    return [_strip_bullet(line) for line in text.splitlines() if line.strip()]
-
-
-def find_modified_fragments(old_content: str, new_content: str) -> list[str]:
-    """对比新旧行，找出新增或修改的行中不是完整旧断言的剩余片段。"""
-    old_units = _segments(old_content)
-    new_units = _segments(new_content)
-    fragments: list[str] = []
-    for unit in new_units:
-        if unit in old_units:
-            continue
-        remaining = unit
-        for old in sorted(old_units, key=len, reverse=True):
-            if old and old in remaining:
-                index = remaining.find(old)
-                before = remaining[:index].strip(" ，,；;\n\t")
-                after = remaining[index + len(old):].strip(" ，,；;\n\t")
-                if before:
-                    fragments.append(before)
-                if after:
-                    fragments.append(after)
-                remaining = ""
-                break
-        if remaining:
-            fragments.append(remaining.strip(" ，,；;\n\t"))
-    unique: list[str] = []
-    for fragment in fragments:
-        if not fragment or fragment in "\n".join(unique):
-            continue
-        unique.append(fragment)
-    return unique
 
 
 __all__ = [

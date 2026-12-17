@@ -19,30 +19,41 @@
 
 `update_draft`：校验记录与内容 → 校验简历 `confirmed_at` 与草稿一致 → 对比新旧内容，保留完整未变化断言，对新增/修改片段重新核验 → 重建 `facts` / `unsupported_claims` → 确认失效、版本号增加；不调用模型。
 
-`confirm`：检查草稿存在、无 `unsupported_claims`、`acknowledged is True` → 生成深拷贝 `ConfirmedMaterial`，继承 `resume_confirmed_at` 与 `job_identity`；重复确认同一未修改草稿保持幂等。
+`confirm`：检查草稿存在、无未解决断言、`acknowledged is True` → 生成深拷贝 `ConfirmedMaterial`，继承 `resume_confirmed_at` 与 `job_identity`；重复确认同一未修改草稿保持幂等。
 
 ## 3. 事实校验与重新核验
 
 - 合法路径：`profile.name/school/major/grade/work_experience_years`、`profile.skills`、`profile.projects`、`preferences.target_roles/target_cities/availability`。
-- 证据非空：必须是对应字段/对应列表项证据的逐字子串；技能必须命中当前技能列表项，项目必须是当前项目列表中的项目并核对描述、技术栈、原文证据与附加经验/量化断言；有原文证据时来源标记为 `user_supplied=False`。
+- 证据非空：必须是对应字段/对应列表项证据的逐字子串。技能必须命中当前技能列表项，且证据必须来自该技能自身；项目必须命中当前项目，证据必须来自该项目自身，并核对项目描述/技术栈/原文证据与附加经验/量化断言；有原文证据时来源标记为 `user_supplied=False`。
 - 证据为空：路径必须在 `ConfirmedResume.user_fields`，且当前具体值必须出现在断言中；列表路径逐项核对当前列表值，已删除项不通过。
-- 复合断言按从句拆分，每个从句都必须有依据；仅命中一个技能名不能放行整句。启用常识性工作年限/量化成果/奖项模式检查，例如“三年 Java 商业开发经验”即使声称在技能字段中也会进入 `unsupported_claims`。
-- 正文与 facts 一致性：模型输出拆分为 `parts`（普通文案）与 `facts`（事实候选），正文由服务组装。普通文案中出现未申报的事实信号会进入 `unsupported_claims`；标注占位符但不是“【请补充：…】”的真实断言不获得豁免。占位符在正文中可见并标记 `is_placeholder=True`，不视为已确认个人事实。
-- 非事实内容：问候语、标题、连接语、求职意愿、面试问题、明确建议按材料类型/句式识别，不一律拦截。
+- 复合断言：整句可整体核对通过时保留整句；否则按从句拆分，每个从句都必须有依据，且每个列表项证据必须绑定到断言提到的具体项。仅命中一个技能名（或用 Python 的证据支撑 FastAPI 断言）不能放行整句。
+- 工作年限/量化成果/奖项模式检查：“三年 Java 商业开发经验”即使声称在技能字段中也会进入 `unsupported_claims`。
+- 正文与 facts 一致性：内部输出 `MaterialGenerationOutput` 分为 `opening`（开头）、`body`（正文普通文案）、`closing`（结尾落款）、`facts`（事实候选）。正文由服务按 opening → facts → body → closing 组装，事实位于落款之前，避免追加到落款之后；普通文案中出现未申报的事实信号进入 `unsupported_claims`；标了占位符但非“【请补充：…】”的真实断言不获得豁免。占位符在正文可见并标记 `is_placeholder=True`。
+- 非事实豁免收窄：仅整句属于问候/建议/问题/标题/求职意向等非事实文案时才允许；只要含“我叫/名字/年龄/曾在/任职/工作 N 年/曾获/毕业于”等硬性个人事实信号，即使开头是“您好”或含“建议”等词也不豁免，交由证据校验。
+- 确认防绕过：`MaterialRecord` 增加内部字段 `unsupported_statements`（服务维护的无依据断言语句列表，不写入快照）。`confirm` 会重新核对：仍存在 `draft.unsupported_claims`、`unsupported_statements` 中记录的无依据断言仍出现在正文、或正文含未声明来源的事实断言时，抛 `MaterialUnresolvedClaims`；仅清空 `unsupported_claims` 不能绕过。
 - `update_draft`：旧断言的完整句子在新正文中仍存在时保留原判定；新增、扩写、修改产生的片段重新核验，`unsupported_claims` 由本次结果重建。
 
 ## 4. 测试与验收
 
-- 模块测试：`uv run python -m unittest tests.test_materials tests.test_materials_live -v` → 51 项，50 通过，1 项真实模型测试默认跳过。
-- 全量回归：`uv run python -m unittest discover -s tests` → 399 项，393 通过，6 项跳过（含新增真实模型测试 1 项），无失败、无错误。
-- 真实模型验收：本地未找到 `.env` 的 `CHAT_*` 配置，`RUN_MATERIAL_LIVE_TESTS=1` 真实调用未执行；真实模型测试代码已提供，默认跳过。
+- 模块测试：`uv run python -m unittest tests.test_materials tests.test_materials_live -v` → 62 项，61 通过，1 项真实模型测试默认跳过。
+- 全量回归：`uv run python -m unittest discover -s tests` → 410 项，404 通过，6 项跳过（含新增真实模型测试 1 项），无失败、无错误。
+- 真实模型验收：本地未找到 `.env` 的 `CHAT_*` 配置，`RUN_MATERIAL_LIVE_TESTS=1` 真实调用未执行；真实模型测试代码已提供，默认跳过。真实模型测试在存在 `unsupported_claims` 时显式失败并列出断言，而不是跳过确认后报告成功。
+
+### 审核回归测试（ReviewRegressionTests）
+
+覆盖负责人 5 项审核问题：
+1. 清空 `unsupported_claims` 后确认仍被拦截（`MaterialUnresolvedClaims`）。
+2. 技能/项目断言与证据必须绑定同一列表项：“我掌握 FastAPI”引用“技能：Python”判无依据；项目借用其他项目证据同样判无依据；修改后错误引用未知技能判无依据。
+3. 含硬性个人事实信号的问候语/自我介绍不因非事实关键词豁免：“您好，我曾在某公司任职三年”“我叫王小明，今年24岁”进入 `unsupported_claims`。
+4. 正文拼装顺序：求职信事实位于落款之前；自我介绍口头版标题在前、事实居中、文字版标题与结尾在后，正文与 facts 一致。
+5. 真实模型闭环 helper 在存在 `unsupported_claims` 时显式抛 `AssertionError`（“闭环未完成”），合法输出时确认成功。
 
 ## 5. 已知限制
 
 - 程序校验只能依据字符/规则，不能识别所有语义偷换（如“了解”改成“精通”、伪造恰好存在的证据、遗漏事实）；仍需用户逐条核对确认。
-- 事实/非事实分类采用简单关键词与句式规则，可能误拦正常文案或漏过未含关键词的陈述。
+- 非事实分类采用简单关键词与句式规则，可能误拦正常文案或漏过未含关键词的陈述。
 - 复合断言拆分基于标点和连接词，复杂改写可能无法完整识别。
-- 简历版本绑定严格按契约使用 `confirmed_at`，未引入指纹或防篡改框架。
+- 确认防绕过依赖服务维护的 `unsupported_statements`；直接构造并篡改记录后调用 `confirm` 的场景由 `confirm` 重新核对当前正文和未带来源的事实断言覆盖，未引入指纹或防篡改框架。
 
 ## 6. 扩展第七种材料
 

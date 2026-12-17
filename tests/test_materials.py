@@ -122,9 +122,18 @@ class NoModelForEdit:
         raise AssertionError("update_draft/confirm 不应调用模型")
 
 
-def output_with(parts=None, facts=None) -> MaterialGenerationOutput:
+def output_with(
+    parts=None,
+    facts=None,
+    *,
+    opening=None,
+    closing=None,
+) -> MaterialGenerationOutput:
+    """构造结构化输出：parts 默认映射到 body；需要分段时可显式提供 opening/closing。"""
     return MaterialGenerationOutput(
-        parts=list(parts or []),
+        opening=list(opening or []),
+        body=list(parts or []),
+        closing=list(closing or []),
         facts=[
             GeneratedMaterialFact(
                 statement=fact["statement"],
@@ -144,8 +153,10 @@ def generate(
     material_type=MaterialType.COVER_LETTER,
     resume=None,
     job=None,
+    opening=None,
+    closing=None,
 ):
-    model = FakeMaterialModel(result=output_with(parts, facts))
+    model = FakeMaterialModel(result=output_with(parts, facts, opening=opening, closing=closing))
     service = MaterialService(model=model)
     record = service.generate(
         resume or make_resume(),
@@ -820,5 +831,182 @@ class MaterialTypeExpansionTests(unittest.TestCase):
         self.assertEqual(record.draft.unsupported_claims, [])
 
 
+class ReviewRegressionTests(unittest.TestCase):
+    """负责人代码审核问题的独立回归测试（修复前应失败）。"""
+
+    def test_confirm_rechecks_cleared_unsupported_claims(self):
+        service, record = generate(
+            parts=["我拥有十年 Java 商业开发经验。"],
+            facts=[],
+        )
+        self.assertTrue(record.draft.unsupported_claims)
+        tampered = record.model_copy(
+            deep=True, update={"draft": record.draft.model_copy(deep=True, update={"unsupported_claims": []})}
+        )
+        with self.assertRaises(MaterialUnresolvedClaims):
+            service.confirm(tampered, acknowledged=True)
+
+    def test_project_claim_borrowing_other_project_evidence_rejected(self):
+        resume = make_resume()
+        extra_project = ProjectExperience(
+            name="课程设计管理系统",
+            description="使用 Django 开发管理后台",
+            tech_stack=["Django"],
+            evidence="项目：课程设计管理系统，使用 Django 开发管理后台。",
+        )
+        profile = resume.profile.model_copy(
+            update={"projects": [*resume.profile.projects, extra_project]}
+        )
+        resume = resume.model_copy(update={"profile": profile})
+        model = FakeMaterialModel(
+            result=output_with(
+                parts=[],
+                facts=[
+                    {
+                        "statement": "我参与校园二手交易平台项目。",
+                        "resume_field": "profile.projects",
+                        "evidence": "项目：课程设计管理系统，使用 Django 开发管理后台。",
+                    }
+                ],
+            )
+        )
+        record = MaterialService(model=model).generate(resume, make_job(), MaterialType.COVER_LETTER, consented=True)
+        self.assertEqual(record.draft.facts, [])
+        self.assertTrue(record.draft.unsupported_claims)
+
+    def test_edit_invalid_cross_item_evidence_is_rejected(self):
+        service, record = generate(
+            parts=[],
+            facts=[
+                {
+                    "statement": "我掌握 Python。",
+                    "resume_field": "profile.skills",
+                    "evidence": "技能：Python",
+                }
+            ],
+        )
+        edited = service.update_draft(
+            record,
+            "我掌握 Python。\n我掌握 Rust。",
+            resume=make_resume(),
+        )
+        self.assertTrue(any("Rust" in item.statement for item in edited.draft.unsupported_claims))
+
+    def test_fastapi_claim_with_python_evidence_rejected(self):
+        _, record = generate(
+            parts=["我掌握 FastAPI。"],
+            facts=[
+                {
+                    "statement": "我掌握 FastAPI。",
+                    "resume_field": "profile.skills",
+                    "evidence": "技能：Python",
+                }
+            ],
+        )
+        self.assertTrue(record.draft.unsupported_claims)
+        self.assertEqual(record.draft.facts, [])
+
+    def test_fastapi_claim_with_python_evidence_not_user_supplied(self):
+        resume = make_resume(user_fields={"profile.skills"})
+        model = FakeMaterialModel(
+            result=output_with(
+                parts=[],
+                facts=[
+                    {
+                        "statement": "我掌握 FastAPI。",
+                        "resume_field": "profile.skills",
+                        "evidence": "技能：Python",
+                    }
+                ],
+            )
+        )
+        record = MaterialService(model=model).generate(resume, make_job(), MaterialType.COVER_LETTER, consented=True)
+        self.assertEqual(record.draft.facts, [])
+        self.assertTrue(record.draft.unsupported_claims)
+
+    def test_greeting_with_false_employment_claim_rejected(self):
+        _, record = generate(
+            parts=["您好，我曾在某公司任职三年。"],
+            facts=[],
+            material_type=MaterialType.COVER_LETTER,
+        )
+        self.assertTrue(record.draft.unsupported_claims)
+
+    def test_self_introduction_name_and_age_claim_rejected(self):
+        _, record = generate(
+            parts=["我叫王小明，今年24岁。"],
+            facts=[],
+            material_type=MaterialType.COVER_LETTER,
+        )
+        self.assertTrue(record.draft.unsupported_claims)
+
+    def test_cover_letter_facts_stay_before_signature(self):
+        _, record = generate(
+            opening=["尊敬的招聘负责人：", "您好！"],
+            parts=["我非常希望加入贵公司。"],
+            closing=["此致", "敬礼"],
+            facts=[
+                {
+                    "statement": "我掌握 Python。",
+                    "resume_field": "profile.skills",
+                    "evidence": "技能：Python",
+                }
+            ],
+        )
+        content = record.draft.content
+        body_index = content.find("我掌握 Python。")
+        closing_index = content.find("此致")
+        self.assertNotEqual(body_index, -1)
+        self.assertNotEqual(closing_index, -1)
+        self.assertLess(body_index, closing_index)
+
+    def test_live_loop_helper_fails_when_unsupported_claim_exists(self):
+        from tests.test_materials_live import run_closed_loop
+
+        model = FakeMaterialModel(result=output_with(parts=["我拥有十年 Java 商业开发经验。"], facts=[]))
+        with self.assertRaises(AssertionError) as error:
+            run_closed_loop(MaterialService(model=model))
+        self.assertIn("闭环未完成", str(error.exception))
+        self.assertEqual(len(model.calls), 1)
+
+    def test_live_loop_helper_succeeds_with_valid_output(self):
+        from tests.test_materials_live import run_closed_loop
+
+        model = FakeMaterialModel(
+            result=output_with(
+                opening=["尊敬的招聘负责人："],
+                parts=["您好！"],
+                closing=["此致"],
+                facts=[
+                    {
+                        "statement": "我掌握 Python。",
+                        "resume_field": "profile.skills",
+                        "evidence": "技能：Python",
+                    }
+                ],
+            )
+        )
+        run_closed_loop(MaterialService(model=model))
+        self.assertEqual(len(model.calls), 1)
+
+    def test_self_intro_facts_stay_before_closing_and_content_consistent(self):
+        _, record = generate(
+            opening=["口头版（约1分钟）："],
+            parts=["文字版："],
+            closing=["谢谢！"],
+            facts=[
+                {
+                    "statement": "我是青禾理工大学计算机科学与技术专业的大三学生。",
+                    "resume_field": "profile.school",
+                    "evidence": "教育背景：青禾理工大学 计算机科学与技术",
+                }
+            ],
+            material_type=MaterialType.SELF_INTRO,
+        )
+        content = record.draft.content
+        self.assertEqual(content.splitlines()[0], "口头版（约1分钟）：")
+        self.assertLess(content.find("我是青禾理工大学"), content.find("文字版："))
+        self.assertLess(content.find("文字版："), content.find("谢谢！"))
+        self.assertTrue(all(fact.statement in content for fact in record.draft.facts))
 if __name__ == "__main__":
     unittest.main()

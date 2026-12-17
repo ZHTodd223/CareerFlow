@@ -87,7 +87,12 @@ class ConfirmedMaterial(BaseModel):
 
 
 class MaterialRecord(BaseModel):
-    """一次材料生成的完整工作区。"""
+    """一次材料生成的完整工作区。
+
+    unsupported_statements 是服务在生成/修改时根据完整简历核验出的无依据断言
+    （statement 列表），只由服务维护；确认时据此重新核对当前正文，防止调用方清空
+    draft.unsupported_claims 后绕过确认门。它不是公共契约字段，不会写入快照。
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -96,6 +101,7 @@ class MaterialRecord(BaseModel):
     draft: MaterialDraft | None = None
     confirmed: ConfirmedMaterial | None = None
     revision: int = Field(default=0, ge=0)
+    unsupported_statements: list[str] = Field(default_factory=list)
 
 
 class MaterialError(ValueError):
@@ -145,19 +151,29 @@ class GeneratedMaterialFact(BaseModel):
 class MaterialGenerationOutput(BaseModel):
     """模型一次结构化输出的完整内容。
 
-    parts 用于区分普通文案与非事实内容（标题、问候语、连接语、建议、问题等）；
-    事实断言必须放在 facts 中，正文由服务按固定顺序组装，避免模型遗漏或隐藏断言。
+    正文由 opening / body / closing 三段按阅读顺序组装：
+    - opening：标题、称呼、问候语等开头文案；
+    - body：正文中的普通文案（建议、面试问题、连接语），以及按顺序排列的事实；
+    - closing：落款、结尾、祝福语。
     """
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    parts: list[str] = Field(
+    opening: list[str] = Field(
         default_factory=list,
-        description="非事实的普通文案段落：标题、问候语、连接语、建议、面试问题等",
+        description="开头普通文案：标题、称呼、问候语等",
+    )
+    body: list[str] = Field(
+        default_factory=list,
+        description="正文普通文案：建议、面试问题、连接语、章节标题等（不要放个人事实断言）",
+    )
+    closing: list[str] = Field(
+        default_factory=list,
+        description="结尾普通文案：落款、祝福语、致谢等",
     )
     facts: list[GeneratedMaterialFact] = Field(
         default_factory=list,
-        description="材料中关于用户的事实断言候选；每条都必须能由简历证据或用户补充确认支撑",
+        description="正文中关于用户的事实断言候选；按阅读顺序排列，每条都必须能由简历证据或用户补充确认支撑",
     )
 
 
