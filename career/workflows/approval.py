@@ -1,0 +1,147 @@
+"""审批工作流的调用入口。
+
+应用层（Streamlit 页面、FastAPI 路由、命令行演示）只跟这个类打交道，不直接操作
+图的内部状态。三类操作：
+
+- ``start(task_id)`` —— 启动一个任务，走到 ``interrupt()`` 就停下，返回待确认信息。
+- ``decide(task_id, ApprovalDecision.APPROVED)`` —— 用原 thread_id 恢复，返回结果。
+- ``inspect(task_id)`` —— 只看当前状态，不推进图。
+
+**用户决定只能来自应用层**：``decide`` 的 ``decision`` 参数是 ``ApprovalDecision``
+枚举，调用方必须真的收到用户的点击才能传 ``APPROVED``。工作流里没有任何"默认批准"
+或"模型说可以就批准"的路径；``_normalize_decision`` 还会把任何非 ``"approved"``
+的值（包括 ``True`` 与 dict）收敛成拒绝。
+
+**thread_id 不等于聊天会话 ID**：一个审批任务一个 thread_id，由调用方按任务生成。
+本类不提供"用会话 ID 当 thread_id"的便捷方法，就是为了避免这种混用。
+"""
+from langgraph.types import Command
+
+from career.workflows.graph import build_approval_graph
+from career.workflows.nodes import ApprovalNodes, WorkflowStores
+from career.workflows.state import (
+    ApprovalDecision,
+    ApprovalRequest,
+    RunStage,
+    SimulatedReceipt,
+    WorkflowOutcome,
+    WorkflowRun,
+)
+
+
+class ApprovalWorkflow:
+    """一条审批工作流的门面。
+
+    ``checkpointer`` 省略时用内存实现；本阶段不引入 SQLite 持久化，跨进程恢复
+    留给后续阶段。
+    """
+
+    def __init__(self, stores: WorkflowStores, *, checkpointer=None, clock=None):
+        kwargs = {} if clock is None else {"clock": clock}
+        self._nodes = ApprovalNodes(stores, **kwargs)
+        self._stores = stores
+        self._graph = build_approval_graph(self._nodes, checkpointer=checkpointer)
+
+    # ---- 配置 ----------------------------------------------------------
+
+    @staticmethod
+    def thread_config(task_id: str) -> dict:
+        """把任务 ID 变成 LangGraph 的 thread 配置。
+
+        集中在这里，是为了让"一个任务一个 thread"这条约束只有一个实现点；
+        调用方不需要知道 ``configurable.thread_id`` 这种细节。
+        """
+        return {"configurable": {"thread_id": task_id}}
+
+    # ---- 启动 ----------------------------------------------------------
+
+    def start(self, task_id: str) -> WorkflowRun:
+        """启动任务，走到等待审批或直接结束。
+
+        重复调用同一个 ``task_id`` 是幂等的：图会从已有检查点继续/重放，
+        不会产生第二条回执（``execute`` 按 task_id 覆盖写）。
+        """
+        config = self.thread_config(task_id)
+        self._graph.invoke({"task_id": task_id}, config=config)
+        return self.inspect(task_id)
+
+    # ---- 恢复 ----------------------------------------------------------
+
+    def decide(self, task_id: str, decision: ApprovalDecision) -> WorkflowRun:
+        """把用户的真实决定送回图里，推进到结束。
+
+        传 ``Command(resume=decision.value)``：只送字符串值，不送布尔或 dict，
+        这样图里只需要一套判定逻辑。
+
+        参数必须是 ``ApprovalDecision`` 枚举成员。传裸字符串或布尔会在这里被拒绝，
+        而不是让 LangGraph 在内部因为非法 resume 值抛一个难以理解的错误 ——
+        授权入口的输入类型应该由我们自己的代码把关。
+        """
+        if not isinstance(decision, ApprovalDecision):
+            raise ValueError(
+                "decision 必须是 ApprovalDecision 枚举成员"
+                "（ApprovalDecision.APPROVED 或 ApprovalDecision.REJECTED）。"
+            )
+        config = self.thread_config(task_id)
+        self._graph.invoke(Command(resume=decision.value), config=config)
+        return self.inspect(task_id)
+
+    # ---- 只读 ----------------------------------------------------------
+
+    def inspect(self, task_id: str) -> WorkflowRun:
+        """读当前状态，不推进图。
+
+        结局的判定顺序有讲究：先看有没有待确认（``interrupts``），再看回执，
+        最后才用 ``validation_error`` / ``decision`` 判断拒绝或失效。这样"仍在等待"
+        永远不会被误报成"已拒绝"。
+        """
+        config = self.thread_config(task_id)
+        snapshot = self._graph.get_state(config)
+        values = snapshot.values or {}
+
+        if not values:
+            return WorkflowRun(task_id=task_id, stage=RunStage.NOT_STARTED)
+
+        if snapshot.interrupts:
+            request = _read_request(snapshot.interrupts[0].value)
+            return WorkflowRun(
+                task_id=task_id,
+                stage=RunStage.AWAITING_APPROVAL,
+                outcome=WorkflowOutcome.AWAITING_APPROVAL,
+                request=request,
+            )
+
+        receipt = self._stores.receipts.get(task_id)
+        if receipt is not None:
+            return WorkflowRun(
+                task_id=task_id,
+                stage=RunStage.FINISHED,
+                outcome=WorkflowOutcome.EXECUTED,
+                receipt=receipt,
+            )
+
+        invalid_reason = values.get("validation_error", "")
+        if invalid_reason:
+            return WorkflowRun(
+                task_id=task_id,
+                stage=RunStage.FINISHED,
+                outcome=WorkflowOutcome.INVALID,
+                invalid_reason=invalid_reason,
+            )
+
+        return WorkflowRun(
+            task_id=task_id,
+            stage=RunStage.FINISHED,
+            outcome=WorkflowOutcome.REJECTED,
+        )
+
+
+def _read_request(raw) -> ApprovalRequest:
+    """把 ``interrupt()`` 的载荷还原成 ``ApprovalRequest``。
+
+    载荷本来就是 ``ApprovalRequest.model_dump()``，这里只是反向还原，让调用方拿到
+    有类型的对象而不是裸 dict。
+    """
+    if isinstance(raw, ApprovalRequest):
+        return raw
+    return ApprovalRequest(**raw)
