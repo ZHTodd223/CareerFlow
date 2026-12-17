@@ -2,7 +2,8 @@
 
 设计原则：
 - 不调用模型，不信任调用方传入的 facts / unsupported_claims，全部由本模块重建；
-- 只使用简单、可解释的规则，判定从严：无法确定来源的句子进入无依据断言；
+- 只使用简单、可解释的规则：有证据时核对证据、字段/列表项是否对应；
+  普通文案只拦截明显的个人事实断言（虚假经历、年限、姓名年龄等）；
 - 程序校验不能识别所有语义偷换（如把“了解 Java”改写成“精通 Java”），
   最终仍需用户核对。
 """
@@ -35,6 +36,9 @@ LIST_PATHS: tuple[str, ...] = (
 PREFERENCE_SCALAR_PATH = "preferences.availability"
 VALID_PATHS: frozenset[str] = frozenset({*SCALAR_PATHS, *LIST_PATHS, PREFERENCE_SCALAR_PATH})
 
+# 合法索引路径，例如 profile.projects[0]、profile.skills[1]；索引必须落在当前列表范围内。
+INDEXED_PATH_PATTERN = re.compile(r"^([A-Za-z0-9_.]+)\[(\d+)\]$")
+
 NUMERALS = "零一二两三四五六七八九十百千万"
 WORK_EXPERIENCE_PATTERN = re.compile(
     rf"(?:\d+|[{NUMERALS}])\s*(?:年|个月)(?:以上|多)?(?:的)?[^，,。！？!?；;]{{0,12}}"
@@ -47,7 +51,7 @@ QUANTIFY_PATTERN = re.compile(
     r"|\b\d+\s*\+"
 )
 AWARD_SIGNAL_PATTERN = re.compile(r"获奖|奖项|荣誉|证书|认证|专利|论文|资格")
-# 整句必须核验的硬性个人事实信号：出现任一信号时，问候语/建议等非事实豁免全部失效。
+# 硬性个人事实信号：出现在普通文案中也必须核验；出现时不享受非事实豁免。
 PERSONAL_CLAIM_PATTERN = re.compile(
     r"我叫|名字?是|本人|今年\s*\d+\s*岁|\d+\s*岁|年龄"
     r"|曾在|任职|就职|任职于|曾获得|获得过|曾获|荣获"
@@ -65,15 +69,81 @@ CLAIM_SIGNAL_PATTERN = re.compile(
     r"就读|毕业|学历|本科|硕士|博士|大学|学院|专业|年级|"
     r"我叫|名字|本人|岁|年龄|曾"
 )
-COMPOUND_CLAUSE_SPLITTER = re.compile(r"[，,；;]|(?:并且|而且|同时|以及|并|且)")
-PROJECT_CONNECTOR_PATTERN = re.compile(
-    r"我曾|我们|我|参与|负责|使用|开发|完成|加入|项目|曾经|通过|进行|作为|以及|并且|该"
+# 普通文案中出现这些硬性个人事实信号才判为未声明的事实断言；
+# 普通连接语中的“技能、项目、实习、开发”等关键词不在此列。
+TEXT_CLAIM_PATTERN = re.compile(
+    r"我叫|名字?是|本人|年龄|\d+\s*岁|今年\s*\d+\s*岁"
+    r"|曾在|任职|就职|曾获得|获得过|曾获|荣获|曾经|曾负责|曾参与|曾任|曾担任"
+    r"|工作\s*\d+\s*(?:年|个月)|实习\s*\d+|工作经验|实习经历|工作经历|项目经验|开发经验|商业经验"
+    r"|毕业于|就读于|主修|掌握|熟悉|精通|擅长|熟练|具备.{0,6}(?:技能|能力)"
+    r"|参与过.{0,30}(?:项目|公司|企业)"
 )
-PUNCTUATION_CHARS = set("，,。．.!？!?;；:：、\"'“”‘’()（）[]【】\n\t ")
-
-
+COMPOUND_CLAUSE_SPLITTER = re.compile(r"[，,；;]|(?:并且|而且|同时|以及|并|且)")
 def _strip_bullet(line: str) -> str:
     return BULLET_PREFIX_PATTERN.sub("", line.strip()).strip()
+
+
+def _parse_indexed_path(resume: ConfirmedResume, resume_field: str) -> tuple[str, int] | None:
+    """解析列表索引路径；返回 (列表字段路径, 索引)，越界或非法返回 None。"""
+    match = INDEXED_PATH_PATTERN.match(resume_field)
+    if not match:
+        return None
+    base = match.group(1)
+    if base not in LIST_PATHS:
+        return None
+    index = int(match.group(2))
+    if base == "profile.skills":
+        length = len(resume.profile.skills)
+    elif base == "profile.projects":
+        length = len(resume.profile.projects)
+    elif base == "preferences.target_roles":
+        length = len(resume.preferences.target_roles)
+    elif base == "preferences.target_cities":
+        length = len(resume.preferences.target_cities)
+    else:
+        return None
+    if index < 0 or index >= length:
+        return None
+    return base, index
+
+
+def _resolve_path(resume: ConfirmedResume, resume_field: str) -> tuple[str, int | None] | None:
+    """归一化路径：普通路径返回 (路径, None)，合法索引路径返回 (列表路径, 索引)。"""
+    if resume_field in VALID_PATHS:
+        return resume_field, None
+    parsed = _parse_indexed_path(resume, resume_field)
+    if parsed is None:
+        return None
+    return parsed
+
+
+def _list_item_evidence_at(resume: ConfirmedResume, list_path: str, index: int) -> list[str]:
+    if list_path == "profile.skills":
+        items = resume.profile.skills
+    elif list_path == "profile.projects":
+        items = resume.profile.projects
+    else:
+        return []
+    if index < 0 or index >= len(items):
+        return []
+    evidence = items[index].evidence.strip()
+    return [evidence] if evidence else []
+
+
+def _list_item_value_at(resume: ConfirmedResume, list_path: str, index: int) -> list[str]:
+    if list_path == "profile.skills":
+        name = resume.profile.skills[index].name.strip()
+        return [name] if name else []
+    if list_path == "profile.projects":
+        name = resume.profile.projects[index].name.strip()
+        return [name] if name else []
+    if list_path == "preferences.target_roles":
+        value = resume.preferences.target_roles[index].strip()
+        return [value] if value else []
+    if list_path == "preferences.target_cities":
+        value = resume.preferences.target_cities[index].strip()
+        return [value] if value else []
+    return []
 
 
 def _all_evidence_texts(resume: ConfirmedResume) -> list[str]:
@@ -125,36 +195,48 @@ def _all_resume_values(resume: ConfirmedResume) -> list[str]:
 
 
 def _field_evidence_values(resume: ConfirmedResume, resume_field: str) -> list[str]:
-    if resume_field in SCALAR_PATHS:
-        fact: EvidenceFact = getattr(resume.profile, SCALAR_PATHS[resume_field])
+    resolved = _resolve_path(resume, resume_field)
+    if resolved is None:
+        return []
+    field, index = resolved
+    if index is not None:
+        return _list_item_evidence_at(resume, field, index)
+    if field in SCALAR_PATHS:
+        fact: EvidenceFact = getattr(resume.profile, SCALAR_PATHS[field])
         evidence = fact.evidence.strip()
         return [evidence] if evidence else []
-    if resume_field == "profile.skills":
+    if field == "profile.skills":
         return [skill.evidence.strip() for skill in resume.profile.skills if skill.evidence.strip()]
-    if resume_field == "profile.projects":
+    if field == "profile.projects":
         return [project.evidence.strip() for project in resume.profile.projects if project.evidence.strip()]
-    if resume_field in ("preferences.target_roles", "preferences.target_cities"):
-        evidence = resume.preferences.evidence.get(resume_field.split(".")[1], "").strip()
+    if field in ("preferences.target_roles", "preferences.target_cities"):
+        evidence = resume.preferences.evidence.get(field.split(".")[1], "").strip()
         return [evidence] if evidence else []
-    if resume_field == PREFERENCE_SCALAR_PATH:
+    if field == PREFERENCE_SCALAR_PATH:
         evidence = resume.preferences.evidence.get("availability", "").strip()
         return [evidence] if evidence else []
     return []
 
 
 def _field_values(resume: ConfirmedResume, resume_field: str) -> list[str]:
-    if resume_field in SCALAR_PATHS:
-        value = str(getattr(resume.profile, SCALAR_PATHS[resume_field]).value).strip()
+    resolved = _resolve_path(resume, resume_field)
+    if resolved is None:
+        return []
+    field, index = resolved
+    if index is not None:
+        return _list_item_value_at(resume, field, index)
+    if field in SCALAR_PATHS:
+        value = str(getattr(resume.profile, SCALAR_PATHS[field]).value).strip()
         return [value] if value else []
-    if resume_field == "profile.skills":
+    if field == "profile.skills":
         return [skill.name.strip() for skill in resume.profile.skills if skill.name.strip()]
-    if resume_field == "profile.projects":
+    if field == "profile.projects":
         return [project.name.strip() for project in resume.profile.projects if project.name.strip()]
-    if resume_field == "preferences.target_roles":
+    if field == "preferences.target_roles":
         return [value.strip() for value in resume.preferences.target_roles if value.strip()]
-    if resume_field == "preferences.target_cities":
+    if field == "preferences.target_cities":
         return [value.strip() for value in resume.preferences.target_cities if value.strip()]
-    if resume_field == PREFERENCE_SCALAR_PATH:
+    if field == PREFERENCE_SCALAR_PATH:
         value = resume.preferences.availability.strip()
         return [value] if value else []
     return []
@@ -162,12 +244,18 @@ def _field_values(resume: ConfirmedResume, resume_field: str) -> list[str]:
 
 def _list_item_evidence_matches(resume: ConfirmedResume, resume_field: str, statement: str, evidence: str) -> bool:
     """技能/项目证据必须绑定到断言中提到的具体列表项，禁止跨项引用。"""
-    if resume_field == "profile.skills":
+    resolved = _resolve_path(resume, resume_field)
+    if resolved is None:
+        return False
+    field, index = resolved
+    if index is not None:
+        return any(evidence in item for item in _field_evidence_values(resume, resume_field))
+    if field == "profile.skills":
         mentioned = [
             skill for skill in resume.profile.skills if skill.name.strip() and skill.name.strip() in statement
         ]
         return any(skill.evidence.strip() and evidence in skill.evidence.strip() for skill in mentioned)
-    if resume_field == "profile.projects":
+    if field == "profile.projects":
         mentioned = [
             project
             for project in resume.profile.projects
@@ -177,8 +265,6 @@ def _list_item_evidence_matches(resume: ConfirmedResume, resume_field: str, stat
             return any(
                 project.evidence.strip() and evidence in project.evidence.strip() for project in mentioned
             )
-        # 断言只描述项目细节未重复项目名时，证据必须在某个项目证据中出现，
-        # 但该项目的名称/描述/技术栈必须与断言语义一致（由 path matcher 进一步检查）。
         return any(
             project.evidence.strip() and evidence in project.evidence.strip()
             for project in resume.profile.projects
@@ -186,52 +272,43 @@ def _list_item_evidence_matches(resume: ConfirmedResume, resume_field: str, stat
     return any(evidence in item for item in _field_evidence_values(resume, resume_field))
 
 
-def _project_fragments(statement: str) -> list[str]:
-    parts = re.split(r"[，,；;。.!！？?]|并且|而且|同时", statement)
-    return [part.strip() for part in parts if part.strip()]
+def _project_sentence_matches(
+    statement: str,
+    resume: ConfirmedResume,
+    evidence: str,
+    project=None,
+) -> bool:
+    """项目断言：必须命中当前项目（或索引指定项目），证据须属于该项目原文。
 
-
-def _project_sentence_matches(statement: str, resume: ConfirmedResume, evidence: str) -> bool:
-    """项目断言：必须与当前项目及该项目的原文证据一致。"""
-    projects = list(resume.profile.projects)
+    允许正常中文表述（如“参与过”“负责过”）；只拦截项目原文中不存在的新增技术、
+    量化成果或经历断言。
+    """
+    projects = [project] if project is not None else list(resume.profile.projects)
     if not projects:
         return False
-    mentioned = [
-        project for project in projects if project.name.strip() and project.name.strip() in statement
-    ]
+    mentioned = [item for item in projects if item.name.strip() and item.name.strip() in statement]
     if not mentioned:
         return False
     project_texts: list[str] = []
-    for project in mentioned:
+    for item in mentioned:
         project_texts.extend(
-            item.strip()
-            for item in [project.name, project.description, project.evidence, *project.tech_stack]
-            if item.strip()
+            text.strip()
+            for text in [item.name, item.description, item.evidence, *item.tech_stack]
+            if text.strip()
         )
     known_text = " ".join(project_texts)
-    if evidence and not any(evidence in item for item in project_texts):
-        return False
-    residual = statement
-    found_known = False
-    for item in sorted(project_texts, key=len, reverse=True):
-        if item and item in residual:
-            residual = residual.replace(item, " ")
-            found_known = True
-    if not found_known:
+    if evidence and not any(evidence in text for text in project_texts):
         return False
     for token in re.findall(r"[A-Za-z][A-Za-z0-9+#.]+", statement):
         if token not in known_text:
             return False
-    if WORK_EXPERIENCE_PATTERN.search(residual) and not WORK_EXPERIENCE_PATTERN.search(known_text):
+    if WORK_EXPERIENCE_PATTERN.search(statement) and not WORK_EXPERIENCE_PATTERN.search(known_text):
         return False
-    if QUANTIFY_PATTERN.search(residual) and not QUANTIFY_PATTERN.search(known_text):
+    if QUANTIFY_PATTERN.search(statement) and not QUANTIFY_PATTERN.search(known_text):
         return False
-    if AWARD_SIGNAL_PATTERN.search(residual) and not AWARD_SIGNAL_PATTERN.search(known_text):
+    if AWARD_SIGNAL_PATTERN.search(statement) and not AWARD_SIGNAL_PATTERN.search(known_text):
         return False
-    residual = PROJECT_CONNECTOR_PATTERN.sub(" ", residual)
-    residual = "".join(ch for ch in residual if ch not in PUNCTUATION_CHARS and not ch.isspace())
-    residual = re.sub(r"[的了在有与和为是中对于等]", "", residual)
-    return residual == ""
+    return True
 
 
 def _statement_matches_path(
@@ -240,12 +317,22 @@ def _statement_matches_path(
     resume: ConfirmedResume,
     evidence: str,
 ) -> bool:
-    if resume_field in SCALAR_PATHS or resume_field == PREFERENCE_SCALAR_PATH:
+    resolved = _resolve_path(resume, resume_field)
+    if resolved is None:
+        return False
+    field, index = resolved
+
+    if field in SCALAR_PATHS or field == PREFERENCE_SCALAR_PATH:
         return any(value in statement for value in _field_values(resume, resume_field))
 
-    if resume_field == "profile.skills":
+    if field == "profile.skills":
         skill_names = [skill.name.strip() for skill in resume.profile.skills if skill.name.strip()]
         mentioned = [name for name in skill_names if name in statement]
+        if index is not None:
+            item_values = _field_values(resume, resume_field)
+            if not any(value in statement for value in item_values):
+                return False
+            mentioned = item_values
         if not mentioned:
             return False
         joined = evidence + " " + " ".join(_all_evidence_texts(resume))
@@ -257,10 +344,15 @@ def _statement_matches_path(
             return False
         return True
 
-    if resume_field == "profile.projects":
+    if field == "profile.projects":
+        if index is not None:
+            item_values = _field_values(resume, resume_field)
+            if not any(value in statement for value in item_values):
+                return False
+            return _project_sentence_matches(statement, resume, evidence, resume.profile.projects[index])
         return _project_sentence_matches(statement, resume, evidence)
 
-    if resume_field in ("preferences.target_roles", "preferences.target_cities"):
+    if field in ("preferences.target_roles", "preferences.target_cities"):
         return any(value in statement for value in _field_values(resume, resume_field))
 
     return False
@@ -285,11 +377,7 @@ def _is_clear_non_fact(statement: str) -> bool:
 
 
 def _is_protected_non_fact_sentence(statement: str, material_type: MaterialType) -> bool:
-    """允许的非事实文案：整句属于问候/建议/问题等，且不含硬性个人事实信号。
-
-    不再按材料类型整句放行；只要出现“我叫/曾在/任职/年龄”等硬性信号即视为事实断言，
-    交由证据校验判断，避免“您好，我曾在某公司任职三年”这类句子被豁免。
-    """
+    """允许的非事实文案：整句属于问候/建议/问题/求职意向等，且不含硬性个人事实信号。"""
     stripped = statement.strip()
     if not stripped:
         return True
@@ -304,10 +392,12 @@ def _validate_statement_for_field(
     resume: ConfirmedResume,
     evidence: str,
 ) -> tuple[bool, bool]:
-    if resume_field not in VALID_PATHS:
+    resolved = _resolve_path(resume, resume_field)
+    if resolved is None:
         return True, False
+    field, _index = resolved
     if evidence:
-        if resume_field in ("profile.skills", "profile.projects"):
+        if field in ("profile.skills", "profile.projects"):
             if not _list_item_evidence_matches(resume, resume_field, statement, evidence):
                 return True, False
         else:
@@ -316,7 +406,7 @@ def _validate_statement_for_field(
         if not _statement_matches_path(statement, resume_field, resume, evidence):
             return True, False
         return False, False
-    if resume_field not in resume.user_fields:
+    if field not in resume.user_fields:
         return True, False
     if not _statement_matches_path(statement, resume_field, resume, ""):
         return True, False
@@ -387,6 +477,7 @@ def validate_generated_facts(
     ]
     declared_text = "\n".join(declared_statements)
 
+    # 普通文案中出现未声明到 fact 块的硬性个人事实断言 → 无依据。
     for block in raw_blocks:
         text = str(block.get("text", "") or "")
         for part in _split_sentences(text):
@@ -395,7 +486,7 @@ def validate_generated_facts(
                 continue
             if _is_protected_non_fact_sentence(clean, material_type):
                 continue
-            if _contains_claim_signal(clean):
+            if TEXT_CLAIM_PATTERN.search(clean):
                 unsupported.append(MaterialFact(statement=clean, resume_field="", evidence=""))
 
     for block in raw_blocks:
@@ -675,6 +766,7 @@ def revalidate_after_edit(
 __all__ = [
     "MAX_MATERIAL_CONTENT_CHARS",
     "PLACEHOLDER_PATTERN",
+    "TEXT_CLAIM_PATTERN",
     "find_modified_fragments",
     "render_generation_content",
     "revalidate_after_edit",

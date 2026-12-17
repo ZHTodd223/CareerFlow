@@ -1064,6 +1064,82 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertIn("FastAPI", text_part)
         self.assertTrue(all(fact.statement in content for fact in record.draft.facts))
 
+    def test_normal_connector_text_not_blocked_by_keywords(self):
+        _, record = generate(
+            blocks=[
+                {"text": "尊敬的招聘负责人：您好！"},
+                {"text": "我对贵公司提供的后端开发实习岗位非常感兴趣，希望能在团队中发挥我的技能。"},
+                {
+                    "statement": "我掌握 Python。",
+                    "resume_field": "profile.skills",
+                    "evidence": "技能：Python",
+                },
+                {"text": "希望能有机会参与项目实践，并在实习中不断提升自己。"},
+                {"text": "此致"},
+                {"text": "敬礼"},
+            ],
+            material_type=MaterialType.COVER_LETTER,
+        )
+        self.assertEqual(record.draft.unsupported_claims, [])
+
+    def test_indexed_project_path_validates_specific_item(self):
+        _, record = generate(
+            blocks=[
+                {
+                    "statement": "我参与过校园二手交易平台项目，使用 FastAPI 开发后端接口。",
+                    "resume_field": "profile.projects[0]",
+                    "evidence": "项目：校园二手交易平台，使用 FastAPI 开发后端接口。",
+                }
+            ],
+            material_type=MaterialType.COVER_LETTER,
+        )
+        self.assertEqual(record.draft.unsupported_claims, [])
+        self.assertTrue(record.draft.facts)
+        self.assertEqual(record.draft.facts[0].resume_field, "profile.projects[0]")
+
+    def test_indexed_project_path_rejects_wrong_index_evidence(self):
+        _, record = generate(
+            blocks=[
+                {
+                    "statement": "我参与过校园二手交易平台项目。",
+                    "resume_field": "profile.projects[1]",
+                    "evidence": "项目：校园二手交易平台，使用 FastAPI 开发后端接口。",
+                }
+            ],
+            material_type=MaterialType.COVER_LETTER,
+        )
+        self.assertTrue(record.draft.unsupported_claims)
+
+    def test_indexed_skill_path_validates_specific_item(self):
+        resume = make_resume()
+        _, record = generate(
+            blocks=[
+                {
+                    "statement": "我掌握 FastAPI。",
+                    "resume_field": "profile.skills[1]",
+                    "evidence": "技能：FastAPI",
+                }
+            ],
+            resume=resume,
+            material_type=MaterialType.COVER_LETTER,
+        )
+        self.assertEqual(record.draft.unsupported_claims, [])
+        self.assertTrue(record.draft.facts)
+
+    def test_normal_chinese_project_phrasing_accepted(self):
+        _, record = generate(
+            blocks=[
+                {
+                    "statement": "我参与过校园二手交易平台项目，负责使用 FastAPI 开发后端接口。",
+                    "resume_field": "profile.projects",
+                    "evidence": "项目：校园二手交易平台，使用 FastAPI 开发后端接口。",
+                }
+            ],
+            material_type=MaterialType.COVER_LETTER,
+        )
+        self.assertEqual(record.draft.unsupported_claims, [])
+        self.assertTrue(record.draft.facts)
+
     def test_self_intro_rejects_unsupported_claim_in_one_version(self):
         _, record = generate(
             blocks=[
