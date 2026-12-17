@@ -33,6 +33,7 @@ from career.matching.explanation_service import MatchExplanationService
 from career.matching.models import CriterionResult, JobMatch, MatchVerdict
 from career.matching.service import MatchingService
 from career.schemas import ConfirmedResume
+from career.ui import valid_web_url
 
 # 单次搜索每个来源的数量上限。JobQuery 允许到 100，但工具是给对话用的：
 # 一次把 100 条岗位塞进上下文既烧 token，也会让模型无从取舍。
@@ -129,11 +130,24 @@ def _confirmed_resume(
     return resume, None
 
 
+def _safe_url(url: str | None) -> str:
+    """只返回通过现有校验的 HTTP(S) 链接，否则返回空字符串。
+
+    复用 ``career.ui.valid_web_url``（页面展示用的是同一份判断），避免工具层
+    另写一套 URL 规则。缺失、非法或非 HTTP(S) 一律留空，不猜测、不补全。
+    """
+    return url.strip() if valid_web_url(url) else ""
+
+
 def _job_summary(job: Job) -> dict:
-    """给模型看的岗位摘要：身份、名称、公司、城市、来源与必要状态。
+    """给模型看的岗位摘要：身份、名称、公司、城市、来源、状态与三类链接。
 
     不含 ``description`` / ``requirements``：完整 JD 不进模型上下文。
     需要正文时由用户在页面上查看，工具只提供身份与可核对的元数据。
+
+    三种链接语义不同，**不互相顶替**：``source_url`` 是来源原始链接，
+    ``detail_url`` 是平台详情页，``apply_url`` 只在来源明确给出投递入口时才有值。
+    无法确认投递入口时留空字符串，不用详情页冒充。
     """
     return {
         "identity": job.identity,
@@ -148,6 +162,9 @@ def _job_summary(job: Job) -> dict:
         "deadline": job.deadline.isoformat() if job.deadline else None,
         "degree_min": job.degree_min,
         "grad_year": job.grad_year,
+        "source_url": _safe_url(job.source_url),
+        "detail_url": _safe_url(job.detail_url),
+        "apply_url": _safe_url(job.apply_url),
     }
 
 
@@ -451,6 +468,10 @@ def make_match_jobs_tool(
     岗位身份只能来自程序维护的当前会话岗位结果：模型传的是 identity 字符串，
     工具自己从会话存储里取出真实 ``Job``。模型无法构造岗位对象，也无法指定
     使用哪份简历 —— 简历只来自应用层保存的已确认画像。
+
+    **虽然本工具不调用模型，仍然要求授权。** 理由：它的返回会作为 ToolMessage
+    进入下一轮模型上下文，而其中的 ``preference_mismatches`` 含有用户的意向城市
+    与目标岗位。也就是说"确定性计算"与"个人数据外发"是两件事，后者需要授权。
     """
 
     @tool
@@ -460,15 +481,14 @@ def make_match_jobs_tool(
         参数是 search_jobs 返回的 identity 列表（形如 ``job_radar:12345``），
         不是岗位对象。只做确定性判定，不调用大模型，不返回完整 JD。
         hard_pass=True 只表示"未发现明确不符合的硬条件"，不代表完全匹配。
+        需要用户已在界面上授权使用简历画像，否则返回 denied。
         """
         state, failure = _require_session(runtime, store, "岗位匹配")
         if failure is not None:
             return failure.as_dict()
 
-        resume, failure = _confirmed_resume(state, "岗位匹配")
-        if failure is not None:
-            return failure.as_dict()
-
+        # 顺序：参数校验 → 有无画像 → 授权 → 读取并使用画像。
+        # 前三步都不读画像内容，所以不会把画像信息带进未授权的返回值。
         if not isinstance(job_identities, (list, tuple)) or isinstance(job_identities, str):
             return ToolResult.failed(
                 "job_identities 必须是岗位 identity 字符串列表。",
@@ -488,6 +508,19 @@ def make_match_jobs_tool(
             return ToolResult.failed(
                 "job_identities 不能为空；请先调用 search_jobs 取得岗位 identity。",
                 reason=ToolReason.INVALID_ARGUMENT,
+            ).as_dict()
+
+        resume, failure = _confirmed_resume(state, "岗位匹配")
+        if failure is not None:
+            return failure.as_dict()
+
+        # 虽然本工具不调用模型，它的返回仍会进入下一轮模型上下文，
+        # 其中 preference_mismatches 含用户意向城市与目标岗位，因此同样需要授权。
+        if state.consent_for_external_model is not True:
+            return ToolResult.denied(
+                "尚未获得使用简历画像的授权，未执行岗位匹配，也未返回任何画像信息。"
+                "请在对话页勾选授权后再试。",
+                reason=ToolReason.CONSENT_REQUIRED,
             ).as_dict()
 
         # 逐个按身份取真实岗位。任何不存在的身份都明确报告，不做模糊匹配、
@@ -569,22 +602,33 @@ def make_explain_job_match_tool(
 
         参数是 search_jobs 返回的单个 identity。会把简历画像与岗位内容发送给
         外部模型，因此必须先由用户在界面上明确授权；未授权时返回 denied 且不
-        调用模型。存在明确不符合的硬条件时默认不分析。
+        调用模型、不返回画像信息。存在明确不符合的硬条件时默认不分析。
         """
         state, failure = _require_session(runtime, store, "AI 匹配解释")
         if failure is not None:
             return failure.as_dict()
 
-        resume, failure = _confirmed_resume(state, "AI 匹配解释")
-        if failure is not None:
-            return failure.as_dict()
-
+        # 顺序：参数校验 → 有无画像 → 授权 → 读取并使用画像。
+        # 前三步都不读画像内容，因此未授权时返回值里没有任何画像信息。
         if not isinstance(job_identity, str) or not job_identity.strip():
             return ToolResult.failed(
                 "job_identity 必须是非空字符串，来自 search_jobs 的返回结果。",
                 reason=ToolReason.INVALID_ARGUMENT,
             ).as_dict()
         identity = job_identity.strip()
+
+        resume, failure = _confirmed_resume(state, "AI 匹配解释")
+        if failure is not None:
+            return failure.as_dict()
+
+        # 授权只认应用层写入的状态。模型给的任何"同意"都不算数 ——
+        # 这个工具根本没有 consented 参数。
+        if state.consent_for_external_model is not True:
+            return ToolResult.denied(
+                "尚未获得把简历画像与岗位数据发送给外部模型的授权，未调用模型，"
+                "也未返回任何画像信息。请在对话页勾选授权后再试。",
+                reason=ToolReason.CONSENT_REQUIRED,
+            ).as_dict()
 
         job = state.job(identity)
         if job is None:
@@ -593,15 +637,6 @@ def make_explain_job_match_tool(
                 "请先调用 search_jobs 取得真实岗位。",
                 reason=ToolReason.JOB_NOT_FOUND,
                 data={"job_identity": identity},
-            ).as_dict()
-
-        # 授权只认应用层写入的布尔值。模型给的任何"同意"都不算数 ——
-        # 这个工具根本没有 consented 参数。
-        if state.consent_for_external_model is not True:
-            return ToolResult.denied(
-                "尚未获得把简历画像与岗位数据发送给外部模型的授权，未调用模型。"
-                "请在对话页勾选授权后再试。",
-                reason=ToolReason.CONSENT_REQUIRED,
             ).as_dict()
 
         try:

@@ -4,11 +4,12 @@
 原先定义在 ``career/job_search_page.py``，被 ``career/job_import_page.py`` 跨模块
 import（其中包含下划线私有名）。抽取到本模块后统一使用公开名，两个页面都从这里
 import，不再互相依赖。
+
+``streamlit`` 只在 :func:`render_link` 内部导入：``md`` 与 :func:`valid_web_url`
+是纯文本/URL 判断，业务层（例如 Agent 工具）复用时不应因此被拖进 UI 依赖。
 """
 import re
 from urllib.parse import urlsplit
-
-import streamlit as st
 
 from career.jobs import JobFreshness, JobStatus, RecruitType
 
@@ -60,6 +61,8 @@ def valid_web_url(url: str | None) -> bool:
 
 def render_link(url: str | None, label: str, missing: str) -> None:
     """有合法链接时渲染按钮，否则显示缺失说明。"""
+    import streamlit as st
+
     if valid_web_url(url):
         st.link_button(label, url)
     else:

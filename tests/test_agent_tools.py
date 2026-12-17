@@ -217,6 +217,51 @@ class SearchJobsToolTests(ToolTestBase):
         self.invoke(tool, {})
         self.assertEqual(providers["job_radar"].queries[0].limit, DEFAULT_TOOL_LIMIT)
 
+    def test_job_summary_carries_three_distinct_links(self):
+        """三种链接各自保留语义；缺失或非法时留空，不用详情页冒充投递入口。"""
+        full = make_job(
+            source="job_radar",
+            source_job_id="r1",
+            source_url="https://radar.example.invalid/p/1",
+            detail_url="https://jobs.example.invalid/j/1",
+            apply_url="https://apply.example.invalid/a/1",
+        )
+        no_apply = make_job(
+            source="job_radar",
+            source_job_id="r2",
+            source_url="https://radar.example.invalid/p/2",
+            detail_url="https://jobs.example.invalid/j/2",
+            # apply_url 缺失：不能拿 detail_url 顶替。
+        )
+        bad = make_job(
+            source="job_radar",
+            source_job_id="r3",
+            source_url="javascript:alert(1)",
+            detail_url="not a url",
+        )
+        tool, _ = self.make_tool(
+            job_radar=ok_result("job_radar", [full, no_apply, bad])
+        )
+
+        result = self.invoke(tool, {})
+        jobs = {item["identity"]: item for item in result["data"]["jobs"]}
+
+        self.assertEqual(
+            jobs["job_radar:r1"]["source_url"], "https://radar.example.invalid/p/1"
+        )
+        self.assertEqual(
+            jobs["job_radar:r1"]["detail_url"], "https://jobs.example.invalid/j/1"
+        )
+        self.assertEqual(
+            jobs["job_radar:r1"]["apply_url"], "https://apply.example.invalid/a/1"
+        )
+        # 没有投递入口就留空，不伪造。
+        self.assertEqual(jobs["job_radar:r2"]["apply_url"], "")
+        self.assertEqual(jobs["job_radar:r2"]["detail_url"], "https://jobs.example.invalid/j/2")
+        # 非法链接一律留空。
+        self.assertEqual(jobs["job_radar:r3"]["source_url"], "")
+        self.assertEqual(jobs["job_radar:r3"]["detail_url"], "")
+
     def test_partial_failure_is_reported_not_hidden(self):
         """一个来源成功、一个失败：状态为 ok，但必须保留失败来源的说明。"""
         job = make_job(source="job_radar", source_job_id="r1")
@@ -341,8 +386,17 @@ class MatchJobsToolTests(ToolTestBase):
             self.matching, store=self.store, as_of=lambda: AS_OF
         )
 
+    def grant_consent(self):
+        """测试里模拟"用户已在界面勾选授权"。
+
+        授权绑定当前画像版本，所以必须先有 ``confirmed_resume`` 再授权。
+        """
+        self.assertTrue(self.state.grant_consent())
+        return self.state
+
     def test_matches_jobs_found_by_search(self):
         """查询后的岗位能被匹配工具按 identity 正确读取。"""
+        self.grant_consent()
         search_tool = make_search_jobs_tool(
             JobService({"job_radar": FakeJobProvider("job_radar", ok_result("job_radar", [
                 make_job(source="job_radar", source_job_id="r1"),
@@ -379,6 +433,7 @@ class MatchJobsToolTests(ToolTestBase):
 
     def test_unknown_identity_is_not_bypassed(self):
         """模型编造的 identity 不会匹配到任何岗位。"""
+        self.grant_consent()
         self.invoke(
             make_search_jobs_tool(
                 JobService({"job_radar": FakeJobProvider(
@@ -402,6 +457,7 @@ class MatchJobsToolTests(ToolTestBase):
         self.assertEqual(result["data"]["reason"], ToolReason.NO_CONFIRMED_RESUME.value)
 
     def test_partially_missing_identities_are_reported(self):
+        self.grant_consent()
         self.state.remember_jobs([make_job(source_job_id="r1")])
         result = self.invoke(
             self.tool, {"job_identities": ["job_radar:r1", "job_radar:ghost"]}
@@ -414,6 +470,7 @@ class MatchJobsToolTests(ToolTestBase):
         """匹配工具是确定性的：不碰模型工厂。"""
         from unittest.mock import patch
 
+        self.grant_consent()
         self.state.remember_jobs([make_job(source_job_id="r1")])
         with patch(
             "career.matching.explanation_service.get_chat_model",
@@ -426,6 +483,37 @@ class MatchJobsToolTests(ToolTestBase):
         result = self.invoke(self.tool, {"job_identities": []})
         self.assertEqual(result["status"], ToolStatus.FAILED.value)
         self.assertEqual(result["data"]["reason"], ToolReason.INVALID_ARGUMENT.value)
+
+    def test_unauthorized_matching_is_denied_without_resume_data(self):
+        """未授权时不做匹配，返回值里没有任何画像信息。"""
+        self.state.revoke_consent()
+        self.state.remember_jobs([make_job(source_job_id="r1")])
+
+        result = self.invoke(self.tool, {"job_identities": ["job_radar:r1"]})
+
+        self.assertEqual(result["status"], ToolStatus.DENIED.value)
+        self.assertEqual(result["data"]["reason"], ToolReason.CONSENT_REQUIRED.value)
+        # 不返回匹配结论，也不出现偏好/简历相关内容。
+        self.assertNotIn("matches", result["data"])
+        text = str(result)
+        self.assertNotIn("杭州", text)
+        self.assertNotIn("后端开发", text)
+
+    def test_reconfirming_resume_invalidates_consent_for_matching(self):
+        """画像版本变化后旧授权失效：匹配必须重新授权。"""
+        self.grant_consent()
+        self.state.remember_jobs([make_job(source_job_id="r1")])
+        first = self.invoke(self.tool, {"job_identities": ["job_radar:r1"]})
+        self.assertEqual(first["status"], ToolStatus.OK.value)
+
+        # 用户重新确认了一份简历（confirmed_at 变化），旧授权不该继续生效。
+        self.state.confirmed_resume = make_resume(
+            confirmed_at=datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)
+        )
+        self.assertFalse(self.state.consent_for_external_model)
+
+        second = self.invoke(self.tool, {"job_identities": ["job_radar:r1"]})
+        self.assertEqual(second["status"], ToolStatus.DENIED.value)
 
 
 # --------------------------------------------------------------------------
@@ -600,8 +688,10 @@ class SessionIsolationTests(ToolTestBase):
         self.assertIsNone(self.store.for_session("session-b").job("job_radar:r1"))
 
         # 另一个对话里用同一个 identity 匹配，必须找不到岗位。
+        # 该对话自己有授权，所以这里排除的是"岗位串了"，不是"授权串了"。
         other = self.store.for_session("session-b")
         other.confirmed_resume = make_resume()
+        other.grant_consent()
         match_tool = make_match_jobs_tool(
             MatchingService(), store=self.store, as_of=lambda: AS_OF
         )
@@ -628,6 +718,33 @@ class SessionIsolationTests(ToolTestBase):
         result = self.invoke(tool, {"job_identity": "job_radar:r1"}, session_id="session-b")
         self.assertEqual(result["status"], ToolStatus.DENIED.value)
         self.assertEqual(model.calls, 0)
+
+    def test_consent_does_not_leak_to_match_tool_across_sessions(self):
+        """A 对话授权后，B 对话的 match_jobs 仍然 denied。"""
+        session_a = self.store.for_session("session-a")
+        session_a.confirmed_resume = make_resume()
+        session_a.grant_consent()
+        session_a.remember_jobs([make_job(source_job_id="r1")])
+
+        session_b = self.store.for_session("session-b")
+        session_b.confirmed_resume = make_resume()
+        session_b.remember_jobs([make_job(source_job_id="r1")])
+        self.assertFalse(session_b.consent_for_external_model)
+
+        tool = make_match_jobs_tool(
+            MatchingService(), store=self.store, as_of=lambda: AS_OF
+        )
+        result = self.invoke(
+            tool, {"job_identities": ["job_radar:r1"]}, session_id="session-b"
+        )
+        self.assertEqual(result["status"], ToolStatus.DENIED.value)
+        self.assertEqual(result["data"]["reason"], ToolReason.CONSENT_REQUIRED.value)
+
+        # 同一个 A 对话仍然可用，说明拒绝只作用于 B。
+        allowed = self.invoke(
+            tool, {"job_identities": ["job_radar:r1"]}, session_id="session-a"
+        )
+        self.assertEqual(allowed["status"], ToolStatus.OK.value)
 
 
 # --------------------------------------------------------------------------

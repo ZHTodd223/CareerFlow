@@ -7,16 +7,21 @@
 隔离与生命周期：
 
 - 每个 ``ToolSessionState`` 只属于一个对话（``session_id``）。不同对话的岗位结果
-  互不可见，不会出现"A 对话搜到的岗位在 B 对话被匹配"。
+  与授权互不可见，不会出现"A 对话搜到的岗位在 B 对话被匹配"或"A 对话的授权
+  在 B 对话生效"。
 - 只保存在进程内存里，不落盘、不进数据库；进程重启即丢失，这是刻意的：
   岗位快照有时效性，旧快照重新上电后继续用于匹配会产生过时结论。
 - 岗位数量有上限（``MAX_SESSION_JOBS``）。超出时丢弃最早写入的岗位，而不是
   静默截断新结果，并在 ``dropped`` 计数里留痕，便于工具如实报告。
 - ``ConfirmedResume`` 由应用层在用户确认后写入；工具只读取，不写入。
+
+**授权绑定当前对话与当前简历版本**：授权记录的是"哪一份已确认画像被允许使用"
+（``confirmed_at``），不是一个独立的布尔开关。用户重新确认简历后 ``confirmed_at``
+变化，旧授权自动失效；新建对话是新的 ``ToolSessionState``，默认未授权。
 """
 
 from collections import OrderedDict
-from datetime import date
+from datetime import date, datetime
 
 from career.jobs.models import Job
 from career.schemas import ConfirmedResume
@@ -29,8 +34,8 @@ MAX_SESSION_JOBS = 50
 class ToolSessionState:
     """一个对话的岗位结果与授权快照。
 
-    ``consent_for_external_model`` 只能由应用层（Streamlit 聊天入口）在用户
-    显式勾选后写入，工具与模型都无法修改它。
+    授权只能由应用层（Streamlit 聊天入口）在用户显式勾选后写入，工具与模型
+    都无法修改它。
     """
 
     def __init__(self, session_id: str):
@@ -41,7 +46,8 @@ class ToolSessionState:
         self._jobs: OrderedDict[str, Job] = OrderedDict()
         self.dropped = 0
         self.confirmed_resume: ConfirmedResume | None = None
-        self.consent_for_external_model = False
+        # 授权针对的简历版本（ConfirmedResume.confirmed_at）；None 表示未授权。
+        self._consent_resume_confirmed_at: datetime | None = None
 
     # ---- 岗位 ----------------------------------------------------------
 
@@ -80,6 +86,65 @@ class ToolSessionState:
 
     def clear_jobs(self) -> None:
         self._jobs.clear()
+
+    # ---- 授权 ----------------------------------------------------------
+
+    def grant_consent(self) -> bool:
+        """为当前已确认画像授权。没有画像时不授权，返回 ``False``。
+
+        记录的是画像版本而不是单纯的 True：换一份简历后旧授权不该继续生效。
+        """
+        resume = self.confirmed_resume
+        if not isinstance(resume, ConfirmedResume):
+            self._consent_resume_confirmed_at = None
+            return False
+        self._consent_resume_confirmed_at = resume.confirmed_at
+        return True
+
+    def revoke_consent(self) -> None:
+        """撤销授权。只阻止后续工具访问画像，不追溯已发送的聊天历史。"""
+        self._consent_resume_confirmed_at = None
+
+    def consent_matches_resume(self) -> bool:
+        """授权记录是否仍对应当前画像版本。
+
+        没有授权记录时返回 ``True``（没有需要失效的东西）；有记录但画像已变化
+        或已消失时返回 ``False``，应用层据此撤销并把界面勾选框复位。
+        """
+        if self._consent_resume_confirmed_at is None:
+            return True
+        resume = self.confirmed_resume
+        return (
+            isinstance(resume, ConfirmedResume)
+            and resume.confirmed_at == self._consent_resume_confirmed_at
+        )
+
+    @property
+    def consent_resume_confirmed_at(self) -> datetime | None:
+        """授权针对的简历确认时间；未授权为 ``None``。"""
+        return self._consent_resume_confirmed_at
+
+    @property
+    def consent_for_external_model(self) -> bool:
+        """当前是否允许工具使用画像（含岗位匹配与 AI 匹配解释）。
+
+        只有"授权版本 == 当前画像版本"才算有效，因此重新确认简历后自动变回
+        ``False``，不需要调用方额外清理。
+        """
+        resume = self.confirmed_resume
+        return (
+            self._consent_resume_confirmed_at is not None
+            and isinstance(resume, ConfirmedResume)
+            and self._consent_resume_confirmed_at == resume.confirmed_at
+        )
+
+    @consent_for_external_model.setter
+    def consent_for_external_model(self, value: bool) -> None:
+        """布尔写入口，便于测试与调用方表达"同意/撤销"。"""
+        if value is True:
+            self.grant_consent()
+        else:
+            self.revoke_consent()
 
 
 class ToolSessionStore:

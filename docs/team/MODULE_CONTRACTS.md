@@ -1693,6 +1693,12 @@ def make_explain_job_match_tool(explanation: MatchExplanationService, *, store=.
 `explain_job_match` 额外带 `status`（`ExplanationStatus`）与**仅在 ok/needs_review 时**出现的
 `analysis`（已通过证据校验的模型输出）。**不返回完整 JD。**
 
+**`search_jobs` 的 `jobs[]` 还带三个链接**：`source_url`（来源原始链接）、`detail_url`
+（平台详情页）、`apply_url`（投递入口）。三者语义不同，**不互相顶替**；复用
+`career.ui.valid_web_url` 校验，非法或缺失一律留空字符串，不伪造投递地址。
+`career.ui` 的 `streamlit` 导入已改为在 `render_link` 内延迟导入，因此工具层复用
+`valid_web_url` 不会引入 UI 依赖。
+
 ### 8.5 可信对象只能由程序持有
 
 **硬约束**：模型不得提供 `ConfirmedResume` 或 `Job` 的完整对象作为可信业务输入。
@@ -1711,16 +1717,34 @@ def make_explain_job_match_tool(explanation: MatchExplanationService, *, store=.
 **硬约束**：涉及简历信息使用、或向外部模型返回画像相关分析结果时，必须通过实际用户授权，
 并由应用层传递。**不得把模型生成的 `consented=True` 当作用户确认。**
 
+**`match_jobs` 同样需要授权**，尽管它不调用模型：它的返回会作为 ToolMessage 进入下一轮
+模型上下文，其中 `preference_mismatches` 含用户意向城市与目标岗位。**"确定性计算"与
+"个人数据外发"是两件事**，后者需要授权。
+
 实现方式（两层）：
 
 | 层 | 做法 |
 |---|---|
-| 工具层 | `explain_job_match` 读 `ToolSessionState.consent_for_external_model`，`is not True` 时返回 `denied`，**不调用服务**。这个字段只能由 `app._sync_tool_context` 从侧边栏勾选框写入。 |
+| 工具层 | `match_jobs` 与 `explain_job_match` 都读 `ToolSessionState.consent_for_external_model`，`is not True` 时返回 `denied` + `consent_required`，**不调用服务、不返回任何画像信息**。`search_jobs` 不受限制。 |
 | 服务层 | `MatchExplanationService.explain(..., consented=True)` 自身仍在 `get_chat_model()` **之前**检查 `consented`；两层都过才发请求。 |
 
 工具不接受 `consented` 参数，因此模型在工具调用里写 `{"consented": true}` 会被框架按未声明
 字段丢弃，授权状态不受影响。这一条有专门的端到端测试
 （`test_model_cannot_supply_consent_parameter`）。
+
+**检查顺序**（两个工具一致）：参数校验 → 有无已确认画像 → 授权 → 读取并使用画像。
+前三步都不读画像内容，所以未授权返回值里没有任何画像信息，同时保留
+`no_confirmed_resume` / `invalid_argument` 这两个更具体的状态。
+
+**授权语义**：
+
+| 项 | 约定 |
+|---|---|
+| 绑定对象 | 授权记录的是"**哪一份已确认画像**被允许使用"（`ConfirmedResume.confirmed_at`），不是一个独立布尔开关 |
+| 简历版本 | 用户重新确认简历后 `confirmed_at` 变化，旧授权**自动失效**（`consent_for_external_model` 变回 `False`） |
+| 对话隔离 | 授权存在各自的 `ToolSessionState` 里；新建对话默认未授权，切换对话不继承 |
+| 撤销 | 取消勾选或画像被取消确认后立即失效 |
+| **撤销不追溯历史** | 撤销只阻止**后续**工具读取画像。已产生的聊天历史仍可能作为模型上下文再次发送；如需避免旧内容再次外发，应新建对话。 |
 
 ### 8.7 会话内状态：生命周期与隔离
 
@@ -1730,11 +1754,15 @@ def make_explain_job_match_tool(explanation: MatchExplanationService, *, store=.
 class ToolSessionState:          # 属于一个对话
     session_id: str
     confirmed_resume: ConfirmedResume | None
-    consent_for_external_model: bool
     dropped: int
     def remember_jobs(jobs: list[Job]) -> list[Job]: ...
     def job(identity: str) -> Job | None: ...     # 返回深拷贝
     def jobs() -> list[Job]: ...
+    def grant_consent() -> bool: ...              # 为当前画像版本授权
+    def revoke_consent() -> None: ...
+    def consent_matches_resume() -> bool: ...
+    @property consent_for_external_model -> bool  # 授权版本 == 当前画像版本
+    @property consent_resume_confirmed_at -> datetime | None
 
 class ToolSessionStore:          # 按 session_id 分发
     def for_session(session_id: str) -> ToolSessionState: ...
@@ -1747,6 +1775,11 @@ class ToolSessionStore:          # 按 session_id 分发
 | 覆盖 | 同一 identity 再次查询到时用新快照覆盖并移到末尾（来源可能改写了正文） |
 | 隔离 | 按 `session_id` 分开；不同对话的岗位与授权互不可见 |
 | 不污染 | 工具只读 `confirmed_resume` 与 `consent_for_external_model`，**不写**；只有应用层写 |
+
+**应用层接线**（`app.py`）：侧边栏勾选框的键名是
+`chat_consent:<session_id>:<confirmed_at>`，因此"换对话"与"换简历版本"都会得到
+一个新的勾选状态。`_sync_tool_context` 每次重跑时按该键同步授权，并在画像变化后
+清掉旧键，避免界面残留"已授权"的假象。
 
 **为什么不用 LangGraph 的 store 或数据库**：本机单用户单进程，对话内状态只需要活一次会话；
 引入持久化会带来"旧快照继续参与匹配"的正确性问题，超出 L3-A 范围。
