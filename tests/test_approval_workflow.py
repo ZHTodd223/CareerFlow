@@ -16,6 +16,7 @@ from career.workflows import (
     ApprovalTask,
     ApprovalWorkflow,
     ApplicationState,
+    WorkflowNotStartedError,
     WorkflowOutcome,
     WorkflowStores,
 )
@@ -26,9 +27,18 @@ from career.workflows.memory_stores import (
 )
 
 
-def make_task(task_id="synthetic-task-1", *, application_id="synthetic-app-1", version=3):
+def make_task(
+    task_id="synthetic-task-1",
+    *,
+    application_id="synthetic-app-1",
+    version=3,
+    action="submit_application",
+):
     return ApprovalTask(
-        task_id=task_id, application_id=application_id, material_version=version
+        task_id=task_id,
+        application_id=application_id,
+        material_version=version,
+        action=action,
     )
 
 
@@ -89,6 +99,18 @@ class StartTests(WorkflowTestBase):
         self.assertIn("不存在", run.invalid_reason)
         self.assertEqual(self.receipts.count(), 0)
 
+    def test_restarting_a_waiting_task_returns_the_same_request(self):
+        """重复 start 不重新开启审批：仍是原来那个等待点。"""
+        task_id, _ = self.seed()
+        first = self.workflow.start(task_id)
+
+        second = self.workflow.start(task_id)
+
+        self.assertTrue(second.awaiting_approval)
+        self.assertEqual(second.request.task_id, first.request.task_id)
+        self.assertEqual(second.request.material_version, first.request.material_version)
+        self.assertEqual(self.receipts.count(), 0)
+
 
 class ApproveTests(WorkflowTestBase):
     def test_approval_resumes_and_writes_simulated_receipt(self):
@@ -108,14 +130,38 @@ class ApproveTests(WorkflowTestBase):
         self.assertEqual(self.receipts.count(), 1)
 
     def test_deciding_twice_keeps_a_single_receipt(self):
-        """重复批准不会产生第二条回执。"""
+        """重复批准返回同一份回执，不会重新执行、也不会刷新提交时间。"""
+        task_id, _ = self.seed()
+        self.workflow.start(task_id)
+        first = self.workflow.decide(task_id, ApprovalDecision.APPROVED)
+
+        second = self.workflow.decide(task_id, ApprovalDecision.APPROVED)
+
+        self.assertEqual(self.receipts.count(), 1)
+        self.assertEqual(second.outcome, WorkflowOutcome.EXECUTED)
+        # 返回的是同一条回执，不是"又写了一条时间更新的"。
+        self.assertEqual(second.receipt.submitted_at, first.receipt.submitted_at)
+
+    def test_restarting_a_finished_task_does_not_reopen_approval(self):
+        """已执行的任务再 start，不会重新挂起审批。"""
         task_id, _ = self.seed()
         self.workflow.start(task_id)
         self.workflow.decide(task_id, ApprovalDecision.APPROVED)
 
-        self.workflow.decide(task_id, ApprovalDecision.APPROVED)
+        again = self.workflow.start(task_id)
 
+        self.assertFalse(again.awaiting_approval)
+        self.assertEqual(again.outcome, WorkflowOutcome.EXECUTED)
         self.assertEqual(self.receipts.count(), 1)
+
+    def test_deciding_an_unstarted_task_is_rejected(self):
+        """未启动的任务没有等待点，decide 必须明确拒绝而不是让框架内部报错。"""
+        task_id, _ = self.seed()
+
+        with self.assertRaises(WorkflowNotStartedError):
+            self.workflow.decide(task_id, ApprovalDecision.APPROVED)
+
+        self.assertEqual(self.receipts.count(), 0)
 
     def test_decision_must_be_an_enum_member(self):
         """裸字符串/布尔不能作为决定传入，避免"看起来像批准"的输入生效。"""
@@ -163,6 +209,46 @@ class RejectTests(WorkflowTestBase):
         run = self.workflow.decide(task_id, ApprovalDecision.APPROVED)
 
         self.assertEqual(run.outcome, WorkflowOutcome.INVALID)
+        self.assertEqual(self.receipts.count(), 0)
+
+    def test_action_changed_during_approval_executes_nothing(self):
+        """等待期间任务动作被改掉 → 原来那次批准不能顺延到新动作上。"""
+        task_id, application_id = self.seed(version=1)
+        self.workflow.start(task_id)
+
+        # 用户看到的是 submit_application 的确认，但等待期间任务改成了别的动作。
+        self.tasks.add(
+            make_task(
+                task_id,
+                application_id=application_id,
+                version=1,
+                action="send_followup_mail",
+            )
+        )
+
+        run = self.workflow.decide(task_id, ApprovalDecision.APPROVED)
+
+        self.assertEqual(run.outcome, WorkflowOutcome.INVALID)
+        self.assertIn("动作", run.invalid_reason)
+        self.assertEqual(self.receipts.count(), 0)
+
+    def test_unsupported_action_is_not_executed(self):
+        """本轮只支持模拟投递：其他动作即便被批准也不执行。"""
+        task_id, application_id = self.seed(version=1)
+        self.tasks.add(
+            make_task(
+                task_id,
+                application_id=application_id,
+                version=1,
+                action="schedule_interview",
+            )
+        )
+        self.workflow.start(task_id)
+
+        run = self.workflow.decide(task_id, ApprovalDecision.APPROVED)
+
+        self.assertEqual(run.outcome, WorkflowOutcome.INVALID)
+        self.assertIn("不在本阶段支持范围内", run.invalid_reason)
         self.assertEqual(self.receipts.count(), 0)
 
 

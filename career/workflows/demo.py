@@ -95,8 +95,15 @@ def scenario_approve():
     _show("恢复后", run)
     print(f"    回执条数 : {receipts.count()}")
 
-    print("\n[3] 再次批准（幂等，不产生第二条回执）")
-    run = workflow.decide(task_id, ApprovalDecision.APPROVED)
+    print("\n[3] 再次批准（任务已结束 → 直接返回既有结果，不重新执行）")
+    again = workflow.decide(task_id, ApprovalDecision.APPROVED)
+    print(f"    结局     : {again.outcome.value}")
+    print(f"    回执条数 : {receipts.count()}")
+    print(f"    回执时间未变 : {again.receipt.submitted_at == run.receipt.submitted_at}")
+
+    print("\n[4] 再调一次 start（已启动任务不重新开启审批）")
+    restarted = workflow.start(task_id)
+    print(f"    结局     : {restarted.outcome.value}")
     print(f"    回执条数 : {receipts.count()}")
     print()
 

@@ -23,6 +23,11 @@ from pydantic import BaseModel, ConfigDict, Field
 # 只用契约里已经写定的字符串值；A2 合并后改为直接引用其枚举。
 DRAFT_STATUS = "draft"
 
+# 本阶段唯一支持的审批动作。它对应"以模拟方式提交投递"这一件事。
+# 其他动作（发邮件、改期、建日程）各有自己的执行器与副作用边界，不能复用这条
+# 投递路径 —— 因此在 ``validate`` 里显式拒绝，而不是默默按投递处理。
+SUBMIT_APPLICATION_ACTION = "submit_application"
+
 
 class ApprovalGraphState(TypedDict, total=False):
     """审批图的运行时状态。**只放必要字段，且只放 JSON 友好值。**
@@ -103,8 +108,11 @@ class ApprovalTask(BaseModel):
         ge=0, description="任务创建时的材料版本；与当前版本不一致说明任务已过期"
     )
     action: str = Field(
-        default="submit_application",
-        description="待执行动作的标识，用于回执与审计，不影响分支逻辑",
+        default=SUBMIT_APPLICATION_ACTION,
+        description=(
+            "待执行动作的标识。本阶段只支持 submit_application（模拟投递）；"
+            "其他动作会在校验节点被拒绝"
+        ),
     )
 
 

@@ -14,9 +14,14 @@
 
 **thread_id 不等于聊天会话 ID**：一个审批任务一个 thread_id，由调用方按任务生成。
 本类不提供"用会话 ID 当 thread_id"的便捷方法，就是为了避免这种混用。
+
+**状态推进是有边界的**：``start`` 对已启动任务直接返回现有进度；``decide`` 只对
+等待审批中的任务生效。这两条保证"已拒绝的任务不会被重新批准""已执行的任务不会
+被重复授权"，而不仅仅是"看起来幂等"。
 """
 from langgraph.types import Command
 
+from career.workflows.errors import WorkflowNotStartedError
 from career.workflows.graph import build_approval_graph
 from career.workflows.nodes import ApprovalNodes, WorkflowStores
 from career.workflows.state import (
@@ -58,9 +63,21 @@ class ApprovalWorkflow:
     def start(self, task_id: str) -> WorkflowRun:
         """启动任务，走到等待审批或直接结束。
 
-        重复调用同一个 ``task_id`` 是幂等的：图会从已有检查点继续/重放，
-        不会产生第二条回执（``execute`` 按 task_id 覆盖写）。
+        **已启动过的任务直接返回现有进度，不重新开启审批。** 先 ``inspect`` 一次：
+        如果这个 thread 已经有状态（等待审批、已执行、已拒绝、已失效），原样返回，
+        不再调用图。
+
+        为什么必须这样：重新 ``invoke`` 会让图从入口重跑 ``prepare`` 与
+        ``await_decision``，把同一个任务重新推回等待审批 —— 已经批准执行过的任务
+        会重新出现确认界面，已经拒绝的任务会重新挂起。实测确认过这个行为，因此
+        在入口处拦住。
+
+        只有真正"还没有任何状态"的任务才会启动。
         """
+        existing = self.inspect(task_id)
+        if existing.stage is not RunStage.NOT_STARTED:
+            return existing
+
         config = self.thread_config(task_id)
         self._graph.invoke({"task_id": task_id}, config=config)
         return self.inspect(task_id)
@@ -76,12 +93,30 @@ class ApprovalWorkflow:
         参数必须是 ``ApprovalDecision`` 枚举成员。传裸字符串或布尔会在这里被拒绝，
         而不是让 LangGraph 在内部因为非法 resume 值抛一个难以理解的错误 ——
         授权入口的输入类型应该由我们自己的代码把关。
+
+        **只有处于等待审批状态的任务才能被决定**：
+
+        - 未启动 → 抛 ``WorkflowNotStartedError``（没有可恢复的等待点）；
+        - 已结束（执行 / 拒绝 / 失效）→ 返回既有结果，**不重新审批、不重新执行**。
+
+        最后一条是关键：已拒绝的任务如果允许再 ``decide(APPROVED)``，等于绕过了
+        "拒绝即结束"。已执行的任务如果允许再决定，等于允许对同一任务重复授权。
         """
         if not isinstance(decision, ApprovalDecision):
             raise ValueError(
                 "decision 必须是 ApprovalDecision 枚举成员"
                 "（ApprovalDecision.APPROVED 或 ApprovalDecision.REJECTED）。"
             )
+
+        existing = self.inspect(task_id)
+        if existing.stage is RunStage.NOT_STARTED:
+            raise WorkflowNotStartedError(
+                f"任务 {task_id} 尚未启动，没有待审批的等待点。请先调用 start()。"
+            )
+        if not existing.awaiting_approval:
+            # 已经结束：原样返回既有结局。重复批准因此天然返回同一份回执。
+            return existing
+
         config = self.thread_config(task_id)
         self._graph.invoke(Command(resume=decision.value), config=config)
         return self.inspect(task_id)

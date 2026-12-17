@@ -57,14 +57,26 @@ class MemoryApplicationStore:
 
 
 class MemoryReceiptStore:
-    """内存回执存储：同一 ``task_id`` 只保留一条，重复保存覆盖。"""
+    """内存回执存储：同一 ``task_id`` 只保留**第一次**保存的那条。
+
+    ``save`` 遇到已存在的回执时**不覆盖**，直接返回已有那条 —— 对应真实实现里
+    "唯一键冲突就返回既有记录"的做法。这样重复执行 ``execute`` 不会把首次提交
+    时间刷成最新时间。
+
+    **这不是并发事务级幂等**：两个线程/进程同时 ``save`` 时，内存 dict 没有锁，
+    两边都可能看到"还没有回执"然后各写一次（后者覆盖前者）。真实实现要靠数据库
+    唯一约束 + 事务来保证，属 L4-B。
+    """
 
     def __init__(self) -> None:
         self._receipts: dict[str, SimulatedReceipt] = {}
 
     def save(self, receipt: SimulatedReceipt) -> SimulatedReceipt:
+        existing = self._receipts.get(receipt.task_id)
+        if existing is not None:
+            return existing.model_copy(deep=True)
         self._receipts[receipt.task_id] = receipt.model_copy(deep=True)
-        return receipt
+        return receipt.model_copy(deep=True)
 
     def get(self, task_id: str) -> SimulatedReceipt | None:
         receipt = self._receipts.get(task_id)

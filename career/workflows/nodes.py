@@ -25,6 +25,7 @@ from langgraph.types import interrupt
 
 from career.workflows.state import (
     DRAFT_STATUS,
+    SUBMIT_APPLICATION_ACTION,
     ApprovalDecision,
     ApprovalRequest,
     ApplicationState,
@@ -48,8 +49,9 @@ class ApplicationStore(Protocol):
 class ReceiptStore(Protocol):
     """模拟回执的写入端。
 
-    真实实现要保证同一 ``task_id`` 只产生一条回执（唯一键 + 事务）；本阶段的内存
-    实现用 dict 覆盖写达到同样效果。
+    ``save`` 的约定：**同一 ``task_id`` 已存在回执时返回既有那条，不覆盖。**
+    真实实现用唯一键 + 事务做到这一点；内存实现用"先查再写"近似。
+    这不是并发事务级幂等，详见 ``MemoryReceiptStore`` 的说明。
     """
 
     def save(self, receipt: SimulatedReceipt) -> SimulatedReceipt: ...
@@ -192,6 +194,25 @@ class ApprovalNodes:
                 ),
             }
 
+        # 动作一致性：审批时确认的动作必须仍是任务当前要求的动作。
+        # 用户在等待期间把任务改成别的动作时，原来那次批准不能顺延到新动作上。
+        if task.action != state["action"]:
+            return {
+                "validation_error": (
+                    f"任务动作已从 {state['action']} 变为 {task.action}，"
+                    "审批时确认的动作已失效，请重新发起审批。"
+                ),
+            }
+
+        # 本轮只支持模拟投递。其他动作没有对应的执行器，不能按投递处理。
+        if state["action"] != SUBMIT_APPLICATION_ACTION:
+            return {
+                "validation_error": (
+                    f"动作 {state['action']} 不在本阶段支持范围内；"
+                    f"目前只支持 {SUBMIT_APPLICATION_ACTION}（模拟投递）。"
+                ),
+            }
+
         if application.status != DRAFT_STATUS:
             return {
                 "validation_error": (
@@ -206,9 +227,27 @@ class ApprovalNodes:
     def execute(self, state: dict) -> dict:
         """写一条模拟回执。**整张图唯一有副作用的节点。**
 
-        走到这里说明：用户明确批准过，且 ``validate`` 刚刚确认任务与材料仍然有效。
-        回执按 ``task_id`` 覆盖写，重复执行不会产生第二条记录。
+        走到这里说明：用户明确批准过，且 ``validate`` 刚刚确认任务、动作与材料
+        仍然有效。
+
+        **先查已有回执，有就复用。** 恢复流程可能因为进程中断、重复 ``decide``
+        或未来换了持久化检查点而被重复推进；先读后写让"已经有回执"的情况直接
+        返回那一条，而不是再写一次。
+
+        注意这只做到**首次保存后复用**，**不是并发事务级幂等**：两个进程同时进入
+        本节点时，两边都可能读到"还没有回执"，然后各写一次。真正的幂等需要唯一
+        动作键 + 数据库唯一约束 + 事务，属 L4-B。
+
+        图状态用**实际返回的那条回执**更新，保证状态与存储一致（复用时状态里也是
+        原来那条的时间，不会被刷成"现在"）。
         """
+        existing = self._stores.receipts.get(state["task_id"])
+        if existing is not None:
+            return {
+                "receipt": existing.model_dump(mode="json"),
+                "executed_at": existing.submitted_at.isoformat(),
+            }
+
         receipt = SimulatedReceipt(
             task_id=state["task_id"],
             application_id=state["application_id"],
@@ -219,10 +258,10 @@ class ApprovalNodes:
                 f"（材料版本 {state['material_version']}）。本阶段不触达真实平台。"
             ),
         )
-        self._stores.receipts.save(receipt)
+        saved = self._stores.receipts.save(receipt)
         return {
-            "receipt": receipt.model_dump(mode="json"),
-            "executed_at": receipt.submitted_at.isoformat(),
+            "receipt": saved.model_dump(mode="json"),
+            "executed_at": saved.submitted_at.isoformat(),
         }
 
 
