@@ -7,10 +7,12 @@ dependencies = [
     "langchain-openai>=1.4.2,<2",
     "langchain-chroma>=1.1.0,<2",
     "langchain-text-splitters>=1,<2",
+    "langgraph>=1.2.10,<2",
     "pydantic-settings>=2.15,<3",
     "pypdf>=6.15,<7",
     "streamlit>=1.61,<2",
     "jobsearchradar==3.0.0",
     "httpx>=0.28.1,<1",
     "apscheduler>=3.11,<4",
+    "langgraph-checkpoint-sqlite==3.1.1",
 ]

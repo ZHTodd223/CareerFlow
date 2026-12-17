@@ -107,15 +107,16 @@ career/
     models.py                MatchVerdict / CriterionResult / JobMatch / MatchBatch
     criteria.py              硬条件判定（纯函数，无模型）
     service.py               MatchingService
-  agent_tools/               L3
-    __init__.py
-    models.py                ToolStatus / ToolResult
-    job_tools.py             search_jobs / match_jobs
-    material_tools.py        generate_material（依赖 A1）
-    application_tools.py     list_applications（依赖 A2）
-    schedule_tools.py        check_schedule_conflicts / find_free_slots（依赖 B3）
-    mail_tools.py            list_mail_events（依赖 B2）
-    registry.py              统一注册入口
+  agent_tools/               L3-A（已实现）
+    __init__.py              公共导出
+    models.py                ToolStatus / ToolReason / ToolResult
+    session_state.py         会话内可信岗位与授权（ToolSessionState / ToolSessionStore）
+    job_tools.py             search_jobs / match_jobs / explain_job_match
+    registry.py              build_career_tools 统一注册
+    material_tools.py        generate_material（依赖 A1，未实现）
+    application_tools.py     list_applications（依赖 A2，未实现）
+    schedule_tools.py        check_schedule_conflicts / find_free_slots（依赖 B3，未实现）
+    mail_tools.py            list_mail_events（依赖 B2，未实现）
   workflows/                 L4/L5
     __init__.py
     state.py                 图状态定义
@@ -207,15 +208,20 @@ career/
 
 ### 5.4 L3：Agent 工具
 
+**L3-A 已完成**（`feat/l3-agent-tools`）。本轮只做三个只读工具，不等 A1/A2/B2/B3。
+
 | 项 | 内容 |
 |---|---|
 | 输入 | 用户自然语言（经模型转成工具参数） |
 | 输出 | `ToolResult`（dict） |
-| 依赖 | `JobService`（已实现）、`MatchingService`（L1/L2）、A1/A2、B2/B3 |
-| 纪律 | 工具只调 service；异常转 `status=FAILED`；副作用工具需 `confirmed=True` |
-| 测试 | Fake service；正常/空/失败/拒绝四种 `status`；参数校验 |
+| 已实现工具 | `search_jobs`（`JobService`）、`match_jobs`（`MatchingService`）、`explain_job_match`（`MatchExplanationService`） |
+| 依赖 | 只用已实现的 `career/jobs`、`career/matching`；**不依赖 Embedding** |
+| 纪律 | 工具只调 service；异常转 `status=FAILED`；副作用工具（本轮未做）需 `confirmed=True` |
+| 测试 | Fake service；`ok`/`empty`/`failed`/`denied`/`unavailable` 五态；来源部分失败；会话隔离；关闭 Embedding 仍注册；一次真实工具循环 |
 
-**分阶段交付**：先做只依赖已实现模块的 `search_jobs`，其余等 A/B 完成后增量加。
+**分阶段交付**：`search_jobs` + `match_jobs` + `explain_job_match` 已完成；
+`generate_material`、`list_applications`、`check_schedule_conflicts`、`find_free_slots`、
+`list_mail_events` 等 A/B 完成后按同一范式增量加（见 `MODULE_CONTRACTS.md` 8.10）。
 
 ### 5.5 L4：LangGraph 工作流
 
@@ -283,8 +289,10 @@ L6 全量回归 + 联调 + 演示（2 天）
 | **L0** | ① `career/ui.py` 存在且被两个页面使用；② 无跨页面私有 import；③ 全量测试与合并前 `main` 数量一致且全绿；④ `docs/team/MODULE_CONTRACTS.md` 已发布；⑤ 契约冻结公告已发给 A/B |
 | **L1** | ① 五个维度各有 pass/fail/unknown 测试（`DEGREE`/`GRAD_YEAR`/`RECRUIT_TYPE` 当前只能 unknown，已如实记录）；② 纯函数，不调模型；③ 空列表/缺失字段/日期边界有测试；④ `hard_pass` 只由 `criteria` 决定 |
 | **L2** | ① Fake Model 三种情况测试；② 模型不能翻转 verdict；③ 解释中的事实可回指；④ 真实模型测试单独开关且通过 |
-| **L3** | ① `search_jobs` 工具能在对话中真实调用并返回岗位；② 四种 `status` 都有测试；③ 工具内无业务逻辑；④ 副作用工具未确认返回 `denied` |
-| **L4** | ① 两个任务同时暂停，重启后只恢复一个；② 拒绝/未批准/过期版本无执行记录；③ 并发双击只写一次回执；④ 业务提交后、检查点保存前中断，重跑仍只有一条回执 |
+| **L3** | ① `search_jobs` 工具能在对话中真实调用并返回岗位；② 五种 `status` 都有测试（`ok`/`empty`/`failed`/`denied`/`unavailable`）；③ 工具内无业务逻辑；④ 副作用工具未确认返回 `denied`（本轮无副作用工具，`explain_job_match` 未授权返回 `denied`） |
+| **L4-A** | ① 启动后进入等待审批且无执行记录；② 批准有效材料后恢复并产生模拟回执；③ 拒绝与材料版本过期都不执行投递；④ 两个不同 `thread_id` 互不影响；⑤ 不调用真实模型、不触达真实平台 |
+| **L4-B** | ① 两个任务暂停，进程退出后重启只恢复指定任务；② 暂停期间材料版本变化，恢复后拒绝执行旧审批；③ 回执已写入但检查点未保存时中断，恢复复用原回执不新增不刷新时间；④ `resume()` 不要求伪造新的用户批准，且无待执行节点时拒绝 |
+| **L4-C** | ① MySQL 仓储接入；② 并发双击同一任务只写一次回执；③ 检查点与业务事务的一致性策略 |
 | **L5** | ① P5 验收剧本完整跑通；② 无空档、用户拒绝、相邻不重叠、缓冲冲突四种边界有测试；③ 重规划次数有上限；④ 模型只解释不决策 |
 | **L6** | ① 全量回归通过且测试数不少于合并前 `main`；② 三条业务线（岗位→材料→投递、邮件→事件→日程、匹配→工具→工作流）联调通过；③ 演示脚本可重复执行；④ 真实/模拟清单齐全 |
 
