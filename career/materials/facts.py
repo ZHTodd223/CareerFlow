@@ -354,53 +354,43 @@ def _placeholder_statements(sections: list[str]) -> list[str]:
     return found
 
 
-def render_generation_content(
-    opening: list[str],
-    body: list[str],
-    closing: list[str],
-    raw_facts: list[dict],
-) -> str:
-    """按阅读顺序组装：开头文案 → 事实 → 正文文案 → 结尾文案。
-
-    事实位于结尾（落款/祝福语）之前，避免追加到落款之后。
-    """
-    blocks = [part.strip() for part in opening if isinstance(part, str) and part.strip()]
-    existing = "\n".join(blocks)
-    for fact in raw_facts:
-        statement = str(fact.get("statement", "")).strip()
-        if statement and statement not in existing:
-            blocks.append(statement)
-            existing = "\n".join(blocks)
-    for part in body:
-        if isinstance(part, str) and part.strip():
-            blocks.append(part.strip())
-    for part in closing:
-        if isinstance(part, str) and part.strip():
-            blocks.append(part.strip())
-    return "\n".join(blocks)
+def render_generation_content(raw_blocks: list[dict]) -> str:
+    """按模型给出的阅读顺序拼接正文：每个块是普通文案或一条事实断言。"""
+    lines: list[str] = []
+    for block in raw_blocks:
+        text = str(block.get("text", "") or "").strip()
+        fact = block.get("fact")
+        if text:
+            lines.append(text)
+        elif isinstance(fact, dict):
+            statement = str(fact.get("statement", "")).strip()
+            if statement:
+                lines.append(statement)
+    return "\n".join(lines)
 
 
 def validate_generated_facts(
-    parts: list[str],
-    raw_facts: list[dict],
+    raw_blocks: list[dict],
     resume: ConfirmedResume,
     material_type: MaterialType,
     content: str | None = None,
-    opening: list[str] | None = None,
-    closing: list[str] | None = None,
 ) -> tuple[list[MaterialFact], list[MaterialFact]]:
-    opening = opening or []
-    closing = closing or []
+    """按模型给出的块顺序核对正文文案与每个事实候选。"""
     if content is None:
-        content = render_generation_content(opening, parts, closing, raw_facts)
+        content = render_generation_content(raw_blocks)
     facts: list[MaterialFact] = []
     unsupported: list[MaterialFact] = []
-
-    declared_statements = [str(item.get("statement", "")).strip() for item in raw_facts]
+    declared_statements = [
+        str(block["fact"].get("statement", "")).strip()
+        for block in raw_blocks
+        if isinstance(block.get("fact"), dict)
+    ]
     declared_text = "\n".join(declared_statements)
-    for part in [*opening, *parts, *closing]:
-        for sentence in _split_sentences(part):
-            clean = _strip_bullet(sentence)
+
+    for block in raw_blocks:
+        text = str(block.get("text", "") or "")
+        for part in _split_sentences(text):
+            clean = _strip_bullet(part)
             if not clean or PLACEHOLDER_PATTERN.match(clean) or clean in declared_text:
                 continue
             if _is_protected_non_fact_sentence(clean, material_type):
@@ -408,11 +398,16 @@ def validate_generated_facts(
             if _contains_claim_signal(clean):
                 unsupported.append(MaterialFact(statement=clean, resume_field="", evidence=""))
 
-    for placeholder in _placeholder_statements([*opening, *parts, *closing]):
-        facts.append(MaterialFact(statement=placeholder, is_placeholder=True))
+    for block in raw_blocks:
+        text = str(block.get("text", "") or "")
+        for placeholder in _placeholder_statements([text]):
+            facts.append(MaterialFact(statement=placeholder, is_placeholder=True))
 
     seen_signatures: set[tuple[str, str, str, bool]] = set()
-    for item in raw_facts:
+    for block in raw_blocks:
+        item = block.get("fact")
+        if not isinstance(item, dict):
+            continue
         statement = str(item.get("statement", "")).strip()
         resume_field = str(item.get("resume_field", "")).strip()
         evidence = str(item.get("evidence", "")).strip()

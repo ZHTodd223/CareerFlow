@@ -20,6 +20,7 @@ from career.materials import (
 )
 from career.materials.models import (
     ConfirmedMaterial,
+    GeneratedMaterialBlock,
     GeneratedMaterialFact,
     MaterialDraft,
     MaterialFact,
@@ -122,28 +123,53 @@ class NoModelForEdit:
         raise AssertionError("update_draft/confirm 不应调用模型")
 
 
+def fact_block(fact: dict) -> GeneratedMaterialBlock:
+    return GeneratedMaterialBlock(
+        fact=GeneratedMaterialFact(
+            statement=fact["statement"],
+            resume_field=fact.get("resume_field", ""),
+            evidence=fact.get("evidence", ""),
+            is_placeholder=fact.get("is_placeholder", False),
+        )
+    )
+
+
 def output_with(
     parts=None,
     facts=None,
     *,
     opening=None,
     closing=None,
+    body=None,
+    blocks=None,
 ) -> MaterialGenerationOutput:
-    """构造结构化输出：parts 默认映射到 body；需要分段时可显式提供 opening/closing。"""
-    return MaterialGenerationOutput(
-        opening=list(opening or []),
-        body=list(parts or []),
-        closing=list(closing or []),
-        facts=[
-            GeneratedMaterialFact(
-                statement=fact["statement"],
-                resume_field=fact.get("resume_field", ""),
-                evidence=fact.get("evidence", ""),
-                is_placeholder=fact.get("is_placeholder", False),
-            )
-            for fact in (facts or [])
-        ],
-    )
+    """构造结构化输出。
+
+    - blocks 给出时直接使用（用于精确控制普通文案与事实的阅读顺序）；
+    - 否则按 opening → body(parts) → facts → closing 构造，兼容既有测试。
+    """
+    if blocks is not None:
+        normalized: list[GeneratedMaterialBlock] = []
+        for block in blocks:
+            if isinstance(block, GeneratedMaterialBlock):
+                normalized.append(block)
+            elif isinstance(block, dict) and "text" in block:
+                normalized.append(GeneratedMaterialBlock(text=block["text"]))
+            else:
+                normalized.append(fact_block(block))
+        return MaterialGenerationOutput(blocks=normalized)
+    if body is None:
+        body = parts
+    blocks_list: list[GeneratedMaterialBlock] = []
+    for text in opening or []:
+        blocks_list.append(GeneratedMaterialBlock(text=text))
+    for text in body or []:
+        blocks_list.append(GeneratedMaterialBlock(text=text))
+    for fact in facts or []:
+        blocks_list.append(fact_block(fact))
+    for text in closing or []:
+        blocks_list.append(GeneratedMaterialBlock(text=text))
+    return MaterialGenerationOutput(blocks=blocks_list)
 
 
 def generate(
@@ -155,8 +181,14 @@ def generate(
     job=None,
     opening=None,
     closing=None,
+    body=None,
+    blocks=None,
 ):
-    model = FakeMaterialModel(result=output_with(parts, facts, opening=opening, closing=closing))
+    model = FakeMaterialModel(
+        result=output_with(
+            parts, facts, opening=opening, closing=closing, body=body, blocks=blocks
+        )
+    )
     service = MaterialService(model=model)
     record = service.generate(
         resume or make_resume(),
@@ -942,15 +974,16 @@ class ReviewRegressionTests(unittest.TestCase):
 
     def test_cover_letter_facts_stay_before_signature(self):
         _, record = generate(
-            opening=["尊敬的招聘负责人：", "您好！"],
-            parts=["我非常希望加入贵公司。"],
-            closing=["此致", "敬礼"],
-            facts=[
+            blocks=[
+                {"text": "尊敬的招聘负责人：您好！"},
                 {
                     "statement": "我掌握 Python。",
                     "resume_field": "profile.skills",
                     "evidence": "技能：Python",
-                }
+                },
+                {"text": "我非常希望加入贵公司。"},
+                {"text": "此致"},
+                {"text": "敬礼"},
             ],
         )
         content = record.draft.content
@@ -974,39 +1007,82 @@ class ReviewRegressionTests(unittest.TestCase):
 
         model = FakeMaterialModel(
             result=output_with(
-                opening=["尊敬的招聘负责人："],
-                parts=["您好！"],
-                closing=["此致"],
-                facts=[
+                blocks=[
+                    {"text": "尊敬的招聘负责人："},
+                    {"text": "您好！"},
                     {
                         "statement": "我掌握 Python。",
                         "resume_field": "profile.skills",
                         "evidence": "技能：Python",
-                    }
-                ],
+                    },
+                    {"text": "此致"},
+                ]
             )
         )
         run_closed_loop(MaterialService(model=model))
         self.assertEqual(len(model.calls), 1)
 
-    def test_self_intro_facts_stay_before_closing_and_content_consistent(self):
+    def test_self_intro_has_complete_spoken_and_text_versions(self):
         _, record = generate(
-            opening=["口头版（约1分钟）："],
-            parts=["文字版："],
-            closing=["谢谢！"],
-            facts=[
+            blocks=[
+                {"text": "口头版（约1分钟）："},
                 {
                     "statement": "我是青禾理工大学计算机科学与技术专业的大三学生。",
                     "resume_field": "profile.school",
                     "evidence": "教育背景：青禾理工大学 计算机科学与技术",
-                }
+                },
+                {
+                    "statement": "我掌握 Python 与 FastAPI。",
+                    "resume_field": "profile.skills",
+                    "evidence": "技能：Python",
+                },
+                {"text": "文字版："},
+                {
+                    "statement": "我来自青禾理工大学，专业是计算机科学与技术，掌握 Python 与 FastAPI。",
+                    "resume_field": "profile.school",
+                    "evidence": "教育背景：青禾理工大学 计算机科学与技术",
+                },
+                {"text": "谢谢！"},
             ],
             material_type=MaterialType.SELF_INTRO,
         )
         content = record.draft.content
-        self.assertEqual(content.splitlines()[0], "口头版（约1分钟）：")
-        self.assertLess(content.find("我是青禾理工大学"), content.find("文字版："))
-        self.assertLess(content.find("文字版："), content.find("谢谢！"))
+        spoken_index = content.find("口头版（约1分钟）：")
+        text_index = content.find("文字版：")
+        closing_index = content.find("谢谢！")
+        self.assertNotEqual(spoken_index, -1)
+        self.assertNotEqual(text_index, -1)
+        self.assertNotEqual(closing_index, -1)
+        self.assertLess(spoken_index, text_index)
+        self.assertLess(text_index, closing_index)
+        spoken_part = content[spoken_index:text_index]
+        text_part = content[text_index:closing_index]
+        # 两个版本都必须各自包含完整事实内容，不能把全部内容挤到文字版标题之前。
+        self.assertIn("青禾理工大学", spoken_part)
+        self.assertIn("FastAPI", spoken_part)
+        self.assertIn("青禾理工大学", text_part)
+        self.assertIn("FastAPI", text_part)
         self.assertTrue(all(fact.statement in content for fact in record.draft.facts))
+
+    def test_self_intro_rejects_unsupported_claim_in_one_version(self):
+        _, record = generate(
+            blocks=[
+                {"text": "口头版（约1分钟）："},
+                {
+                    "statement": "我是青禾理工大学计算机科学与技术专业的大三学生。",
+                    "resume_field": "profile.school",
+                    "evidence": "教育背景：青禾理工大学 计算机科学与技术",
+                },
+                {"text": "文字版："},
+                {
+                    "statement": "我在校园二手交易平台项目中将接口响应时间降低 80%。",
+                    "resume_field": "profile.projects",
+                    "evidence": "项目：校园二手交易平台，使用 FastAPI 开发后端接口。",
+                },
+                {"text": "谢谢！"},
+            ],
+            material_type=MaterialType.SELF_INTRO,
+        )
+        self.assertTrue(any("80%" in item.statement for item in record.draft.unsupported_claims))
 if __name__ == "__main__":
     unittest.main()

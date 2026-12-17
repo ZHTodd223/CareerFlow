@@ -41,8 +41,8 @@ def _ensure_aware(value: datetime) -> bool:
 def _unresolved_claims(record: MaterialRecord) -> list[dict]:
     """确认前的防线：草稿仍声称的无依据断言。
 
-    仅当当前草稿仍保留未解决记录，或 facts 中出现明显越界断言（如硬性个人事实信号却
-    缺少可核对证据）时拒绝确认；不把正文整体重跑，以免误伤已确认的合法内容。
+    这里只基于当前内存中的 MaterialRecord 做防御性复查，不是可信边界：
+    调用方仍可构造或篡改记录。持久化、服务端可信记录与访问控制由 A2/A3 阶段解决。
     """
     if record.draft is None:
         return []
@@ -130,20 +130,23 @@ class MaterialService:
             )
 
     @staticmethod
-    def _render_output(output: MaterialGenerationOutput) -> tuple[str, list[dict]]:
-        raw_facts = [
-            {
-                "statement": fact.statement,
-                "resume_field": fact.resume_field,
-                "evidence": fact.evidence,
-                "is_placeholder": fact.is_placeholder,
-            }
-            for fact in output.facts
-        ]
-        return (
-            fact_rules.render_generation_content(output.opening, output.body, output.closing, raw_facts),
-            raw_facts,
-        )
+    def _raw_blocks(output: MaterialGenerationOutput) -> list[dict]:
+        blocks: list[dict] = []
+        for block in output.blocks:
+            if block.text is not None and block.text.strip():
+                blocks.append({"text": block.text})
+            elif block.fact is not None:
+                blocks.append(
+                    {
+                        "fact": {
+                            "statement": block.fact.statement,
+                            "resume_field": block.fact.resume_field,
+                            "evidence": block.fact.evidence,
+                            "is_placeholder": block.fact.is_placeholder,
+                        }
+                    }
+                )
+        return blocks
 
     def generate(
         self,
@@ -184,17 +187,15 @@ class MaterialService:
         else:
             raise MaterialGenerationError("材料生成失败：模型未返回有效的结构化结果。")
 
-        content, raw_facts = self._render_output(output)
+        raw_blocks = self._raw_blocks(output)
+        content = fact_rules.render_generation_content(raw_blocks)
         self._validate_output(content)
 
         facts, unsupported = fact_rules.validate_generated_facts(
-            output.body,
-            raw_facts,
+            raw_blocks,
             resume_snapshot,
             material_type,
             content,
-            opening=output.opening,
-            closing=output.closing,
         )
         draft = MaterialDraft(
             material_type=material_type,

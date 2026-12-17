@@ -132,7 +132,7 @@ class MaterialValidationError(MaterialError):
     """草稿内容不合法（例如 content 为空、超长）。"""
 
 
-# 内部结构化输出模型：模型只能提交分段文案与待校验的事实候选，
+# 内部结构化输出模型：模型只能提交按阅读顺序排列的内容块与待校验的事实候选，
 # 不能直接提交 user_supplied、unsupported_claims 或版本字段（由服务计算）。
 class GeneratedMaterialFact(BaseModel):
     """模型输出的一条事实候选；来源标记由服务根据简历证据重新判定。"""
@@ -148,32 +148,33 @@ class GeneratedMaterialFact(BaseModel):
     )
 
 
-class MaterialGenerationOutput(BaseModel):
-    """模型一次结构化输出的完整内容。
+class GeneratedMaterialBlock(BaseModel):
+    """正文中的一个按阅读顺序排列的内容块。
 
-    正文由 opening / body / closing 三段按阅读顺序组装：
-    - opening：标题、称呼、问候语等开头文案；
-    - body：正文中的普通文案（建议、面试问题、连接语），以及按顺序排列的事实；
-    - closing：落款、结尾、祝福语。
+    text 为普通文案（标题、称呼、建议、问题、连接语、落款等）；
+    fact 为该位置上的事实断言候选。两者只能提供一个。
     """
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    opening: list[str] = Field(
-        default_factory=list,
-        description="开头普通文案：标题、称呼、问候语等",
+    text: str | None = Field(default=None, description="普通文案；与 fact 二选一")
+    fact: GeneratedMaterialFact | None = Field(
+        default=None, description="事实断言候选；与 text 二选一"
     )
-    body: list[str] = Field(
+
+
+class MaterialGenerationOutput(BaseModel):
+    """模型一次结构化输出的完整内容。
+
+    blocks 按从开头到结尾的阅读顺序排列，每个位置可以是普通文案或一条事实；
+    服务只负责校验并顺序拼接，不再把全部事实集中放到某一个固定位置。
+    """
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    blocks: list[GeneratedMaterialBlock] = Field(
         default_factory=list,
-        description="正文普通文案：建议、面试问题、连接语、章节标题等（不要放个人事实断言）",
-    )
-    closing: list[str] = Field(
-        default_factory=list,
-        description="结尾普通文案：落款、祝福语、致谢等",
-    )
-    facts: list[GeneratedMaterialFact] = Field(
-        default_factory=list,
-        description="正文中关于用户的事实断言候选；按阅读顺序排列，每条都必须能由简历证据或用户补充确认支撑",
+        description="按阅读顺序排列的正文内容块；普通文案与事实候选交错出现",
     )
 
 
