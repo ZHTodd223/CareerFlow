@@ -7,9 +7,15 @@
 ``career.workflows.memory_stores`` 显式导入，让"这是替身"在 import 语句上就看得见。
 """
 from career.workflows.approval import ApprovalWorkflow
+from career.workflows.checkpoint import (
+    DEFAULT_CHECKPOINT_PATH,
+    memory_checkpointer,
+    sqlite_checkpointer,
+)
 from career.workflows.errors import (
     WorkflowActionNotSupported,
     WorkflowError,
+    WorkflowNotResumableError,
     WorkflowNotStartedError,
 )
 from career.workflows.graph import build_approval_graph
@@ -41,15 +47,19 @@ __all__ = [
     "ApprovalTask",
     "ApprovalTaskSource",
     "ApprovalWorkflow",
+    "DEFAULT_CHECKPOINT_PATH",
     "ReceiptStore",
     "RunStage",
     "SUBMIT_APPLICATION_ACTION",
     "SimulatedReceipt",
     "WorkflowActionNotSupported",
     "WorkflowError",
+    "WorkflowNotResumableError",
     "WorkflowNotStartedError",
     "WorkflowOutcome",
     "WorkflowRun",
     "WorkflowStores",
     "build_approval_graph",
+    "memory_checkpointer",
+    "sqlite_checkpointer",
 ]

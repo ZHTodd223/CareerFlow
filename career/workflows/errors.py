@@ -26,3 +26,12 @@ class WorkflowActionNotSupported(WorkflowError):
     本轮只支持模拟投递 ``submit_application``。其他动作（发邮件、改期、建日程）
     需要各自的执行器与副作用边界，不能复用投递这条路径。
     """
+
+
+class WorkflowNotResumableError(WorkflowError):
+    """对不可恢复的任务调用 ``resume``。
+
+    只有"已保存有效批准、且还有待执行节点"的任务才能恢复执行。仍在等待审批的
+    任务应该走 ``decide``；已经结束的任务没有待执行的节点。强行恢复这两种，
+    等于凭空执行一个用户没同意（或已经结束）的动作。
+    """

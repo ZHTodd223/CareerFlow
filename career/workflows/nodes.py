@@ -227,20 +227,24 @@ class ApprovalNodes:
     def execute(self, state: dict) -> dict:
         """写一条模拟回执。**整张图唯一有副作用的节点。**
 
-        走到这里说明：用户明确批准过，且 ``validate`` 刚刚确认任务、动作与材料
-        仍然有效。
+        **本节点会在恢复时重跑，因此不能假定 ``validate`` 的结论仍然有效。**
+        进程中断后用 ``invoke(None)`` 续跑时，LangGraph 只会重跑待执行节点
+        （实测确认：``validate`` 不会再跑一遍）。所以这里必须自己重新核对业务
+        事实 —— 否则"暂停时材料是版本 3，恢复时已变成版本 4"就会被漏掉。
 
-        **先查已有回执，有就复用。** 恢复流程可能因为进程中断、重复 ``decide``
-        或未来换了持久化检查点而被重复推进；先读后写让"已经有回执"的情况直接
-        返回那一条，而不是再写一次。
+        三道门，按顺序：
 
-        注意这只做到**首次保存后复用**，**不是并发事务级幂等**：两个进程同时进入
+        1. **已有回执就复用**：回执已写入但检查点没推进时（进程在执行后、保存前
+           被杀），恢复会再进本节点。直接返回原回执，不新增、不刷新时间。
+        2. **重新核对业务事实**：任务与投递记录都重新读，比对材料版本、动作与
+           ``draft`` 状态。不通过就写 ``validation_error`` 并且**不写回执**。
+        3. 都通过才写回执。
+
+        注意幂等只做到**首次保存后复用**，**不是并发事务级幂等**：两个进程同时进入
         本节点时，两边都可能读到"还没有回执"，然后各写一次。真正的幂等需要唯一
-        动作键 + 数据库唯一约束 + 事务，属 L4-B。
-
-        图状态用**实际返回的那条回执**更新，保证状态与存储一致（复用时状态里也是
-        原来那条的时间，不会被刷成"现在"）。
+        动作键 + 数据库唯一约束 + 事务，属 L4-C。
         """
+        # 1. 回执已存在 → 复用，不再核对也不再写。
         existing = self._stores.receipts.get(state["task_id"])
         if existing is not None:
             return {
@@ -248,6 +252,12 @@ class ApprovalNodes:
                 "executed_at": existing.submitted_at.isoformat(),
             }
 
+        # 2. 重新核对业务事实（恢复时 validate 不会重跑）。
+        stale_reason = self._revalidate(state)
+        if stale_reason:
+            return {"validation_error": stale_reason}
+
+        # 3. 写回执。存储的 save 遇到已有记录会返回旧的，所以这里用返回值更新状态。
         receipt = SimulatedReceipt(
             task_id=state["task_id"],
             application_id=state["application_id"],
@@ -263,6 +273,44 @@ class ApprovalNodes:
             "receipt": saved.model_dump(mode="json"),
             "executed_at": saved.submitted_at.isoformat(),
         }
+
+    def _revalidate(self, state: dict) -> str:
+        """执行前重新核对业务事实，返回失效原因（空字符串表示通过）。
+
+        与 ``validate`` 的区别：``validate`` 在审批刚批准时跑一次，本方法在**每次
+        真正执行前**跑。恢复流程不会重跑 ``validate``，所以这里是最后一道防线。
+        """
+        task = self._stores.tasks.get_task(state["task_id"])
+        if task is None:
+            return f"任务 {state['task_id']} 在执行前已被删除。"
+
+        application = self._stores.applications.get(task.application_id)
+        if application is None:
+            return f"投递记录 {task.application_id} 在执行前已被删除。"
+
+        if application.material_version != state["material_version"]:
+            return (
+                f"材料版本已从 {state['material_version']} 变为 "
+                f"{application.material_version}，批准时的内容已失效，未执行。"
+            )
+
+        if task.material_version != state["material_version"]:
+            return (
+                f"任务的材料版本已从 {state['material_version']} 变为 "
+                f"{task.material_version}，批准已过期，未执行。"
+            )
+
+        if task.action != state["action"]:
+            return (
+                f"任务动作已从 {state['action']} 变为 {task.action}，未执行。"
+            )
+
+        if application.status != DRAFT_STATUS:
+            return (
+                f"投递记录当前状态为 {application.status}，只有 draft 可以提交。"
+            )
+
+        return ""
 
 
 def _normalize_decision(raw) -> str:

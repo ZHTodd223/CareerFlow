@@ -21,7 +21,10 @@
 """
 from langgraph.types import Command
 
-from career.workflows.errors import WorkflowNotStartedError
+from career.workflows.errors import (
+    WorkflowNotResumableError,
+    WorkflowNotStartedError,
+)
 from career.workflows.graph import build_approval_graph
 from career.workflows.nodes import ApprovalNodes, WorkflowStores
 from career.workflows.state import (
@@ -121,14 +124,71 @@ class ApprovalWorkflow:
         self._graph.invoke(Command(resume=decision.value), config=config)
         return self.inspect(task_id)
 
+    def resume(self, task_id: str) -> WorkflowRun:
+        """受控恢复一个"已批准但执行没跑完"的任务。
+
+        **不要求用户再批准一次。** 这种任务在检查点里已经有 ``decision=approved``，
+        只是执行节点没走完（进程被杀、节点抛异常、检查点没推进）。此时用
+        ``invoke(None)`` 让图从待执行节点继续 —— LangGraph 会接着跑 ``next`` 里的
+        节点，不会重新询问确认。
+
+        两种会被恢复的情况：
+
+        1. **执行中断**：已批准、没回执、``next`` 非空。
+        2. **检查点落后**：回执已写入但检查点没保存成功，``next`` 仍指向 ``execute``。
+           这种情况下 ``execute`` 会先看到已有回执并直接复用，因此恢复是安全的，
+           而且能让检查点追上业务事实。
+
+        拒绝的情况：
+
+        - 未启动 → ``WorkflowNotStartedError``；
+        - 仍在等待审批 → ``WorkflowNotResumableError``（应该走 ``decide``）；
+        - 没有待执行节点 → ``WorkflowNotResumableError``（已经正常结束）。
+
+        判断依据是 ``pending_nodes`` 而不是 ``stage``：检查点落后的任务在 ``inspect``
+        里已经报 ``executed``（回执是业务事实，更权威），但它仍有待执行节点，
+        需要一次恢复把检查点补上。
+
+        业务事实由 ``execute`` 自己重新核对，所以这里不需要（也不应该）假定
+        ``validate`` 的旧结论仍然有效。
+        """
+        existing = self.inspect(task_id)
+        if existing.stage is RunStage.NOT_STARTED:
+            raise WorkflowNotStartedError(
+                f"任务 {task_id} 尚未启动，没有可恢复的执行点。"
+            )
+        if existing.stage is RunStage.AWAITING_APPROVAL:
+            # 还在等用户决定，恢复执行是不对的 —— 应该先 decide()。
+            raise WorkflowNotResumableError(
+                f"任务 {task_id} 仍在等待审批，请先调用 decide() 给出批准或拒绝。"
+            )
+        if not existing.pending_nodes:
+            # 图已经走到 END，没有待执行节点。
+            raise WorkflowNotResumableError(
+                f"任务 {task_id} 已结束（{existing.outcome}），没有待恢复的执行。"
+            )
+
+        config = self.thread_config(task_id)
+        self._graph.invoke(None, config=config)
+        return self.inspect(task_id)
+
     # ---- 只读 ----------------------------------------------------------
 
     def inspect(self, task_id: str) -> WorkflowRun:
         """读当前状态，不推进图。
 
-        结局的判定顺序有讲究：先看有没有待确认（``interrupts``），再看回执，
-        最后才用 ``validation_error`` / ``decision`` 判断拒绝或失效。这样"仍在等待"
-        永远不会被误报成"已拒绝"。
+        判定顺序经过两轮修正，**不能只看"有没有回执"**：
+
+        1. **有 ``interrupts``** → 等待审批。中断载荷就是待确认信息。
+        2. **有回执** → 已执行。回执是业务事实，比检查点更权威（检查点可能因为
+           进程在执行后、保存前被杀而落后）。
+        3. **有 ``validation_error``** → 已失效（材料过期、任务被删、非 draft）。
+        4. **``next`` 非空** → **执行中断**。用户已批准，但还有节点没跑完。
+           这是 L4-B 新增的判定：此前这里会掉到最后的 ``rejected``，
+           把"执行到一半被打断"误报成"用户拒绝了"。
+        5. **``decision`` 是 rejected** → 已拒绝。
+        6. 其余（已完成且无回执、无失效原因）→ 也按已拒绝处理：图正常走到
+           ``END`` 却没留下任何执行痕迹，只能是拒绝分支。
         """
         config = self.thread_config(task_id)
         snapshot = self._graph.get_state(config)
@@ -137,6 +197,8 @@ class ApprovalWorkflow:
         if not values:
             return WorkflowRun(task_id=task_id, stage=RunStage.NOT_STARTED)
 
+        pending = tuple(snapshot.next or ())
+
         if snapshot.interrupts:
             request = _read_request(snapshot.interrupts[0].value)
             return WorkflowRun(
@@ -144,6 +206,7 @@ class ApprovalWorkflow:
                 stage=RunStage.AWAITING_APPROVAL,
                 outcome=WorkflowOutcome.AWAITING_APPROVAL,
                 request=request,
+                pending_nodes=pending,
             )
 
         receipt = self._stores.receipts.get(task_id)
@@ -153,6 +216,7 @@ class ApprovalWorkflow:
                 stage=RunStage.FINISHED,
                 outcome=WorkflowOutcome.EXECUTED,
                 receipt=receipt,
+                pending_nodes=pending,
             )
 
         invalid_reason = values.get("validation_error", "")
@@ -162,12 +226,23 @@ class ApprovalWorkflow:
                 stage=RunStage.FINISHED,
                 outcome=WorkflowOutcome.INVALID,
                 invalid_reason=invalid_reason,
+                pending_nodes=pending,
+            )
+
+        if pending:
+            # 已批准、没回执、还有节点没跑 —— 执行中途停住了，可受控恢复。
+            return WorkflowRun(
+                task_id=task_id,
+                stage=RunStage.RESUMABLE,
+                outcome=WorkflowOutcome.INTERRUPTED,
+                pending_nodes=pending,
             )
 
         return WorkflowRun(
             task_id=task_id,
             stage=RunStage.FINISHED,
             outcome=WorkflowOutcome.REJECTED,
+            pending_nodes=pending,
         )
 
 

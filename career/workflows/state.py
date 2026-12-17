@@ -77,12 +77,18 @@ class ApprovalDecision(StrEnum):
 
 
 class WorkflowOutcome(StrEnum):
-    """一张审批图的最终结局。四种互斥，不允许用"没有回执"冒充成功。"""
+    """一张审批图的结局。
+
+    五种互斥，不允许用"没有回执"冒充成功，也不允许把"执行中断"说成"已拒绝"。
+    """
 
     AWAITING_APPROVAL = "awaiting_approval"
     REJECTED = "rejected"
     INVALID = "invalid"
     EXECUTED = "executed"
+    # 用户已批准，但执行没有正常结束（进程中断、节点抛异常、检查点未推进）。
+    # 这种任务可以受控恢复，**不需要**伪造一次新的用户批准。
+    INTERRUPTED = "interrupted"
 
 
 class RunStage(StrEnum):
@@ -90,6 +96,8 @@ class RunStage(StrEnum):
 
     NOT_STARTED = "not_started"
     AWAITING_APPROVAL = "awaiting_approval"
+    # 有已保存的批准，但还有待执行节点没跑完。可调用 resume() 继续。
+    RESUMABLE = "resumable"
     FINISHED = "finished"
 
 
@@ -180,6 +188,13 @@ class WorkflowRun(BaseModel):
     invalid_reason: str = Field(
         default="", description="outcome=invalid 时说明哪一项校验没过"
     )
+    pending_nodes: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "LangGraph 快照里尚未执行的节点名。非空且没有待确认信息时，说明任务"
+            "在执行中途停住了，可调用 resume() 受控继续"
+        ),
+    )
 
     @property
     def awaiting_approval(self) -> bool:
@@ -188,3 +203,8 @@ class WorkflowRun(BaseModel):
     @property
     def executed(self) -> bool:
         return self.outcome is WorkflowOutcome.EXECUTED
+
+    @property
+    def interrupted(self) -> bool:
+        """用户已批准但执行没跑完，可以 resume()。"""
+        return self.stage is RunStage.RESUMABLE
