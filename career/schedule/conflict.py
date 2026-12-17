@@ -15,14 +15,28 @@
 """
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
+from functools import lru_cache
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from career.schedule.models import (
     ConflictKind,
     ConflictResult,
     FreeSlot,
+    ScheduleConflictError,
     ScheduleItem,
     ScheduleValidationError,
     TimeRange,
+)
+
+# 缓冲必须能围绕 1900–2200 年内任意带时区输入做加减而不超出 datetime 范围。
+# 两端各留两天余量，覆盖本地时间换算到 UTC 时可能出现的日期偏移。
+_EARLIEST_NORMALIZED_UTC = datetime(1899, 12, 30, tzinfo=timezone.utc)
+_LATEST_NORMALIZED_UTC = datetime(2201, 1, 2, tzinfo=timezone.utc)
+MAX_BUFFER_MINUTES = min(
+    (_EARLIEST_NORMALIZED_UTC - datetime.min.replace(tzinfo=timezone.utc))
+    // timedelta(minutes=1),
+    (datetime.max.replace(tzinfo=timezone.utc) - _LATEST_NORMALIZED_UTC)
+    // timedelta(minutes=1),
 )
 
 
@@ -33,6 +47,18 @@ class _NormalizedRange:
     start: datetime
     end: datetime
     zone: tzinfo
+
+
+@lru_cache(maxsize=1)
+def _iana_timezone_rules() -> tuple[tzinfo, ...]:
+    """只读时区规则缓存，仅写入校验在已观察规则不足时按需使用。"""
+    rules: list[tzinfo] = []
+    for key in sorted(available_timezones()):
+        try:
+            rules.append(ZoneInfo(key))
+        except ZoneInfoNotFoundError:
+            continue
+    return tuple(rules)
 
 
 class _TimezoneContext:
@@ -57,7 +83,7 @@ class _TimezoneContext:
     def add(self, value: datetime, *, label: str) -> None:
         self._samples.append((value, label))
 
-    def validate(self) -> None:
+    def validate(self, *, infer_iana_rules: bool = True) -> None:
         if len(self._samples) < 2:
             return
         candidates: list[tzinfo] = list(self._reference_zones)
@@ -72,6 +98,16 @@ class _TimezoneContext:
                 for value, _ in self._samples
             ):
                 return
+        if infer_iana_rules:
+            # 固定偏移可能只覆盖某地冬令时/夏令时的一段。仅在已观察到的规则
+            # 无法解释时，才在标准 IANA 数据库中寻找能统一解释全部时刻的规则。
+            # 读写两侧默认使用同一判定，避免写侧接受而读侧拒绝。
+            for candidate in _iana_timezone_rules():
+                if all(
+                    value.astimezone(candidate).utcoffset() == value.utcoffset()
+                    for value, _ in self._samples
+                ):
+                    return
         _, first_label = self._samples[0]
         raise ScheduleValidationError(
             f"{first_label} 与其余输入的时区不一致；请先统一时区，不做隐式转换"
@@ -153,6 +189,37 @@ def _whole_seconds(delta: timedelta) -> int:
     return delta.days * 86400 + delta.seconds
 
 
+def _buffer_padding(buffer_minutes: int) -> timedelta:
+    """统一校验缓冲参数并返回对应时长；极端值在参与任何算术前拒绝。"""
+    buffer_minutes = _require_int("buffer_minutes", buffer_minutes, minimum=0)
+    if buffer_minutes > MAX_BUFFER_MINUTES:
+        raise ScheduleValidationError(
+            f"buffer_minutes 不能大于 {MAX_BUFFER_MINUTES}"
+        )
+    return timedelta(minutes=buffer_minutes)
+
+
+def _normalize_schedule_items(
+    items: list[ScheduleItem],
+    *,
+    reference_zones: tuple[tzinfo, ...] = (),
+    label: str = "items",
+    infer_iana_rules: bool = True,
+) -> list[_NormalizedRange]:
+    """复用同一套校验并返回各自区间；服务写入与纯函数计算共用此入口。"""
+    context = _TimezoneContext(reference_zones)
+    normalized = [
+        _normalize_range(
+            item.time_range,
+            label=f"{label}[{index}].time_range",
+            context=context,
+        )
+        for index, item in enumerate(items)
+    ]
+    context.validate(infer_iana_rules=infer_iana_rules)
+    return normalized
+
+
 def detect_conflicts(
     items: list[ScheduleItem], *, buffer_minutes: int = 0
 ) -> list[ConflictResult]:
@@ -165,6 +232,7 @@ def detect_conflicts(
     first_item_id / second_item_id 取输入列表中的先后顺序；每个无序对只检查一次。
     结果按 (first_item_id, second_item_id) 稳定排序，保证相同输入相同输出。
     本函数只报告事实，不判断优先级，也不决定移动哪一条。
+    重复的 item_id 是非法输入，抛 ScheduleConflictError，不把同一条日程当作两条。
     """
     return _detect_conflicts(items, buffer_minutes=buffer_minutes)
 
@@ -176,19 +244,18 @@ def _detect_conflicts(
     reference_zones: tuple[tzinfo, ...] = (),
 ) -> list[ConflictResult]:
     """冲突检测实现；服务层可带入查询窗口的时区规则作为共同上下文。"""
-    buffer_minutes = _require_int("buffer_minutes", buffer_minutes, minimum=0)
+    _buffer_padding(buffer_minutes)
     required_buffer_seconds = buffer_minutes * 60
 
-    context = _TimezoneContext(reference_zones)
-    normalized = [
-        _normalize_range(
-            item.time_range,
-            label=f"items[{index}].time_range",
-            context=context,
-        )
-        for index, item in enumerate(items)
-    ]
-    context.validate()
+    seen_ids: set[str] = set()
+    for item in items:
+        if item.item_id in seen_ids:
+            raise ScheduleConflictError(f"日程 item_id 重复：{item.item_id}")
+        seen_ids.add(item.item_id)
+
+    normalized = _normalize_schedule_items(
+        items, reference_zones=reference_zones
+    )
 
     conflicts: list[ConflictResult] = []
     for first_index, first in enumerate(items):
@@ -262,7 +329,7 @@ def find_free_slots(
     返回的 FreeSlot.duration_seconds 是实际空闲秒数。
     """
     min_minutes = _require_int("min_minutes", min_minutes, minimum=0)
-    buffer_minutes = _require_int("buffer_minutes", buffer_minutes, minimum=0)
+    padding = _buffer_padding(buffer_minutes)
 
     context = _TimezoneContext()
     normalized_window = _normalize_range(window, label="window", context=context)
@@ -275,7 +342,6 @@ def find_free_slots(
     window_start = normalized_window.start
     window_end = normalized_window.end
     output_zone = normalized_window.zone
-    padding = timedelta(seconds=buffer_minutes * 60)
 
     clipped: list[tuple[datetime, datetime]] = []
     for busy_range in normalized_busy:
@@ -341,7 +407,7 @@ def suggest_candidate_slots(
     也不按 kind、flexibility 或任何评分排序；所有日程都只作为占用时间参与计算。
     """
     _require_int("duration_minutes", duration_minutes, minimum=1)
-    _require_int("buffer_minutes", buffer_minutes, minimum=0)
+    _buffer_padding(buffer_minutes)
     _require_int("limit", limit, minimum=0)
 
     candidates = find_free_slots(

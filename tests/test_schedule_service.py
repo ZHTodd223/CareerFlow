@@ -4,10 +4,12 @@ import unittest
 from zoneinfo import ZoneInfo
 
 from career.schedule import FreeSlot, ScheduleItem, ScheduleService, TimeRange
+from career.schedule.conflict import MAX_BUFFER_MINUTES, detect_conflicts
 from career.schedule.models import (
     ConflictKind,
     ScheduleFlexibility,
     ScheduleKind,
+    ScheduleValidationError,
 )
 from career.schedule.repository import MemoryScheduleRepository, ScheduleRepository
 
@@ -199,7 +201,8 @@ class ServiceCrudTests(unittest.TestCase):
 
         repo = MemoryScheduleRepository()
         service = ScheduleService(repo)
-        service.create(
+        # 模拟整改前的遗留/直接写入数据：查询侧仍须防御，不能假定库内一定合法。
+        repo.create(
             make_item(
                 "fractional",
                 at(hour=9),
@@ -208,6 +211,193 @@ class ServiceCrudTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             service.list_between(span(at(hour=9), at(hour=12)))
+
+
+class ServiceWriteValidationTests(unittest.TestCase):
+    """写入前复用纯函数校验：失败不落库、不破坏旧值、不截断、不转时区。"""
+
+    def setUp(self):
+        self.repository = MemoryScheduleRepository()
+        self.service = ScheduleService(self.repository, clock=lambda: CHECKED_AT)
+
+    def test_create_rejects_fractional_start_or_end_without_leaving_record(self):
+        cases = {
+            "start": (at(hour=9).replace(microsecond=1), at(hour=10)),
+            "end": (at(hour=9), at(hour=10).replace(microsecond=500000)),
+        }
+        for suffix, (start, end) in cases.items():
+            item_id = f"fractional-{suffix}"
+            with self.subTest(suffix=suffix):
+                with self.assertRaises(ScheduleValidationError):
+                    self.service.create(make_item(item_id, start, end))
+                self.assertIsNone(self.service.get(item_id))
+                self.assertEqual(self.repository.list_all(), [])
+
+    def test_update_rejects_fractional_time_and_keeps_old_record_intact(self):
+        original = self.service.create(
+            make_item("synthetic-1", at(hour=9), at(hour=10), note="原记录")
+        )
+        for start, end in [
+            (at(hour=11).replace(microsecond=1), at(hour=12)),
+            (at(hour=11), at(hour=12).replace(microsecond=999999)),
+        ]:
+            candidate = original.model_copy(
+                update={
+                    "title": "不应生效的修改",
+                    "note": "不应被保存",
+                    "time_range": span(start, end),
+                }
+            )
+            with self.subTest(start_microsecond=start.microsecond, end_microsecond=end.microsecond):
+                with self.assertRaises(ScheduleValidationError):
+                    self.service.update(candidate)
+                self.assertEqual(self.service.get("synthetic-1"), original)
+                self.assertEqual(self.repository.list_all(), [original])
+
+    def test_create_rejects_constructed_invalid_ranges_without_writing(self):
+        naive_start = datetime(2026, 12, DAY, 10)
+        invalid_ranges = {
+            "equal": TimeRange.model_construct(start=at(hour=10), end=at(hour=10)),
+            "reversed": TimeRange.model_construct(start=at(hour=11), end=at(hour=10)),
+            "naive": TimeRange.model_construct(start=naive_start, end=at(hour=12)),
+            "out-of-year-range": TimeRange.model_construct(
+                start=datetime(1899, 12, 31, 23, tzinfo=UTC),
+                end=datetime(1900, 1, 1, 1, tzinfo=UTC),
+            ),
+            "mixed-timezone-endpoints": span(
+                at(hour=9), datetime(2026, 12, DAY, 10, tzinfo=UTC)
+            ),
+        }
+        for name, invalid_range in invalid_ranges.items():
+            item_id = f"invalid-{name}"
+            candidate = make_item(item_id, at(hour=9), at(hour=12)).model_copy(
+                update={"time_range": invalid_range}
+            )
+            with self.subTest(name=name):
+                with self.assertRaises(ScheduleValidationError):
+                    self.service.create(candidate)
+                self.assertIsNone(self.service.get(item_id))
+                self.assertEqual(self.repository.list_all(), [])
+
+    def test_update_rejects_constructed_invalid_range_and_keeps_old_record(self):
+        original = self.service.create(
+            make_item("synthetic-1", at(hour=9), at(hour=10), note="原记录")
+        )
+        invalid = TimeRange.model_construct(start=at(hour=11), end=at(hour=10))
+        candidate = original.model_copy(
+            update={"time_range": invalid, "title": "非法替换"}
+        )
+        with self.assertRaises(ScheduleValidationError):
+            self.service.update(candidate)
+        self.assertEqual(self.service.get("synthetic-1"), original)
+
+    def test_metadata_timestamps_are_not_forced_to_whole_seconds(self):
+        created_at = FIXED.replace(microsecond=123456)
+        updated_at = CHECKED_AT.replace(microsecond=987654)
+        item = make_item(
+            "metadata-precision",
+            at(hour=10),
+            at(hour=11),
+            created_at=created_at,
+            updated_at=updated_at,
+        )
+        saved = self.service.create(item)
+        self.assertEqual(saved.created_at, created_at)
+        self.assertEqual(saved.updated_at, updated_at)
+        self.assertEqual(saved.created_at.microsecond, 123456)
+        self.assertEqual(saved.updated_at.microsecond, 987654)
+
+        new_updated_at = CHECKED_AT.replace(microsecond=500001)
+        changed = item.model_copy(
+            update={"title": "元数据仍可带微秒", "updated_at": new_updated_at}
+        )
+        self.assertEqual(self.service.update(changed).updated_at, new_updated_at)
+        self.assertEqual(self.service.get("metadata-precision").updated_at.microsecond, 500001)
+
+    def test_valid_write_preserves_original_offset_and_seconds_without_conversion(self):
+        offset = timezone(timedelta(hours=5, minutes=30))
+        start = datetime(2026, 12, DAY, 9, 0, 30, tzinfo=offset)
+        end = datetime(2026, 12, DAY, 10, 15, 45, tzinfo=offset)
+        saved = self.service.create(make_item("fixed-offset", start, end))
+        self.assertEqual(saved.time_range.start, start)
+        self.assertEqual(saved.time_range.end, end)
+        self.assertEqual(saved.time_range.start.utcoffset(), timedelta(hours=5, minutes=30))
+        self.assertEqual(saved.time_range.start.hour, 9)
+        self.assertEqual(saved.time_range.start.second, 30)
+        self.assertEqual(saved.time_range.end.second, 45)
+
+    def test_create_rejects_cross_record_timezone_conflict_without_leaving_record(self):
+        new_york_item = self.service.create(
+            make_item(
+                "ny",
+                datetime(2026, 12, DAY, 9, tzinfo=NEW_YORK),
+                datetime(2026, 12, DAY, 10, tzinfo=NEW_YORK),
+            )
+        )
+        shanghai_item = make_item("shanghai", at(hour=9), at(hour=10))
+        with self.assertRaises(ScheduleValidationError):
+            self.service.create(shanghai_item)
+        self.assertIsNone(self.service.get("shanghai"))
+        self.assertEqual(self.repository.list_all(), [new_york_item])
+        # 库内仍保持可计算，不会因失败写入永久损坏。
+        ny_window = span(
+            datetime(2026, 12, DAY, 8, tzinfo=NEW_YORK),
+            datetime(2026, 12, DAY, 11, tzinfo=NEW_YORK),
+        )
+        self.assertEqual(
+            [item.item_id for item in self.service.list_between(ny_window)], ["ny"]
+        )
+        self.assertFalse(self.service.check_conflicts(ny_window).has_conflict)
+
+    def test_update_rejects_cross_record_timezone_conflict_and_keeps_old_state(self):
+        first = self.service.create(
+            make_item(
+                "first",
+                datetime(2026, 12, DAY, 9, tzinfo=NEW_YORK),
+                datetime(2026, 12, DAY, 10, tzinfo=NEW_YORK),
+            )
+        )
+        second = self.service.create(
+            make_item(
+                "second",
+                datetime(2026, 12, DAY, 11, tzinfo=NEW_YORK),
+                datetime(2026, 12, DAY, 12, tzinfo=NEW_YORK),
+            )
+        )
+        invalid_change = second.model_copy(
+            update={"time_range": span(at(hour=11), at(hour=12))}
+        )
+        with self.assertRaises(ScheduleValidationError):
+            self.service.update(invalid_change)
+        self.assertEqual(self.repository.list_all(), [first, second])
+
+    def test_update_may_change_timezone_when_resulting_repository_is_consistent(self):
+        original = self.service.create(
+            make_item(
+                "only",
+                datetime(2026, 12, DAY, 9, tzinfo=NEW_YORK),
+                datetime(2026, 12, DAY, 10, tzinfo=NEW_YORK),
+            )
+        )
+        changed = original.model_copy(
+            update={"time_range": span(at(hour=9), at(hour=10))}
+        )
+        self.assertEqual(self.service.update(changed), changed)
+        self.assertEqual(self.repository.list_all(), [changed])
+        self.assertEqual(
+            [item.item_id for item in self.service.list_between(span(at(hour=8), at(hour=11)))],
+            ["only"],
+        )
+
+    def test_extreme_buffer_is_parameter_validation_error_for_check_conflicts(self):
+        self.service.create(make_item("synthetic-1", at(hour=10), at(hour=11)))
+        for value in [MAX_BUFFER_MINUTES + 1, 10**30, 10**100]:
+            with self.subTest(digits=len(str(value))), self.assertRaises(
+                ScheduleValidationError
+            ):
+                self.service.check_conflicts(
+                    span(at(hour=9), at(hour=12)), buffer_minutes=value
+                )
 
 
 class ServiceConflictTests(unittest.TestCase):
@@ -319,12 +509,15 @@ class ServiceConflictTests(unittest.TestCase):
                 self.service.check_conflicts(self.window, buffer_minutes=value)
 
     def test_stored_fractional_or_mixed_timezone_is_rejected_by_conflict_query(self):
-        self.service.create(make_item("fractional", at(hour=9), at(hour=10).replace(microsecond=1)))
+        # 写入校验由 ServiceWriteValidationTests 覆盖；这里直接塞入遗留数据，验证查询仍防御。
+        self.repository.create(
+            make_item("fractional", at(hour=9), at(hour=10).replace(microsecond=1))
+        )
         with self.assertRaises(ValueError):
             self.service.check_conflicts(self.window)
         repo = MemoryScheduleRepository()
         service = ScheduleService(repo, clock=lambda: CHECKED_AT)
-        service.create(
+        repo.create(
             make_item(
                 "utc",
                 datetime(2026, 12, DAY, 1, tzinfo=UTC),
@@ -410,6 +603,30 @@ class ServiceConflictTests(unittest.TestCase):
         self.assertEqual(result.conflicts, [])
         slots = self.service.find_free(season_window, min_minutes=0)
         self.assertEqual(len(slots), 3)
+        # 只覆盖冬季的固定偏移窗口也必须能读取同一库，不能要求调用方碰巧使用 IANA 写法。
+        winter_window = span(
+            datetime(2026, 1, 1, tzinfo=fixed_standard),
+            datetime(2026, 2, 1, tzinfo=fixed_standard),
+        )
+        self.assertEqual(
+            [item.item_id for item in self.service.list_between(winter_window)],
+            ["winter-fixed"],
+        )
+        self.assertFalse(self.service.check_conflicts(winter_window).has_conflict)
+        winter_slots = self.service.find_free(winter_window, min_minutes=0)
+        self.assertEqual(
+            [(slot.start, slot.end) for slot in winter_slots],
+            [
+                (
+                    datetime(2026, 1, 1, tzinfo=fixed_standard),
+                    datetime(2026, 1, 15, 9, tzinfo=fixed_standard),
+                ),
+                (
+                    datetime(2026, 1, 15, 10, tzinfo=fixed_standard),
+                    datetime(2026, 2, 1, tzinfo=fixed_standard),
+                ),
+            ],
+        )
 
     def test_single_range_with_explicit_offsets_across_dst_does_not_self_conflict(self):
         fixed_standard = timezone(timedelta(hours=-5))
@@ -418,7 +635,9 @@ class ServiceConflictTests(unittest.TestCase):
             datetime(2026, 3, 8, 1, 30, tzinfo=fixed_standard),
             datetime(2026, 3, 8, 4, 30, tzinfo=fixed_daylight),
         )
-        self.service.create(make_item("spring-explicit-offsets", dst_day.start, dst_day.end))
+        legacy_item = make_item("spring-explicit-offsets", dst_day.start, dst_day.end)
+        # 起止的固定偏移分别对应纽约冬/夏令时，可被统一 IANA 规则解释，允许写入。
+        self.assertEqual(self.service.create(legacy_item), legacy_item)
         day_window = span(
             datetime(2026, 3, 8, tzinfo=NEW_YORK),
             datetime(2026, 3, 9, tzinfo=NEW_YORK),
@@ -428,6 +647,192 @@ class ServiceConflictTests(unittest.TestCase):
         self.assertFalse(result.has_conflict)
         self.assertEqual(result.conflicts, [])
         self.assertEqual(len(self.service.find_free(day_window, min_minutes=0)), 2)
+
+    def test_window_edge_predecessor_buffer_violation_is_reported(self):
+        self.service.create(
+            make_item("course", at(hour=9), at(hour=10), kind=ScheduleKind.COURSE)
+        )
+        self.service.create(
+            make_item(
+                "interview",
+                at(hour=10, minute=10),
+                at(hour=11),
+                kind=ScheduleKind.INTERVIEW,
+            )
+        )
+        window = span(at(hour=10, minute=10), at(hour=11))
+        # list_between 的左闭右开语义保持不变：早十分钟结束的课程不在窗口内。
+        self.assertEqual(
+            [item.item_id for item in self.service.list_between(window)], ["interview"]
+        )
+        result = self.service.check_conflicts(window, buffer_minutes=15)
+        self.assertTrue(result.has_conflict)
+        self.assertEqual(len(result.conflicts), 1)
+        conflict = result.conflicts[0]
+        self.assertIs(conflict.kind, ConflictKind.BUFFER_VIOLATION)
+        self.assertEqual(
+            (conflict.first_item_id, conflict.second_item_id), ("course", "interview")
+        )
+        self.assertEqual(conflict.overlap_seconds, 0)
+        self.assertEqual(conflict.gap_seconds, 600)
+        self.assertEqual(conflict.required_buffer_seconds, 900)
+        self.assertEqual(conflict.buffer_shortfall_seconds, 300)
+        self.assertIsNone(conflict.overlap_start)
+        self.assertIsNone(conflict.overlap_end)
+        self.assertEqual(result.buffer_minutes, 15)
+        self.assertEqual(result.checked_at, CHECKED_AT)
+
+    def test_window_edge_successor_buffer_violation_is_reported(self):
+        self.service.create(make_item("course", at(hour=9), at(hour=10)))
+        self.service.create(make_item("interview", at(hour=10, minute=10), at(hour=11)))
+        window = span(at(hour=9), at(hour=10))
+        self.assertEqual(
+            [item.item_id for item in self.service.list_between(window)], ["course"]
+        )
+        result = self.service.check_conflicts(window, buffer_minutes=15)
+        self.assertTrue(result.has_conflict)
+        self.assertEqual(len(result.conflicts), 1)
+        conflict = result.conflicts[0]
+        self.assertIs(conflict.kind, ConflictKind.BUFFER_VIOLATION)
+        self.assertEqual(
+            (conflict.first_item_id, conflict.second_item_id), ("course", "interview")
+        )
+        self.assertEqual(conflict.gap_seconds, 600)
+        self.assertEqual(conflict.buffer_shortfall_seconds, 300)
+
+    def test_window_edge_buffer_exactly_satisfied_on_both_sides(self):
+        self.service.create(make_item("course", at(hour=9), at(hour=10)))
+        self.service.create(make_item("interview", at(hour=10, minute=15), at(hour=11)))
+        front = self.service.check_conflicts(
+            span(at(hour=10, minute=15), at(hour=11)), buffer_minutes=15
+        )
+        rear = self.service.check_conflicts(
+            span(at(hour=9), at(hour=10)), buffer_minutes=15
+        )
+        self.assertFalse(front.has_conflict)
+        self.assertEqual(front.conflicts, [])
+        self.assertFalse(rear.has_conflict)
+        self.assertEqual(rear.conflicts, [])
+        self.assertEqual(
+            [item.item_id for item in self.service.list_between(span(at(hour=10, minute=15), at(hour=11)))],
+            ["interview"],
+        )
+
+    def test_window_edge_one_second_short_buffer_is_reported_both_directions(self):
+        self.service.create(make_item("course", at(hour=9), at(hour=10)))
+        self.service.create(
+            make_item("interview", at(hour=10, minute=14, second=59), at(hour=11))
+        )
+        windows = [
+            span(at(hour=10, minute=14, second=59), at(hour=11)),
+            span(at(hour=9), at(hour=10)),
+        ]
+        for window in windows:
+            with self.subTest(window=window):
+                result = self.service.check_conflicts(window, buffer_minutes=15)
+                self.assertTrue(result.has_conflict)
+                self.assertEqual(len(result.conflicts), 1)
+                self.assertIs(result.conflicts[0].kind, ConflictKind.BUFFER_VIOLATION)
+                self.assertEqual(result.conflicts[0].gap_seconds, 899)
+                self.assertEqual(result.conflicts[0].buffer_shortfall_seconds, 1)
+
+    def test_outside_only_conflicts_are_filtered_even_when_within_expanded_window(self):
+        items = [
+            make_item("left-a", at(hour=9, minute=55), at(hour=10)),
+            make_item("left-b", at(hour=10), at(hour=10, minute=5)),
+            make_item("inside", at(hour=11), at(hour=11, minute=30)),
+            make_item("right-c", at(hour=12, minute=5), at(hour=12, minute=10)),
+            make_item("right-d", at(hour=12, minute=10), at(hour=12, minute=15)),
+        ]
+        for item in items:
+            self.service.create(item)
+        window = span(at(hour=10, minute=10), at(hour=12))
+        self.assertEqual(
+            [item.item_id for item in self.service.list_between(window)], ["inside"]
+        )
+        result = self.service.check_conflicts(window, buffer_minutes=15)
+        self.assertFalse(result.has_conflict)
+        self.assertEqual(result.conflicts, [])
+        # 对照：同一缓冲下直接对全部五条做两两检测，确实存在纯窗口外冲突。
+        outside_pairs = {
+            (conflict.first_item_id, conflict.second_item_id)
+            for conflict in detect_conflicts(items, buffer_minutes=15)
+        }
+        self.assertIn(("left-a", "left-b"), outside_pairs)
+        self.assertIn(("right-c", "right-d"), outside_pairs)
+
+    def test_window_item_reports_both_adjacent_neighbors_once(self):
+        self.service.create(make_item("before", at(hour=9), at(hour=10)))
+        self.service.create(make_item("inside", at(hour=10, minute=10), at(hour=11)))
+        self.service.create(make_item("after", at(hour=11, minute=10), at(hour=12)))
+        result = self.service.check_conflicts(
+            span(at(hour=10, minute=10), at(hour=11)), buffer_minutes=15
+        )
+        self.assertTrue(result.has_conflict)
+        self.assertEqual(
+            [(c.first_item_id, c.second_item_id) for c in result.conflicts],
+            [("before", "inside"), ("inside", "after")],
+        )
+        self.assertTrue(all(c.kind is ConflictKind.BUFFER_VIOLATION for c in result.conflicts))
+        self.assertEqual([c.buffer_shortfall_seconds for c in result.conflicts], [300, 300])
+
+    def test_long_in_window_item_reports_overlap_outside_window_extension(self):
+        self.service.create(make_item("long", at(hour=9), at(hour=12)))
+        self.service.create(make_item("early", at(hour=9, minute=10), at(hour=9, minute=40)))
+        window = span(at(hour=10, minute=10), at(hour=11))
+        self.assertEqual(
+            [item.item_id for item in self.service.list_between(window)], ["long"]
+        )
+        result = self.service.check_conflicts(window, buffer_minutes=0)
+        self.assertTrue(result.has_conflict)
+        self.assertEqual(len(result.conflicts), 1)
+        conflict = result.conflicts[0]
+        self.assertIs(conflict.kind, ConflictKind.OVERLAP)
+        self.assertEqual(
+            (conflict.first_item_id, conflict.second_item_id), ("long", "early")
+        )
+        self.assertEqual(conflict.overlap_seconds, 1800)
+        self.assertEqual(
+            (conflict.overlap_start, conflict.overlap_end),
+            (at(hour=9, minute=10), at(hour=9, minute=40)),
+        )
+
+    def test_long_in_window_item_reports_buffer_conflict_with_predecessor(self):
+        self.service.create(make_item("long", at(hour=8), at(hour=11)))
+        self.service.create(make_item("before", at(hour=7, minute=50), at(hour=8)))
+        window = span(at(hour=10, minute=10), at(hour=11))
+        self.assertEqual(
+            [item.item_id for item in self.service.list_between(window)], ["long"]
+        )
+        result = self.service.check_conflicts(window, buffer_minutes=15)
+        self.assertTrue(result.has_conflict)
+        self.assertEqual(len(result.conflicts), 1)
+        conflict = result.conflicts[0]
+        self.assertIs(conflict.kind, ConflictKind.BUFFER_VIOLATION)
+        self.assertEqual(
+            (conflict.first_item_id, conflict.second_item_id), ("before", "long")
+        )
+        self.assertEqual(conflict.gap_seconds, 0)
+        self.assertEqual(conflict.required_buffer_seconds, 900)
+        self.assertEqual(conflict.buffer_shortfall_seconds, 900)
+
+    def test_long_in_window_item_reports_buffer_conflict_with_successor(self):
+        self.service.create(make_item("long", at(hour=8), at(hour=11)))
+        self.service.create(make_item("after", at(hour=11, minute=10), at(hour=12)))
+        window = span(at(hour=9), at(hour=10))
+        self.assertEqual(
+            [item.item_id for item in self.service.list_between(window)], ["long"]
+        )
+        result = self.service.check_conflicts(window, buffer_minutes=15)
+        self.assertTrue(result.has_conflict)
+        self.assertEqual(len(result.conflicts), 1)
+        conflict = result.conflicts[0]
+        self.assertIs(conflict.kind, ConflictKind.BUFFER_VIOLATION)
+        self.assertEqual(
+            (conflict.first_item_id, conflict.second_item_id), ("long", "after")
+        )
+        self.assertEqual(conflict.gap_seconds, 600)
+        self.assertEqual(conflict.buffer_shortfall_seconds, 300)
 
 
 class ServiceFreeQueryTests(unittest.TestCase):
@@ -511,6 +916,9 @@ class ServiceFreeQueryTests(unittest.TestCase):
             )
         repo = MemoryScheduleRepository()
         service = ScheduleService(repo)
-        service.create(make_item("fractional", at(hour=10), at(hour=11).replace(microsecond=5)))
+        # 模拟遗留/直接写入数据，查询侧不能假定一定合法。
+        repo.create(
+            make_item("fractional", at(hour=10), at(hour=11).replace(microsecond=5))
+        )
         with self.assertRaises(ValueError):
             service.find_free(self.window)

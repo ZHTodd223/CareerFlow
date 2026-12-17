@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from career.schedule import ConflictResult, FreeSlot, ScheduleItem, TimeRange
 from career.schedule.conflict import (
+    MAX_BUFFER_MINUTES,
     detect_conflicts,
     find_free_slots,
     suggest_candidate_slots,
@@ -447,6 +448,47 @@ class DetectConflictTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 detect_conflicts([], buffer_minutes=value)
 
+    def test_duplicate_item_ids_are_rejected_instead_of_self_conflict(self):
+        first = make_item("duplicate", at(9), at(10))
+        second = make_item("duplicate", at(11), at(12))
+        with self.assertRaises(ScheduleConflictError):
+            detect_conflicts([first, second])
+        with self.assertRaises(ScheduleConflictError):
+            detect_conflicts([first, first])
+
+    def test_extreme_buffer_parameters_are_validation_errors_not_overflow(self):
+        window = span(at(9), at(10))
+        for value in [MAX_BUFFER_MINUTES + 1, 10**30, 10**100]:
+            with self.subTest(digits=len(str(value))):
+                with self.assertRaises(ScheduleValidationError):
+                    detect_conflicts([], buffer_minutes=value)
+                with self.assertRaises(ScheduleValidationError):
+                    find_free_slots([], window, buffer_minutes=value)
+                with self.assertRaises(ScheduleValidationError):
+                    find_free_slots(
+                        [window], span(at(8), at(11)), buffer_minutes=value
+                    )
+                with self.assertRaises(ScheduleValidationError):
+                    suggest_candidate_slots(
+                        [], window, duration_minutes=30, buffer_minutes=value
+                    )
+
+    def test_largest_supported_buffer_remains_computable_without_overflow(self):
+        busy = span(at(10), at(11))
+        window = span(at(9), at(12))
+        self.assertEqual(
+            find_free_slots(
+                [busy], window, min_minutes=0, buffer_minutes=MAX_BUFFER_MINUTES
+            ),
+            [],
+        )
+        conflicts = detect_conflicts(
+            [make_item("a", at(9), at(10)), make_item("b", at(12), at(13))],
+            buffer_minutes=MAX_BUFFER_MINUTES,
+        )
+        self.assertEqual(len(conflicts), 1)
+        self.assertEqual(conflicts[0].required_buffer_seconds, MAX_BUFFER_MINUTES * 60)
+
 
 class FreeSlotTests(unittest.TestCase):
     def assertSlot(self, slot: FreeSlot, start: datetime, end: datetime, seconds: int):
@@ -864,6 +906,41 @@ class DstAndEquivalentTimezoneTests(unittest.TestCase):
         backward = find_free_slots([summer_iana.time_range, winter_fixed.time_range], window, min_minutes=0)
         self.assertEqual(forward, backward)
         self.assertEqual(len(forward), 3)
+
+    def test_all_fixed_seasonal_offsets_accepted_by_calculation_and_fixed_window(self):
+        fixed_minus_five = timezone(timedelta(hours=-5))
+        fixed_minus_four = timezone(timedelta(hours=-4))
+        winter = make_item(
+            "winter-fixed",
+            datetime(2026, 1, 15, 9, tzinfo=fixed_minus_five),
+            datetime(2026, 1, 15, 10, tzinfo=fixed_minus_five),
+        )
+        summer = make_item(
+            "summer-fixed",
+            datetime(2026, 7, 15, 9, tzinfo=fixed_minus_four),
+            datetime(2026, 7, 15, 10, tzinfo=fixed_minus_four),
+        )
+        self.assertEqual(detect_conflicts([winter, summer]), [])
+        self.assertEqual(detect_conflicts([summer, winter]), [])
+        fixed_winter_window = span(
+            datetime(2026, 1, 1, tzinfo=fixed_minus_five),
+            datetime(2026, 2, 1, tzinfo=fixed_minus_five),
+        )
+        slots = find_free_slots(
+            [winter.time_range, summer.time_range],
+            fixed_winter_window,
+            min_minutes=0,
+        )
+        self.assertEqual(len(slots), 2)
+        self.assertTrue(all(slot.start.tzinfo == fixed_minus_five for slot in slots))
+        candidates = suggest_candidate_slots(
+            [summer, winter],
+            fixed_winter_window,
+            duration_minutes=60,
+            limit=5,
+        )
+        self.assertEqual(len(candidates), 2)
+        self.assertEqual([slot.start for slot in candidates], [slot.start for slot in slots])
 
     def test_equivalent_iana_aliases_for_same_rules_are_accepted(self):
         utc_alias = make_item(
