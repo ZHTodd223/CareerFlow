@@ -9,6 +9,7 @@
 from career.workflows.approval import ApprovalWorkflow
 from career.workflows.checkpoint import (
     DEFAULT_CHECKPOINT_PATH,
+    DEMO_CHECKPOINT_PATH,
     memory_checkpointer,
     sqlite_checkpointer,
 )
@@ -48,6 +49,7 @@ __all__ = [
     "ApprovalTaskSource",
     "ApprovalWorkflow",
     "DEFAULT_CHECKPOINT_PATH",
+    "DEMO_CHECKPOINT_PATH",
     "ReceiptStore",
     "RunStage",
     "SUBMIT_APPLICATION_ACTION",

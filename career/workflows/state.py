@@ -79,7 +79,8 @@ class ApprovalDecision(StrEnum):
 class WorkflowOutcome(StrEnum):
     """一张审批图的结局。
 
-    五种互斥，不允许用"没有回执"冒充成功，也不允许把"执行中断"说成"已拒绝"。
+    六种互斥。**不允许用"没有回执"冒充成功，也不允许把无法归因的结束状态说成
+    "用户拒绝"** —— 后者会让调用方误以为用户做过决定。
     """
 
     AWAITING_APPROVAL = "awaiting_approval"
@@ -89,6 +90,9 @@ class WorkflowOutcome(StrEnum):
     # 用户已批准，但执行没有正常结束（进程中断、节点抛异常、检查点未推进）。
     # 这种任务可以受控恢复，**不需要**伪造一次新的用户批准。
     INTERRUPTED = "interrupted"
+    # 图已结束，但既没有回执也没有明确的拒绝决定 —— 无法归因。
+    # 不伪装成 rejected，如实告诉调用方"不知道为什么会结束"。
+    UNKNOWN = "unknown"
 
 
 class RunStage(StrEnum):

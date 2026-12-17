@@ -279,32 +279,67 @@ class ApprovalNodes:
 
         与 ``validate`` 的区别：``validate`` 在审批刚批准时跑一次，本方法在**每次
         真正执行前**跑。恢复流程不会重跑 ``validate``，所以这里是最后一道防线。
+
+        核对项必须覆盖执行真正依赖的全部事实，缺一项就可能按过期或错误的依据执行：
+
+        1. 状态里确实保存了 ``approved`` 决定 —— 没有批准就没有执行意图；
+        2. 任务仍然存在，且 ``task_id`` 与状态一致；
+        3. **任务的 ``application_id`` 与状态一致** —— 任务在中断期间被改绑到别的
+           投递记录时，原来那次批准不能顺延过去；
+        4. 投递记录仍然存在；
+        5. 投递记录与任务的材料版本都等于审批时的版本；
+        6. 任务当前动作等于审批时的动作；
+        7. 动作是本阶段支持的类型；
+        8. 投递记录仍是 ``draft``。
         """
+        # 1. 必须有已保存的批准。恢复路径可能在没有批准的情况下被误调用。
+        if state.get("decision") != ApprovalDecision.APPROVED.value:
+            return "状态中没有已保存的批准决定，未执行。"
+
+        # 2. 任务身份。
         task = self._stores.tasks.get_task(state["task_id"])
         if task is None:
             return f"任务 {state['task_id']} 在执行前已被删除。"
+        if task.task_id != state["task_id"]:
+            return "任务身份与状态不一致，未执行。"
 
-        application = self._stores.applications.get(task.application_id)
+        # 3. 关联的投递记录身份：中断期间被改绑则批准失效。
+        if task.application_id != state["application_id"]:
+            return (
+                f"任务关联的投递记录已从 {state['application_id']} 变为 "
+                f"{task.application_id}，批准时的目标已改变，未执行。"
+            )
+
+        # 4. 投递记录身份与存在性。
+        application = self._stores.applications.get(state["application_id"])
         if application is None:
-            return f"投递记录 {task.application_id} 在执行前已被删除。"
+            return f"投递记录 {state['application_id']} 在执行前已被删除。"
+        if application.application_id != state["application_id"]:
+            return "投递记录身份与状态不一致，未执行。"
 
+        # 5. 材料版本：两边都要等于审批时的版本。
         if application.material_version != state["material_version"]:
             return (
                 f"材料版本已从 {state['material_version']} 变为 "
                 f"{application.material_version}，批准时的内容已失效，未执行。"
             )
-
         if task.material_version != state["material_version"]:
             return (
                 f"任务的材料版本已从 {state['material_version']} 变为 "
                 f"{task.material_version}，批准已过期，未执行。"
             )
 
+        # 6. 动作一致性。
         if task.action != state["action"]:
+            return f"任务动作已从 {state['action']} 变为 {task.action}，未执行。"
+
+        # 7. 动作类型必须是本阶段支持的那一种。
+        if state["action"] != SUBMIT_APPLICATION_ACTION:
             return (
-                f"任务动作已从 {state['action']} 变为 {task.action}，未执行。"
+                f"动作 {state['action']} 不在本阶段支持范围内，未执行。"
             )
 
+        # 8. 业务状态。
         if application.status != DRAFT_STATUS:
             return (
                 f"投递记录当前状态为 {application.status}，只有 draft 可以提交。"

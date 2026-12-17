@@ -212,6 +212,80 @@ class InterruptedExecutionTests(SqliteWorkflowTestBase):
             with self.assertRaises(WorkflowNotResumableError):
                 workflow.resume("synthetic-task-a")
 
+    def test_task_rebound_to_another_application_blocks_resume(self):
+        """中断期间任务被改绑到别的投递记录 → 恢复时不得执行。
+
+        这是 ``_revalidate`` 最容易漏的一项：任务和投递记录各自都"还在"、材料版本
+        也可能一样，但批准针对的那条记录已经不是同一条了。如果不比对
+        ``task.application_id``，就会把批准顺延到另一个投递目标上。
+        """
+        stores = self.open_stores()
+        self.seed(stores, "synthetic-task-a", version=1)
+        # 另一条投递记录，材料版本相同 —— 只靠版本比对发现不了这次改绑。
+        stores.applications.add(
+            ApplicationState(
+                application_id="synthetic-app-other",
+                status="draft",
+                material_version=1,
+            )
+        )
+
+        class CrashAfterSave:
+            """第一次保存成功后抛异常，制造"回执已写、检查点未推进"。"""
+
+            def __init__(self, inner):
+                self._inner = inner
+                self.crashed = False
+
+            def save(self, receipt):
+                saved = self._inner.save(receipt)
+                if not self.crashed:
+                    self.crashed = True
+                    raise RuntimeError("注入故障：检查点保存前进程被杀")
+                return saved
+
+            def get(self, task_id):
+                return self._inner.get(task_id)
+
+        faulty = CrashAfterSave(SqliteReceiptStore(stores.receipts._connection))
+        stores_faulty = WorkflowStores(
+            tasks=stores.tasks,
+            applications=stores.applications,
+            receipts=faulty,
+        )
+
+        with sqlite_checkpointer(self.checkpoint_path) as saver:
+            workflow = self.workflow(stores_faulty, saver)
+            workflow.start("synthetic-task-a")
+            with self.assertRaises(RuntimeError):
+                workflow.decide("synthetic-task-a", ApprovalDecision.APPROVED)
+
+        # 把回执删掉，让恢复必须真的走一遍执行路径而不是直接复用。
+        stores.receipts._connection.execute(
+            "DELETE FROM simulated_receipts WHERE task_id = ?", ("synthetic-task-a",)
+        )
+        stores.receipts._connection.commit()
+
+        # 中断期间：任务被改绑到另一条投递记录（材料版本仍然是 1）。
+        stores.tasks.add(
+            ApprovalTask(
+                task_id="synthetic-task-a",
+                application_id="synthetic-app-other",
+                material_version=1,
+            )
+        )
+
+        stores2 = self.open_stores()
+        with sqlite_checkpointer(self.checkpoint_path) as saver:
+            workflow = self.workflow(stores2, saver)
+            run = workflow.resume("synthetic-task-a")
+
+            self.assertEqual(run.outcome, WorkflowOutcome.INVALID)
+            self.assertIn("关联的投递记录", run.invalid_reason)
+            # 关键：没有为改绑后的目标写回执。
+            self.assertIsNone(stores2.receipts.get("synthetic-task-a"))
+        self.assertEqual(stores2.receipts.count(), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

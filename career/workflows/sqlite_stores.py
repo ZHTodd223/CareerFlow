@@ -24,7 +24,7 @@ from pathlib import Path
 
 from career.workflows.state import ApplicationState, ApprovalTask, SimulatedReceipt
 
-DEFAULT_STORE_PATH = Path(".runtime") / "workflows" / "business.db"
+DEFAULT_STORE_PATH = Path(".runtime") / "workflows" / "demo" / "business.db"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS approval_tasks (

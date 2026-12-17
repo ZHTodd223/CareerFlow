@@ -11,8 +11,11 @@ A2 的 MySQL 仓储合并后应替换掉它。
 
 | 文件 | 内容 | 谁负责 |
 |---|---|---|
-| ``.runtime/workflows/checkpoint.db`` | 图执行到哪一步、中断载荷、待执行节点 | ``langgraph-checkpoint-sqlite`` |
-| ``.runtime/workflows/business.db`` | 任务、投递记录、模拟回执 | 本模块的演示仓储 |
+| ``.runtime/workflows/demo/checkpoint.db`` | 图执行到哪一步、中断载荷、待执行节点 | ``langgraph-checkpoint-sqlite`` |
+| ``.runtime/workflows/demo/business.db`` | 任务、投递记录、模拟回执 | 本模块的演示仓储 |
+
+**演示库放在独立的 ``demo/`` 子目录**：正式任务用 ``.runtime/workflows/`` 下的
+同名文件，两者互不干扰。``reset`` 只删 ``demo/``，不会碰到正式任务的数据。
 
 **两者是独立连接、独立事务。** 一次操作里它们先后提交，不保证原子。
 
@@ -44,7 +47,7 @@ import sys
 from pathlib import Path
 
 from career.workflows import (
-    DEFAULT_CHECKPOINT_PATH,
+    DEMO_CHECKPOINT_PATH,
     ApprovalDecision,
     ApprovalTask,
     ApprovalWorkflow,
@@ -82,7 +85,7 @@ def _print_disclaimer():
     print("【合成数据 / 模拟投递】")
     print("  任务、投递记录、回执全部是虚构的；回执 channel 恒为 simulated。")
     print("  本脚本不调用任何真实招聘平台，也不发送任何邮件。")
-    print(f"  检查点库：{DEFAULT_CHECKPOINT_PATH}")
+    print(f"  检查点库：{DEMO_CHECKPOINT_PATH}")
     print(f"  业务库  ：{DEFAULT_STORE_PATH}")
 
 
@@ -150,7 +153,7 @@ def cmd_start():
         _seed_demo_tasks(stores.tasks, stores.applications)
         print("\n  已写入两个合成任务与投递记录。")
 
-        with sqlite_checkpointer() as saver:
+        with sqlite_checkpointer(DEMO_CHECKPOINT_PATH) as saver:
             workflow = ApprovalWorkflow(stores, checkpointer=saver)
             for task_id, _, _ in DEMO_TASKS:
                 print(f"\n  启动 {task_id}：")
@@ -172,7 +175,7 @@ def cmd_status():
 
     connection, stores = _open_workflow()
     try:
-        with sqlite_checkpointer() as saver:
+        with sqlite_checkpointer(DEMO_CHECKPOINT_PATH) as saver:
             workflow = ApprovalWorkflow(stores, checkpointer=saver)
             for task_id, _, _ in DEMO_TASKS:
                 print(f"\n  {task_id}：")
@@ -189,7 +192,7 @@ def cmd_decide(task_id, decision):
 
     connection, stores = _open_workflow()
     try:
-        with sqlite_checkpointer() as saver:
+        with sqlite_checkpointer(DEMO_CHECKPOINT_PATH) as saver:
             workflow = ApprovalWorkflow(stores, checkpointer=saver)
             print(f"\n  决定前：")
             _show(workflow.inspect(task_id))
@@ -215,7 +218,7 @@ def cmd_resume(task_id):
 
     connection, stores = _open_workflow()
     try:
-        with sqlite_checkpointer() as saver:
+        with sqlite_checkpointer(DEMO_CHECKPOINT_PATH) as saver:
             workflow = ApprovalWorkflow(stores, checkpointer=saver)
             print("\n  恢复前：")
             _show(workflow.inspect(task_id))
@@ -230,18 +233,36 @@ def cmd_resume(task_id):
 
 
 def cmd_reset():
-    """删掉两个数据库文件，回到干净状态。"""
-    _print_header("清理演示数据")
+    """只删演示目录下的两个数据库，**不碰正式任务**。
+
+    演示库在 ``.runtime/workflows/demo/``，正式任务在 ``.runtime/workflows/``。
+    这里删除的是前者的整个目录，后者即使存在也不会被碰到。
+    """
+    _print_header("清理演示数据（只影响 .runtime/workflows/demo/）")
+
+    demo_dir = DEMO_CHECKPOINT_PATH.parent
+    if not demo_dir.exists():
+        print("  没有需要删除的文件。")
+        return 0
+
     removed = []
-    for path in (DEFAULT_CHECKPOINT_PATH, DEFAULT_STORE_PATH):
+    for name in ("checkpoint.db", "business.db"):
+        path = demo_dir / name
         if path.exists():
             path.unlink()
             removed.append(str(path))
+
+    # 目录空了就一并删掉；还有别的文件则保留，避免误删他人数据。
+    try:
+        demo_dir.rmdir()
+    except OSError:
+        pass
+
     if removed:
         for item in removed:
             print(f"  已删除 {item}")
     else:
-        print("  没有需要删除的文件。")
+        print("  演示目录存在，但没有数据库文件需要删除。")
     return 0
 
 

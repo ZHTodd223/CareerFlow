@@ -40,8 +40,10 @@ from career.workflows.state import (
 class ApprovalWorkflow:
     """一条审批工作流的门面。
 
-    ``checkpointer`` 省略时用内存实现；本阶段不引入 SQLite 持久化，跨进程恢复
-    留给后续阶段。
+    ``checkpointer`` 省略时用 ``InMemorySaver``（进程内，退出即丢），适合离线测试
+    与单进程演示；需要跨进程恢复时由调用方传入 ``sqlite_checkpointer()`` 产出的
+    ``SqliteSaver``。图结构与状态不随检查点类型变化 —— 状态只存 JSON 友好值，
+    换检查点不用改代码。
     """
 
     def __init__(self, stores: WorkflowStores, *, checkpointer=None, clock=None):
@@ -177,18 +179,25 @@ class ApprovalWorkflow:
     def inspect(self, task_id: str) -> WorkflowRun:
         """读当前状态，不推进图。
 
-        判定顺序经过两轮修正，**不能只看"有没有回执"**：
+        判定顺序（第三轮修正）。**两个原则**：
 
-        1. **有 ``interrupts``** → 等待审批。中断载荷就是待确认信息。
-        2. **有回执** → 已执行。回执是业务事实，比检查点更权威（检查点可能因为
-           进程在执行后、保存前被杀而落后）。
-        3. **有 ``validation_error``** → 已失效（材料过期、任务被删、非 draft）。
-        4. **``next`` 非空** → **执行中断**。用户已批准，但还有节点没跑完。
-           这是 L4-B 新增的判定：此前这里会掉到最后的 ``rejected``，
-           把"执行到一半被打断"误报成"用户拒绝了"。
-        5. **``decision`` 是 rejected** → 已拒绝。
-        6. 其余（已完成且无回执、无失效原因）→ 也按已拒绝处理：图正常走到
-           ``END`` 却没留下任何执行痕迹，只能是拒绝分支。
+        - 回执是业务事实，比检查点权威 —— 检查点可能因为进程在执行后、保存前被杀
+          而落后；
+        - **没有明确证据时不下"用户拒绝"的结论**。``pending_nodes`` 非空不代表
+          "用户已批准"，也可能是在审批之前就中断了。
+
+        判定链：
+
+        1. **有 ``interrupts``** → 等待审批。
+        2. **有回执** → 已执行。
+        3. **有 ``validation_error``** → 已失效。
+        4. **``next`` 停在 ``await_decision``** → 审批前中断，**回到等待审批**。
+           这种任务从没拿到过用户决定，不能当作已批准，也不能当作已拒绝 ——
+           恢复它的正确方式是重新暂停，让用户确认。
+        5. **``next`` 非空且状态里有 ``approved``** → 执行中断，可 ``resume()``。
+        6. **``decision == rejected``** → 已拒绝（明确的拒绝决定）。
+        7. **其余** → ``UNKNOWN``。图走到 ``END`` 却既没有回执、也没有明确的拒绝
+           决定 —— 无法归因。**不伪装成拒绝**：那样会让调用方以为用户做过决定。
         """
         config = self.thread_config(task_id)
         snapshot = self._graph.get_state(config)
@@ -198,6 +207,7 @@ class ApprovalWorkflow:
             return WorkflowRun(task_id=task_id, stage=RunStage.NOT_STARTED)
 
         pending = tuple(snapshot.next or ())
+        decision = values.get("decision", "")
 
         if snapshot.interrupts:
             request = _read_request(snapshot.interrupts[0].value)
@@ -229,7 +239,18 @@ class ApprovalWorkflow:
                 pending_nodes=pending,
             )
 
-        if pending:
+        if pending and _is_pre_approval(pending):
+            # 停在等待节点：从没拿到用户决定。恢复方式是重新暂停，不是执行。
+            request = _build_request(values)
+            return WorkflowRun(
+                task_id=task_id,
+                stage=RunStage.AWAITING_APPROVAL,
+                outcome=WorkflowOutcome.AWAITING_APPROVAL,
+                request=request,
+                pending_nodes=pending,
+            )
+
+        if pending and decision == ApprovalDecision.APPROVED.value:
             # 已批准、没回执、还有节点没跑 —— 执行中途停住了，可受控恢复。
             return WorkflowRun(
                 task_id=task_id,
@@ -238,10 +259,36 @@ class ApprovalWorkflow:
                 pending_nodes=pending,
             )
 
+        if pending:
+            # 有待执行节点，但既没批准也没停在等待节点：状态无法安全推进。
+            return WorkflowRun(
+                task_id=task_id,
+                stage=RunStage.FINISHED,
+                outcome=WorkflowOutcome.UNKNOWN,
+                invalid_reason=(
+                    f"任务仍有待执行节点 {', '.join(pending)}，但没有可用的批准"
+                    "决定，无法继续执行。"
+                ),
+                pending_nodes=pending,
+            )
+
+        if decision == ApprovalDecision.REJECTED.value:
+            return WorkflowRun(
+                task_id=task_id,
+                stage=RunStage.FINISHED,
+                outcome=WorkflowOutcome.REJECTED,
+                pending_nodes=pending,
+            )
+
+        # 走到 END 却既没回执也没有明确的拒绝决定：无法归因，不伪装成拒绝。
         return WorkflowRun(
             task_id=task_id,
             stage=RunStage.FINISHED,
-            outcome=WorkflowOutcome.REJECTED,
+            outcome=WorkflowOutcome.UNKNOWN,
+            invalid_reason=(
+                "任务已结束，但既没有执行回执，也没有明确的拒绝决定，"
+                "无法判断结束原因。"
+            ),
             pending_nodes=pending,
         )
 
@@ -255,3 +302,33 @@ def _read_request(raw) -> ApprovalRequest:
     if isinstance(raw, ApprovalRequest):
         return raw
     return ApprovalRequest(**raw)
+
+
+def _is_pre_approval(pending: tuple[str, ...]) -> bool:
+    """待执行节点是否停在"还没拿到用户决定"的位置。
+
+    ``await_decision`` 是唯一产生用户决定的节点。它出现在 ``next`` 里，说明图在
+    等待确认之前就中断了（进程被杀、节点抛异常），用户从未做过决定。
+    """
+    return "await_decision" in pending
+
+
+def _build_request(values: dict) -> ApprovalRequest | None:
+    """用状态里已有的字段重建待确认信息。
+
+    审批前中断的任务没有 ``interrupt`` 载荷可用，但状态里已经有任务与材料版本，
+    足以重新展示确认界面。字段不全时返回 ``None``，调用方据此判断"无法重建"。
+    """
+    required = ("task_id", "application_id", "material_version", "action")
+    if any(key not in values for key in required):
+        return None
+    return ApprovalRequest(
+        task_id=values["task_id"],
+        application_id=values["application_id"],
+        material_version=values["material_version"],
+        action=values["action"],
+        message=(
+            "上一次在等待确认前中断，尚未收到你的决定。"
+            "即将以模拟方式提交该投递（不会触达真实平台）。"
+        ),
+    )

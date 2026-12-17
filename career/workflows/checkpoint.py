@@ -23,7 +23,11 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 # 检查点文件默认位置。``.runtime/`` 已在 .gitignore 里，不会误提交。
+# 这是**正式任务**用的路径；演示用 ``demo/`` 子目录，见 ``DEMO_CHECKPOINT_PATH``。
 DEFAULT_CHECKPOINT_PATH = Path(".runtime") / "workflows" / "checkpoint.db"
+
+# 演示专用检查点。与正式任务分开，``cli reset`` 只清理这一个目录。
+DEMO_CHECKPOINT_PATH = Path(".runtime") / "workflows" / "demo" / "checkpoint.db"
 
 
 def memory_checkpointer():
