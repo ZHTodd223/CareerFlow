@@ -11,7 +11,16 @@ from memory.conversation import Conversation
 from model.factory import get_chat_model, get_embedding_model
 
 
-def build_tools(model, user, *, session_store=None, schedule_service=None, material_service=None):
+def build_tools(
+    model,
+    user,
+    *,
+    session_store=None,
+    schedule_service=None,
+    material_service=None,
+    mail_event_settings_loader=None,
+    mail_event_repository_factory=None,
+):
     """为当前用户组装工具列表。
 
     model 用于检索后的总结，user 用于限定偏好所属用户。
@@ -19,10 +28,11 @@ def build_tools(model, user, *, session_store=None, schedule_service=None, mater
     工具分两组，注册顺序固定：
 
     1. **求职业务工具**（``search_jobs`` / ``match_jobs`` / ``explain_job_match``）、
-       材料草稿生成工具（``generate_material``）与两个只读日程工具
-       （``check_schedule_conflicts`` / ``find_free_slots``）。
+       材料草稿生成工具（``generate_material``）、两个只读日程工具
+       （``check_schedule_conflicts`` / ``find_free_slots``）与只读邮件事件查询工具
+       （``list_mail_events``）。
        它们只依赖已实现的 ``career/jobs``、``career/matching``、``career/schedule``、
-       ``career/materials``，**不依赖 Embedding**；关闭知识库后仍然可用。
+       ``career/materials``、``career/mail``，**不依赖 Embedding**；关闭知识库后仍然可用。
     2. **知识库与长期记忆工具**只在 ``vectors_enabled`` 为真时组装，行为与之前一致。
 
     ``session_store`` 用于保存当前对话的可信岗位对象与授权；省略时新建一个，
@@ -30,7 +40,9 @@ def build_tools(model, user, *, session_store=None, schedule_service=None, mater
     当前用户实际使用的 ``ScheduleService``；省略时日程工具仍注册但返回
     ``unavailable``，不会在工具侧新建空仓储冒充真实日程。``material_service`` 为
     可选的材料服务/测试替身注入点，省略时由 ``build_career_tools`` 构造默认
-    ``MaterialService``（模型调用惰性）。
+    ``MaterialService``（模型调用惰性）。``mail_event_settings_loader`` /
+    ``mail_event_repository_factory`` 是邮件事件工具的可选注入点；省略时每次调用
+    按可信 ``MailSettings`` 临时打开 SQLite，不在 Agent 中长期持有 Repository。
     """
     store = session_store if session_store is not None else ToolSessionStore()
     tools = list(
@@ -38,6 +50,8 @@ def build_tools(model, user, *, session_store=None, schedule_service=None, mater
             session_store=store,
             schedule_service=schedule_service,
             material_service=material_service,
+            mail_event_settings_loader=mail_event_settings_loader,
+            mail_event_repository_factory=mail_event_repository_factory,
         ).tools
     )
 
@@ -73,6 +87,8 @@ class ReactAgent:
         session_store=None,
         schedule_service=None,
         material_service=None,
+        mail_event_settings_loader=None,
+        mail_event_repository_factory=None,
     ):
         """创建一个可执行工具循环的 Agent。
 
@@ -83,6 +99,8 @@ class ReactAgent:
         使用的日程服务；不传时日程只读工具会返回 unavailable，工具不会自建空仓储。
         material_service 为可选的材料服务/测试替身注入点，省略时使用默认
         MaterialService（只在用户明确要求并授权材料生成时才调用模型）。
+        mail_event_settings_loader / mail_event_repository_factory 为邮件事件只读工具
+        的可选测试注入点；默认不长期持有 SQLite Repository，每次调用临时打开并关闭。
         """
         self.user = user
         if conversation:
@@ -108,6 +126,8 @@ class ReactAgent:
                 session_store=self.session_store,
                 schedule_service=schedule_service,
                 material_service=material_service,
+                mail_event_settings_loader=mail_event_settings_loader,
+                mail_event_repository_factory=mail_event_repository_factory,
             )
         else:
             agent_tools = tools

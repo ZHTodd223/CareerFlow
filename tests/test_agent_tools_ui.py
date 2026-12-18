@@ -20,7 +20,7 @@ from career.schemas import ConfirmedResume, EvidenceFact, JobPreferences, Resume
 
 SCRIPT = (
     "import streamlit as st\n"
-    "from app import CONSENT_KEY_PREFIX, _consent_key, _material_consent_key, _schedule_consent_key, _sync_tool_context\n"
+    "from app import CONSENT_KEY_PREFIX, _consent_key, _mail_event_consent_key, _material_consent_key, _schedule_consent_key, _sync_tool_context\n"
     "from agent.react_agent import ReactAgent\n"
     "from career.agent_tools.session_state import ToolSessionStore\n"
     "store = ToolSessionStore()\n"
@@ -34,6 +34,8 @@ SCRIPT = (
     "st.session_state.synced_consent = state.consent_for_external_model\n"
     "st.session_state.synced_schedule_consent = state.schedule_consent_for_external_model\n"
     "st.session_state.current_schedule_key = _schedule_consent_key(session)\n"
+    "st.session_state.synced_mail_event_consent = state.mail_event_consent_for_external_model\n"
+    "st.session_state.current_mail_event_key = _mail_event_consent_key(session)\n"
     "st.session_state.synced_material_consent = state.material_consent_for_external_model\n"
     "record = st.session_state.get('resume_record')\n"
     "confirmed = getattr(record, 'confirmed', None)\n"
@@ -171,6 +173,26 @@ class SyncToolContextTests(unittest.TestCase):
         at.run()
         self.assertFalse(at.session_state["synced_schedule_consent"])
         self.assertNotEqual(at.session_state["current_schedule_key"], key)
+
+    def test_mail_event_consent_is_independent_and_isolated_per_session(self):
+        """邮件事件授权独立于简历/日程授权；没有简历也可授权，换对话不继承。"""
+        at = AppTest.from_string(SCRIPT, default_timeout=30)
+        at.session_state["resume_record"] = None
+        at.run()
+        self.assertFalse(at.session_state["synced_mail_event_consent"])
+        key = at.session_state["current_mail_event_key"]
+        at.session_state[key] = True
+        at.run()
+        self.assertEqual(list(at.exception), [])
+        self.assertTrue(at.session_state["synced_mail_event_consent"])
+        self.assertFalse(at.session_state["synced_schedule_consent"])
+        self.assertFalse(at.session_state["synced_material_consent"])
+        self.assertFalse(at.session_state["synced_consent"])
+
+        at.session_state["target_session"] = "another-session"
+        at.run()
+        self.assertFalse(at.session_state["synced_mail_event_consent"])
+        self.assertNotEqual(at.session_state["current_mail_event_key"], key)
 
     def test_material_consent_is_independent_and_invalidated_by_resume_reconfirm(self):
         """材料生成授权独立于匹配授权，并绑定当前已确认画像版本。"""
