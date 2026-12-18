@@ -301,6 +301,30 @@ class FabricationTests(unittest.TestCase):
         self.assertNotIn("Kubernetes", result.analysis.summary)
         self.assertNotIn("精通", result.analysis.summary)
 
+    def test_rebuilt_summary_count_matches_issues(self):
+        """回归：重建摘要的提示总数必须与返回的 issues 条数一致。"""
+        values = analysis_values()
+        values["match_points"] = [
+            *values["match_points"],
+            {
+                "kind": "skill",
+                "subject": "Kubernetes",
+                "claim": "简历显示熟悉 Kubernetes。",
+                "evidence": [
+                    ref(EvidenceSource.RESUME, RESUME_SKILLS, "Kubernetes"),
+                    ref(EvidenceSource.JOB, JOB_REQUIREMENTS, "熟悉 Docker"),
+                ],
+            },
+        ]
+        result = self._explain(values)
+        self.assertIs(result.status, ExplanationStatus.NEEDS_REVIEW)
+        self.assertIsNotNone(result.analysis)
+        self.assertIn(
+            f"共 {len(result.issues)} 条校验或核对提示",
+            result.analysis.summary,
+        )
+        self.assertEqual(result.issues[-1], "模型总结可能引用被剔除的内容，已由程序重建")
+
     def test_evidence_must_be_verbatim(self):
         values = analysis_values()
         values["match_points"] = [
