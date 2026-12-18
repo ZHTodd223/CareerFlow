@@ -14,6 +14,8 @@ from memory.conversation import Conversation
 # "对话 ID + 简历确认时间"，因此切换对话不会继承别的对话的授权，
 # 重新确认简历后旧勾选也不再对应当前画像。
 CONSENT_KEY_PREFIX = "chat_consent"
+# 日程数据授权独立于简历画像授权：按对话隔离，不绑定简历版本，也不读取简历授权。
+SCHEDULE_CONSENT_KEY_PREFIX = "schedule_consent"
 
 
 def _consent_key(session: str, confirmed_at) -> str:
@@ -26,21 +28,35 @@ def _consent_key(session: str, confirmed_at) -> str:
     return f"{CONSENT_KEY_PREFIX}:{session}:{stamp}"
 
 
+def _schedule_consent_key(session: str) -> str:
+    """日程数据授权键：只按对话隔离，不绑定简历版本。"""
+    return f"{SCHEDULE_CONSENT_KEY_PREFIX}:{session}"
+
+
 def _sync_tool_context(agent: ReactAgent, session: str) -> None:
     """把应用层可信状态同步到当前对话的工具上下文。
 
-    三件事只由这里做，工具与模型都无法代劳：
+    这些事只由这里做，工具与模型都无法代劳：
 
     1. **已确认画像**：从简历页面的会话状态读取 ``record.confirmed``。
        工具不接受模型提供的 ``ConfirmedResume``，只认这里写入的那一份。
-    2. **授权**：从当前对话、当前简历版本对应的勾选框读取。授权记录的是
+    2. **简历授权**：从当前对话、当前简历版本对应的勾选框读取。授权记录的是
        "哪一份画像被允许使用"，画像版本变化后自动失效。
     3. **授权复位**：画像被取消确认或重新确认后，把工具侧授权撤掉，并把旧勾选
        状态从 ``session_state`` 移除，避免界面上仍显示为已授权。
+    4. **独立的日程数据授权**：按当前对话自己的日程授权勾选同步，不读取简历授权，
+       也不受简历确认/重新确认影响。
 
     这段代码每次脚本重跑都会执行，因此取消确认简历后工具会立刻看不到画像。
     """
     state = agent.session_state(session)
+
+    # 日程数据授权独立于简历画像授权：无论有没有简历，都按本对话自己的勾选同步。
+    if st.session_state.get(_schedule_consent_key(session)) is True:
+        state.grant_schedule_consent()
+    else:
+        state.revoke_schedule_consent()
+
     record = st.session_state.get("resume_record")
     state.confirmed_resume = getattr(record, "confirmed", None)
 
@@ -63,7 +79,7 @@ def _sync_tool_context(agent: ReactAgent, session: str) -> None:
 
 
 def _render_tool_sidebar(agent: ReactAgent, session: str) -> None:
-    """最小授权交互：只加一个勾选框，不新建页面。"""
+    """最小授权交互：复用聊天侧边栏，不新建页面。"""
     with st.sidebar:
         st.divider()
         st.caption("求职工具授权")
@@ -73,21 +89,39 @@ def _render_tool_sidebar(agent: ReactAgent, session: str) -> None:
         if confirmed is None:
             st.caption("当前对话没有已确认画像。请先在“简历管理”完成确认，岗位匹配与 AI 匹配解释才能使用。")
             st.caption("岗位搜索不需要画像，随时可用。")
-            return
+        else:
+            st.checkbox(
+                "允许工具使用当前已确认画像（岗位匹配与 AI 匹配解释）",
+                key=_consent_key(session, confirmed.confirmed_at),
+                help=(
+                    "勾选后 match_jobs 才会做画像匹配，explain_job_match 才会调用外部模型。"
+                    "不勾选时两者都返回 denied，且不返回任何画像信息。岗位搜索不受影响。"
+                ),
+            )
+            st.caption(
+                "授权只对当前对话与当前这份已确认画像有效；新建对话或重新确认简历后需要重新授权。"
+            )
+            st.caption(
+                "撤销授权只阻止后续工具读取画像。已产生的聊天历史仍可能作为上下文再次发送给模型，"
+                "如需避免旧内容再次外发，请新建对话。"
+            )
+
+        st.divider()
+        st.caption("日程工具授权")
         st.checkbox(
-            "允许工具使用当前已确认画像（岗位匹配与 AI 匹配解释）",
-            key=_consent_key(session, confirmed.confirmed_at),
+            "允许工具使用当前对话的日程数据（冲突检查与空闲查询）",
+            key=_schedule_consent_key(session),
             help=(
-                "勾选后 match_jobs 才会做画像匹配，explain_job_match 才会调用外部模型。"
-                "不勾选时两者都返回 denied，且不返回任何画像信息。岗位搜索不受影响。"
+                "独立于简历画像授权。不勾选时 check_schedule_conflicts 与 "
+                "find_free_slots 返回 denied，且不读取任何日程信息。"
             ),
         )
         st.caption(
-            "授权只对当前对话与当前这份已确认画像有效；新建对话或重新确认简历后需要重新授权。"
+            "日程授权只对当前对话有效；当前对话尚未接入真实日程仓储时，日程工具会返回 unavailable。"
         )
         st.caption(
-            "撤销授权只阻止后续工具读取画像。已产生的聊天历史仍可能作为上下文再次发送给模型，"
-            "如需避免旧内容再次外发，请新建对话。"
+            "撤销日程授权只阻止后续工具读取日程。已经生成的聊天历史仍可能包含日程信息，"
+            "并作为模型上下文再次发送给模型；如需避免旧内容再次外发，请新建对话。"
         )
 
 

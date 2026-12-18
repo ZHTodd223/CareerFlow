@@ -11,7 +11,7 @@ from memory.conversation import Conversation
 from model.factory import get_chat_model, get_embedding_model
 
 
-def build_tools(model, user, *, session_store=None):
+def build_tools(model, user, *, session_store=None, schedule_service=None):
     """为当前用户组装工具列表。
 
     model 用于检索后的总结，user 用于限定偏好所属用户。
@@ -19,15 +19,22 @@ def build_tools(model, user, *, session_store=None):
     工具分两组，注册顺序固定：
 
     1. **求职业务工具**（``search_jobs`` / ``match_jobs`` / ``explain_job_match``）
-       只依赖已实现的 ``career/jobs`` 与 ``career/matching``，**不依赖 Embedding**。
-       因此关闭知识库后岗位搜索与匹配工具仍然可用。
+       与两个只读日程工具（``check_schedule_conflicts`` / ``find_free_slots``）。
+       它们只依赖已实现的 ``career/jobs``、``career/matching``、``career/schedule``，
+       **不依赖 Embedding**；关闭知识库后仍然可用。
     2. **知识库与长期记忆工具**只在 ``vectors_enabled`` 为真时组装，行为与之前一致。
 
-    ``session_store`` 用于保存当前对话的可信岗位对象；省略时新建一个，
-    这样不同对话之间不会互相污染。
+    ``session_store`` 用于保存当前对话的可信岗位对象与授权；省略时新建一个，
+    这样不同对话之间不会互相污染。``schedule_service`` 必须是调用方注入的
+    当前用户实际使用的 ``ScheduleService``；省略时日程工具仍注册但返回
+    ``unavailable``，不会在工具侧新建空仓储冒充真实日程。
     """
     store = session_store if session_store is not None else ToolSessionStore()
-    tools = list(build_career_tools(session_store=store).tools)
+    tools = list(
+        build_career_tools(
+            session_store=store, schedule_service=schedule_service
+        ).tools
+    )
 
     if not settings.vectors_enabled:
         return tools
@@ -59,13 +66,15 @@ class ReactAgent:
         tools=None,
         conversation=None,
         session_store=None,
+        schedule_service=None,
     ):
         """创建一个可执行工具循环的 Agent。
 
         星号后的参数只能按名称传入。测试可以注入假模型、工具列表和临时历史文件，
         从而无需真实 API。tools=None 自动组装工具，tools=[] 明确禁用所有工具。
         session_store 保存当前对话的可信岗位对象与授权状态，界面用它写入
-        已确认画像和用户授权。
+        已确认画像和用户授权。schedule_service 是由调用方注入的当前用户实际
+        使用的日程服务；不传时日程只读工具会返回 unavailable，工具不会自建空仓储。
         """
         self.user = user
         if conversation:
@@ -86,7 +95,10 @@ class ReactAgent:
         # None 表示自动组装工具；空列表表示测试或调用方明确禁用所有工具。
         if tools is None:
             agent_tools = build_tools(
-                chat_model, user, session_store=self.session_store
+                chat_model,
+                user,
+                session_store=self.session_store,
+                schedule_service=schedule_service,
             )
         else:
             agent_tools = tools

@@ -1570,12 +1570,12 @@ class ScheduleService:
 
 ## 8. 契约六：Agent 工具调用结果
 
-**状态**：已实现（L3-A）。**归属**：负责人（`career/agent_tools/`）。
+**状态**：已实现（L3-A + L3-B1）。**归属**：负责人（`career/agent_tools/`）。
 
-**L3-A 范围**：只实现 `search_jobs`、`match_jobs`、`explain_job_match` 三个工具。
-`generate_material`（依赖 A1）、`list_applications`（依赖 A2）、`check_schedule_conflicts` /
-`find_free_slots`（依赖 B3）、`list_mail_events`（依赖 B2）**尚未实现**，等对应模块合并后
-按同一范式增量加入。
+**L3-A 范围**：`search_jobs`、`match_jobs`、`explain_job_match` 三个求职工具。
+**L3-B1 增量**：`check_schedule_conflicts`、`find_free_slots` 两个只读日程工具（依赖 B3，已实现，见 §8.11）。
+`generate_material`（依赖 A1）、`list_applications`（依赖 A2）、`list_mail_events`（依赖 B2）**尚未实现**，
+等对应模块合并后按同一范式增量加入。
 
 ### 8.1 设计目标
 
@@ -1616,7 +1616,8 @@ class ToolResult(BaseModel):
 **`data["reason"]` 的取值**（`ToolReason`）：`no_confirmed_resume`、`consent_required`、
 `job_not_found`、`no_session_context`、`invalid_argument`、`service_error`、
 `all_sources_failed`、`all_sources_unavailable`、`partial_source_failure`、
-`no_matching_jobs`、`explanation_failed`、`explanation_not_requested`。
+`no_matching_jobs`、`explanation_failed`、`explanation_not_requested`、
+`schedule_service_unavailable`（L3-B1：未注入日程服务）。
 
 **纪律**：原因码用于测试断言与后续工作流分支；中文文案只给人看，**不得**用来做逻辑判断。
 
@@ -1629,7 +1630,7 @@ class ToolResult(BaseModel):
 | `explain_job_match` | `MatchExplanationService` | **已实现** |
 | `generate_material` | `MaterialService`（A1） | 待实现，依赖 A1 |
 | `list_applications` | `ApplicationRepository`（A2） | 待实现，依赖 A2 |
-| `check_schedule_conflicts` / `find_free_slots` | `ScheduleService`（B3） | 待实现，依赖 B3 |
+| `check_schedule_conflicts` / `find_free_slots` | `ScheduleService`（B3） | **已实现（L3-B1）**，只读 |
 | `list_mail_events` | `MailEventService`（B2） | 待实现，依赖 B2 |
 
 **不实现**：`send_email`、`apply_job`、`reschedule_event`、`delete_mail`。这些涉及外部副作用，
@@ -1807,8 +1808,9 @@ class ToolSessionStore:          # 按 session_id 分发
 注册顺序固定：
 
 ```
-search_jobs, match_jobs, explain_job_match,   # 不依赖 Embedding
-[rag_summarize, save_memory, recall_memory]   # 仅 vectors_enabled 为真时追加
+search_jobs, match_jobs, explain_job_match,                 # 不依赖 Embedding
+check_schedule_conflicts, find_free_slots,                  # L3-B1 只读日程工具，不依赖 Embedding
+[rag_summarize, save_memory, recall_memory]                 # 仅 vectors_enabled 为真时追加
 ```
 
 原有行为全部保留：`vectors_enabled` 为假时仍只组装求职工具（原先返回空列表，现在返回
@@ -1821,6 +1823,61 @@ search_jobs, match_jobs, explain_job_match,   # 不依赖 Embedding
 - 负责人写工具时**只依赖这两个签名**。A/B 改签名必须先改契约。
 - 后续工具沿用 L3-A 的范式：工厂函数绑定 Service、`ToolResult` 返回、授权/前置条件用
   `denied` / `unavailable` 表达、可信对象存 `ToolSessionState`。
+
+### 8.11 L3-B1 日程只读工具（已实现）
+
+**位置**：`career/agent_tools/schedule_tools.py`，工厂函数形式；`build_career_tools` 与 `build_tools` 负责注入。
+
+```python
+def make_check_schedule_conflicts_tool(service: ScheduleService | None = None, *, store=...): ...
+def make_find_free_slots_tool(service: ScheduleService | None = None, *, store=...): ...
+```
+
+| 工具 | 模型可见参数（`runtime` 由框架注入，不在 schema 中） | 调用的 Service |
+|---|---|---|
+| `check_schedule_conflicts` | `window_start: str`、`window_end: str`、`buffer_minutes: int = 0` | `ScheduleService.check_conflicts(window, buffer_minutes=...)` |
+| `find_free_slots` | `window_start: str`、`window_end: str`、`duration_minutes: int = 30`、`buffer_minutes: int = 0`、`limit: int = 10`（1–20） | `ScheduleService.find_free(window, min_minutes=duration_minutes, buffer_minutes=...)` |
+
+**语义区分（不得混用）**：
+- `check_schedule_conflicts` 只检查指定窗口相关的**已有日程之间**是否存在重叠/缓冲冲突；`has_conflict=false` / `empty`
+  **不代表该窗口空闲，也不代表可以安排面试**（单条日程铺满窗口时也没有已有日程之间的冲突）。
+- `find_free_slots` 扣除全部日程与缓冲后返回**实际可用**的空闲区间；判断某时段能否安排面试、寻找可用空档必须依据它返回的
+  `slots` 实际区间。`empty` 表示没有实际可用时段。工具 docstring、摘要与 `prompts/system.txt` 均要求模型遵守这一选择规则。
+
+**时间与时区语义**：`window_start` / `window_end` 必须为带时区偏移的 ISO 8601 字符串，左闭右开；
+工具不接受 naive 时间、不做本地时区猜测、不接受微秒；`TimeRange` 校验/服务的时间规则校验失败统一映射为
+`failed` + `invalid_argument`。不重新实现任何时间计算、冲突检测或空闲算法。
+
+**结果状态**：
+- `check_schedule_conflicts`：发现已有日程之间的冲突 → `ok`；检查成功但冲突列表为空 → `empty`（`data.has_conflict=false`，
+  摘要明确说明“未发现已有日程之间的冲突”且“不代表该窗口空闲或可以安排面试”，并提示用 `find_free_slots` 判断可用性）；
+  参数非法 → `failed` + `invalid_argument`；未注入日程服务 → `unavailable` + `schedule_service_unavailable`；
+  未授权 → `denied` + `consent_required`；服务异常 → `failed` + `service_error`。
+- `find_free_slots`：有实际可用空闲时段 → `ok`；扣除全部日程与缓冲后没有任何满足时长与缓冲的可用时段 → `empty`；其余同上。
+- `data` 只含最小事实：`check_schedule_conflicts` 返回窗口、缓冲、`has_conflict`、冲突数、
+  `conflicts[]`（`kind`、相关 `first_item_id`/`second_item_id` 及重叠/间隔/缓冲秒数）与 `checked_at`，
+  冲突列表最多返回 20 条并带 `truncated`；`find_free_slots` 返回窗口、`duration_minutes`、`buffer_minutes`、
+  `limit`、`slot_count`、`returned_count`、`truncated` 与 `slots[]`（`start`、`end`、完整空闲区间的
+  `duration_seconds`，**不按目标时长裁剪**）。不返回标题、备注、地点等完整日程内容。
+
+**数据来源（依赖注入，禁止工具自建空仓储）**：
+- `build_career_tools(..., schedule_service: ScheduleService | None = None)` / `build_tools(..., schedule_service=None)` / `ReactAgent(..., schedule_service=None)`；
+  当前用户实际使用的 `ScheduleService` 必须由调用方注入。
+- 未注入时日程工具仍注册，但调用返回 `unavailable` + `schedule_service_unavailable`，**不是**“用户日程为空”；
+  工厂函数不会自行创建 `MemoryScheduleRepository` 或任何默认服务。
+- 离线演示/测试使用合成 `MemoryScheduleRepository` + `ScheduleService` 注入；当前聊天页尚未接入真实日程仓储，因此默认返回 unavailable。
+
+**独立日程数据授权**：
+- `ToolSessionState.schedule_consent_for_external_model` 是独立于简历画像授权的会话级布尔状态，
+  通过 `grant_schedule_consent()` / `revoke_schedule_consent()`（或属性赋值）由应用层显式写入；
+  不读取 `consent_for_external_model`，不绑定 `ConfirmedResume.confirmed_at`，撤销简历授权不会改变它。
+- 两个日程工具都没有 `consented` / `schedule_consent` / `schedule_service` 参数；未授权返回 `denied` + `consent_required`，
+  且在调用服务之前返回，不读取、不返回任何日程信息。
+- 聊天页 `app.py` 增加按对话隔离的日程数据授权勾选（`schedule_consent:<session>`），`_sync_tool_context` 每次重跑时同步。
+- 与简历授权提示一致：**撤销授权只阻止后续工具读取日程；已生成的聊天历史仍可能包含日程信息，并作为模型上下文再次发送**；
+  如需避免旧内容再次外发，请新建对话。不引入历史清理机制。
+
+**边界**：只读；不实现创建、删除、移动日程，不接真实邮箱/模型，不新增依赖或数据库。
 
 ---
 
