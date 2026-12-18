@@ -18,6 +18,11 @@
 **授权绑定当前对话与当前简历版本**：授权记录的是"哪一份已确认画像被允许使用"
 （``confirmed_at``），不是一个独立的布尔开关。用户重新确认简历后 ``confirmed_at``
 变化，旧授权自动失效；新建对话是新的 ``ToolSessionState``，默认未授权。
+
+**日程数据授权是独立的**：``schedule_consent_for_external_model`` 是一个独立的
+会话级开关，只允许调用日程只读工具（冲突检查、空闲查询）；它不绑定简历版本，
+也不读取或复用 ``consent_for_external_model``。新建对话默认未授权，撤销简历授权
+不会改变它，反之亦然。同样只由应用层显式写入，工具与模型无法修改。
 """
 
 from collections import OrderedDict
@@ -48,6 +53,8 @@ class ToolSessionState:
         self.confirmed_resume: ConfirmedResume | None = None
         # 授权针对的简历版本（ConfirmedResume.confirmed_at）；None 表示未授权。
         self._consent_resume_confirmed_at: datetime | None = None
+        # 日程数据授权独立于简历画像授权；默认未授权，由应用层显式开启。
+        self._schedule_consent_for_external_model: bool = False
 
     # ---- 岗位 ----------------------------------------------------------
 
@@ -145,6 +152,29 @@ class ToolSessionState:
             self.grant_consent()
         else:
             self.revoke_consent()
+
+    # ---- 日程数据授权（独立于简历画像授权） ------------------------------
+
+    def grant_schedule_consent(self) -> None:
+        """允许当前对话的日程只读工具使用日程数据（结果会进入外部模型上下文）。
+
+        只由应用层在用户显式授权后调用；工具与模型都无法修改该状态。
+        """
+        self._schedule_consent_for_external_model = True
+
+    def revoke_schedule_consent(self) -> None:
+        """撤销日程数据授权；不影响简历画像授权，也不追溯已发送的聊天历史。"""
+        self._schedule_consent_for_external_model = False
+
+    @property
+    def schedule_consent_for_external_model(self) -> bool:
+        """当前对话是否已明确授权将日程数据用于工具并发送给外部模型。"""
+        return self._schedule_consent_for_external_model is True
+
+    @schedule_consent_for_external_model.setter
+    def schedule_consent_for_external_model(self, value: bool) -> None:
+        """布尔写入口；只有严格 ``True`` 才授权。"""
+        self._schedule_consent_for_external_model = value is True
 
 
 class ToolSessionStore:

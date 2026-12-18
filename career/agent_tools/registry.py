@@ -19,6 +19,10 @@ from career.agent_tools.job_tools import (
     make_match_jobs_tool,
     make_search_jobs_tool,
 )
+from career.agent_tools.schedule_tools import (
+    make_check_schedule_conflicts_tool,
+    make_find_free_slots_tool,
+)
 from career.agent_tools.session_state import (
     DEFAULT_SESSION_STORE,
     ToolSessionStore,
@@ -26,6 +30,7 @@ from career.agent_tools.session_state import (
 from career.jobs.service import JobService
 from career.matching.explanation_service import MatchExplanationService
 from career.matching.service import MatchingService
+from career.schedule.service import ScheduleService
 
 
 @dataclass(frozen=True)
@@ -41,6 +46,7 @@ class CareerTools:
     job_service: JobService
     matching_service: MatchingService
     explanation_service: MatchExplanationService
+    schedule_service: ScheduleService | None = None
 
 
 def build_career_tools(
@@ -49,11 +55,14 @@ def build_career_tools(
     job_service: JobService | None = None,
     matching_service: MatchingService | None = None,
     explanation_service: MatchExplanationService | None = None,
+    schedule_service: ScheduleService | None = None,
 ) -> CareerTools:
-    """组装三个求职业务工具。
+    """组装求职工具与两个只读日程工具。
 
-    所有依赖都可以注入；省略时按默认构造。``JobService`` 默认同时查询
-    Job Radar 与 OfferDao 两个来源（``JobService`` 自身的行为）。
+    所有依赖都可以注入；``JobService`` 等省略时按默认构造。
+    ``schedule_service`` **不会在省略时自动创建**：尚未接入当前用户实际使用的
+    日程服务时保持 None，日程工具仍注册但调用返回 ``unavailable``，不会用空仓储
+    冒充真实用户日程。
     """
     jobs = job_service if job_service is not None else JobService()
     matching = matching_service if matching_service is not None else MatchingService()
@@ -67,6 +76,8 @@ def build_career_tools(
         make_search_jobs_tool(jobs, store=session_store),
         make_match_jobs_tool(matching, store=session_store),
         make_explain_job_match_tool(explanation, store=session_store),
+        make_check_schedule_conflicts_tool(schedule_service, store=session_store),
+        make_find_free_slots_tool(schedule_service, store=session_store),
     )
     return CareerTools(
         tools=tools,
@@ -74,6 +85,7 @@ def build_career_tools(
         job_service=jobs,
         matching_service=matching,
         explanation_service=explanation,
+        schedule_service=schedule_service,
     )
 
 

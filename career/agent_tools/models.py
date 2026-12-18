@@ -37,6 +37,7 @@ class ToolReason(StrEnum):
     NO_SESSION_CONTEXT = "no_session_context"
     INVALID_ARGUMENT = "invalid_argument"
     SERVICE_ERROR = "service_error"
+    SCHEDULE_SERVICE_UNAVAILABLE = "schedule_service_unavailable"
     ALL_SOURCES_FAILED = "all_sources_failed"
     ALL_SOURCES_UNAVAILABLE = "all_sources_unavailable"
     PARTIAL_SOURCE_FAILURE = "partial_source_failure"

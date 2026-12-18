@@ -169,7 +169,8 @@ uv run python -m unittest discover -s tests -v
 | L1 | P2-03 匹配结果模型与硬约束筛选 | 负责人 | 已合并 | 已合并（PR #3） | 无（依赖已有 `ConfirmedResume`/`Job`） |
 | L2 | P2-03 模型解释与不确定性标注 | 负责人 | 已合并 | 已合并（PR #4） | L1（已满足） |
 | L3-A | P2-05 Agent 工具（search_jobs / match_jobs / explain_job_match） | 负责人 | 已合并（PR #6） | — | 无（只用已实现的 L1/L2） |
-| L3-B | 其余工具（材料/投递/日程/邮件） | 负责人 | 未开始 | — | A1、A2、B2、B3 |
+| L3-B1 | 日程只读工具（check_schedule_conflicts / find_free_slots） | 负责人 | 待审查 | — | B3（已合并） |
+| L3-B2 | 其余工具（材料/投递/邮件） | 负责人 | 未开始 | — | A1、A2、B2 |
 | L4-A | P3-01 审批图骨架（interrupt / Command / 内存检查点） | 负责人 | 已合并（PR #7） | — | L3-A |
 | L4-B | P3-02 跨进程恢复（SQLite 检查点 + 演示业务仓储） | 负责人 | 待审查 | — | L4-A |
 | L4-C | P3-03 MySQL 仓储、并发审批与事务一致性 | 负责人 | 未开始 | — | L4-B、A2 |

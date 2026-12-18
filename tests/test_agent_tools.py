@@ -757,8 +757,15 @@ class RegistrationTests(unittest.TestCase):
         tools = build_career_tools(session_store=ToolSessionStore())
         self.assertEqual(
             [tool.name for tool in tools.tools],
-            ["search_jobs", "match_jobs", "explain_job_match"],
+            [
+                "search_jobs",
+                "match_jobs",
+                "explain_job_match",
+                "check_schedule_conflicts",
+                "find_free_slots",
+            ],
         )
+        self.assertIsNone(tools.schedule_service)
 
     def test_career_tools_work_without_embedding(self):
         """关闭 Embedding 后，三个求职工具仍然注册。"""
@@ -773,7 +780,16 @@ class RegistrationTests(unittest.TestCase):
             tools = build_tools(object(), "local", session_store=ToolSessionStore())
 
         names = [tool.name for tool in tools]
-        self.assertEqual(names, ["search_jobs", "match_jobs", "explain_job_match"])
+        self.assertEqual(
+            names,
+            [
+                "search_jobs",
+                "match_jobs",
+                "explain_job_match",
+                "check_schedule_conflicts",
+                "find_free_slots",
+            ],
+        )
 
     def test_knowledge_tools_still_follow_embedding_flag(self):
         """开启 Embedding 时，原有知识库与记忆工具仍然被追加在后面。"""
@@ -800,6 +816,8 @@ class RegistrationTests(unittest.TestCase):
                 "search_jobs",
                 "match_jobs",
                 "explain_job_match",
+                "check_schedule_conflicts",
+                "find_free_slots",
                 "rag_summarize",
                 "save_memory",
                 "recall_memory",

@@ -20,7 +20,7 @@ from career.schemas import ConfirmedResume, EvidenceFact, JobPreferences, Resume
 
 SCRIPT = (
     "import streamlit as st\n"
-    "from app import CONSENT_KEY_PREFIX, _consent_key, _sync_tool_context\n"
+    "from app import CONSENT_KEY_PREFIX, _consent_key, _schedule_consent_key, _sync_tool_context\n"
     "from agent.react_agent import ReactAgent\n"
     "from career.agent_tools.session_state import ToolSessionStore\n"
     "store = ToolSessionStore()\n"
@@ -32,6 +32,8 @@ SCRIPT = (
     "state = store.for_session(session)\n"
     "st.session_state.synced_has_resume = state.confirmed_resume is not None\n"
     "st.session_state.synced_consent = state.consent_for_external_model\n"
+    "st.session_state.synced_schedule_consent = state.schedule_consent_for_external_model\n"
+    "st.session_state.current_schedule_key = _schedule_consent_key(session)\n"
     "record = st.session_state.get('resume_record')\n"
     "confirmed = getattr(record, 'confirmed', None)\n"
     "st.session_state.current_consent_key = (\n"
@@ -146,6 +148,25 @@ class SyncToolContextTests(unittest.TestCase):
         at.session_state["target_session"] = "synthetic-session"
         at.run()
         self.assertTrue(at.session_state["synced_consent"])
+
+    def test_schedule_consent_is_independent_and_isolated_per_session(self):
+        """日程授权独立于简历授权；没有简历也能授权，换对话不继承。"""
+        at = AppTest.from_string(SCRIPT, default_timeout=30)
+        at.session_state["resume_record"] = None
+        at.run()
+        self.assertFalse(at.session_state["synced_has_resume"])
+        self.assertFalse(at.session_state["synced_consent"])
+        key = at.session_state["current_schedule_key"]
+        at.session_state[key] = True
+        at.run()
+        self.assertEqual(list(at.exception), [])
+        self.assertTrue(at.session_state["synced_schedule_consent"])
+        self.assertFalse(at.session_state["synced_consent"])
+
+        at.session_state["target_session"] = "another-session"
+        at.run()
+        self.assertFalse(at.session_state["synced_schedule_consent"])
+        self.assertNotEqual(at.session_state["current_schedule_key"], key)
 
 
 if __name__ == "__main__":
