@@ -5,7 +5,7 @@
 """
 from pathlib import Path
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from career.mail.models import MailAccountConfig
@@ -32,6 +32,15 @@ class MailSettings(BaseSettings):
     mail_poll_interval_seconds: int = Field(default=300, ge=1)
     mail_rescan_max_messages: int = Field(default=500, ge=1)
     mail_db_path: str = Field(default=".runtime/mail.db", min_length=1)
+    mail_live_expected_subject: str = ""
+    mail_live_expected_body_marker: str = ""
+
+    @field_validator("mail_use_ssl")
+    @classmethod
+    def _require_ssl(cls, value: bool) -> bool:
+        if value is not True:
+            raise ValueError("只允许通过 SSL/TLS 加密连接读取邮箱，禁止明文发送凭据")
+        return value
 
     @property
     def is_configured(self) -> bool:

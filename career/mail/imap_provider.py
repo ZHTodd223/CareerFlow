@@ -9,6 +9,7 @@ from datetime import datetime
 from email.utils import parsedate_to_datetime
 import imaplib
 import re
+import ssl
 
 from pydantic import SecretStr
 
@@ -88,6 +89,8 @@ class ImapMailProvider(MailProvider):
     ) -> None:
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
             raise ValueError("timeout 必须是正数秒")
+        if config.use_ssl is not True:
+            raise MailError("只允许通过 SSL/TLS 加密连接读取邮箱，禁止明文发送凭据")
         self._config = config
         self._username = username
         self._password = (
@@ -99,12 +102,20 @@ class ImapMailProvider(MailProvider):
         self._imap_factory = imap_factory
 
     def _connect(self):
+        ssl_context = ssl.create_default_context()
         if self._imap_factory is not None:
             return self._imap_factory(
-                self._config.host, self._config.port, timeout=self._timeout
+                self._config.host,
+                self._config.port,
+                timeout=self._timeout,
+                ssl_context=ssl_context,
             )
-        factory = imaplib.IMAP4_SSL if self._config.use_ssl else imaplib.IMAP4
-        return factory(self._config.host, self._config.port, timeout=self._timeout)
+        return imaplib.IMAP4_SSL(
+            self._config.host,
+            self._config.port,
+            ssl_context=ssl_context,
+            timeout=self._timeout,
+        )
 
     @staticmethod
     def _logout(connection) -> None:

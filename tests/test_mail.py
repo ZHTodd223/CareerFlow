@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import imaplib
@@ -311,7 +312,7 @@ class ImapProviderTests(unittest.TestCase):
             ACCOUNT,
             username="synthetic-user@example.invalid",
             password="synthetic-local-secret",
-            imap_factory=lambda host, port, timeout: connection,
+            imap_factory=lambda host, port, timeout, ssl_context=None: connection,
         )
 
     def test_read_only_examine_peek_parses_and_never_marks_read(self):
@@ -368,6 +369,55 @@ class ImapProviderTests(unittest.TestCase):
         self.assertEqual(result.uid_validity, 7)
         self.assertFalse(result.uid_validity_changed)
 
+    def test_ssl_uses_default_context_and_plaintext_credentials_are_rejected(self):
+        connection = FakeImapConnection({1: (raw_plain(1), "")})
+        sentinel_context = object()
+        provider = ImapMailProvider(
+            ACCOUNT,
+            username="synthetic-user@example.invalid",
+            password="synthetic-local-secret",
+        )
+        with (
+            patch(
+                "career.mail.imap_provider.ssl.create_default_context",
+                return_value=sentinel_context,
+            ) as create_default_context,
+            patch(
+                "career.mail.imap_provider.imaplib.IMAP4_SSL",
+                return_value=connection,
+            ) as tls_constructor,
+        ):
+            result = provider.fetch_since(MAILBOX, None, limit=1)
+        self.assertIs(result.status, MailFetchStatus.OK)
+        create_default_context.assert_called_once_with()
+        tls_constructor.assert_called_once_with(
+            "imap.example.invalid",
+            993,
+            ssl_context=sentinel_context,
+            timeout=30.0,
+        )
+
+        with self.assertRaises(ValueError):
+            MailAccountConfig(
+                account_id="primary",
+                host="imap.example.invalid",
+                port=143,
+                use_ssl=False,
+            )
+        plainly_built = MailAccountConfig.model_construct(
+            account_id="primary",
+            host="imap.example.invalid",
+            port=143,
+            use_ssl=False,
+            mailbox="INBOX",
+        )
+        with self.assertRaises(ValueError):
+            ImapMailProvider(
+                plainly_built,
+                username="synthetic-user@example.invalid",
+                password="synthetic-local-secret",
+            )
+
     def test_auth_and_connection_failures_are_safe_failed_results(self):
         auth_connection = FakeImapConnection({}, login_error=True)
         auth_result = self.provider(auth_connection).fetch_since(MAILBOX, None)
@@ -377,7 +427,7 @@ class ImapProviderTests(unittest.TestCase):
         self.assertNotIn("synthetic-local-secret", auth_result.message)
         self.assertEqual(auth_connection.calls.count(("logout",)), 1)
 
-        def offline_factory(host, port, timeout):
+        def offline_factory(host, port, timeout, ssl_context=None):
             raise OSError("synthetic offline")
 
         provider = ImapMailProvider(
@@ -417,7 +467,7 @@ class ImapProviderTests(unittest.TestCase):
 
         never_called = []
 
-        def should_not_connect(host, port, timeout):
+        def should_not_connect(host, port, timeout, ssl_context=None):
             never_called.append(True)
             raise AssertionError("不应连接")
 
@@ -700,3 +750,5 @@ class PollingAndSettingsTests(unittest.TestCase):
         self.assertNotIn("synthetic-local-secret", configured.model_dump_json())
         self.assertEqual(configured.account_config.host, "imap.example.invalid")
         self.assertEqual(configured.database_path, ":memory:")
+        with self.assertRaises(ValueError):
+            MailSettings(_env_file=None, mail_use_ssl=False)

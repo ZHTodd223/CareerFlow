@@ -20,8 +20,8 @@
 | `career/mail/polling.py` | 最小定时轮询循环，认证失败停止，网络/入库失败下一轮从旧游标重试 |
 | `career/mail/cli.py`、`__main__.py` | `python -m career.mail sync|poll` 手动与轮询入口 |
 | `career/mail/__init__.py` | 只导出 B1 的 Provider/Message/FetchResult/SyncService/错误类（B2 名字暂不导出） |
-| `tests/test_mail.py` | 22 项精简离线测试 |
-| `tests/test_mail_live.py` | 真实测试邮箱只读验收，默认跳过且不打印敏感内容 |
+| `tests/test_mail.py` | 23 项精简离线测试（初版 22 项 + 本轮 SSL 定向回归 1 项） |
+| `tests/test_mail_live.py` | 真实测试邮箱只读收件验收（指定主题/正文标记、首轮真实入库、二次同步不重复），默认跳过且不打印敏感内容 |
 | `docs/B-B1.md` | 本说明 |
 
 标准库 `imaplib`、`email`、`html.parser`、`sqlite3`、`threading`、`argparse` 已足够；没有新增第三方包、数据库服务或框架。
@@ -44,7 +44,8 @@
 `ImapMailProvider(config, *, username, password, timeout=30.0, imap_factory=None)`：
 
 - SSL/非 SSL 标准库连接，支持注入 `imap_factory` 做协议离线测试；用户名密码只保存在私有字段，结果/异常不回显凭据。
-- **只读命令面**：`login` → `select(mailbox, readonly=True)`（imaplib 发送 `EXAMINE`）→ `response("UIDVALIDITY")` → `UID SEARCH ALL` → 逐 UID `UID FETCH ... (UID FLAGS INTERNALDATE BODY.PEEK[])` → `logout`。从类实现上不存在发送、回复、删除、移动、标记已读、expunge、append 的调用；`is_read` 仅根据读取时的 `\Seen` 标志记录快照。
+- **只读且加密**：只允许 SSL/TLS 连接（`MailAccountConfig.use_ssl` 必须为 true、`MAIL_USE_SSL` 必须为 true，false 在模型/配置/Provider 边界直接拒绝，不连接也不发送凭据）。每次连接显式使用 `ssl.create_default_context()`（系统信任库 + 主机名校验）传给 `imaplib.IMAP4_SSL(host, port, ssl_context=..., timeout=...)`；不存在明文 `IMAP4` 登录路径。
+- **只读命令面**：TLS 登录 → `select(mailbox, readonly=True)`（imaplib 发送 `EXAMINE`）→ `response("UIDVALIDITY")` → `UID SEARCH ALL` → 逐 UID `UID FETCH ... (UID FLAGS INTERNALDATE BODY.PEEK[])` → `logout`。从类实现上不存在发送、回复、删除、移动、标记已读、expunge、append 的调用；`is_read` 仅根据读取时的 `\Seen` 标志记录快照。
 - **邮箱名安全**：模型层拒绝 CR/LF/NUL/控制字符；Provider 边界再次防御直接绕过模型构造的对象。非 ASCII 文件夹名按 RFC 3501 modified UTF-7 编码，含空格/特殊字符的文件夹名使用 IMAP quoted string，普通 `INBOX`/`Archive` 保持原原子写法。避免命令注入，也让 `Sent Items`、`已发送` 等可用。
 - **四态错误**：连接/登录网络异常返回 `FAILED`；认证失败/授权码无效返回 `FAILED` 并可读提示，不内部重试；文件夹不存在/不可用返回 `UNAVAILABLE`；空文件夹返回 `EMPTY` 且仍带观测到的 `uid_validity`；成功返回 `OK`。凭据含 imaplib 无法编码的 Unicode 时捕获为 `FAILED` 配置提示，不向调用方抛异常。
 - **首次/增量/UIDVALIDITY 变化**：`cursor=None` 取最新 `limit` 个 UID；同 UIDVALIDITY 只取 `uid > last_uid` 升序前 `limit` 封；UIDVALIDITY 变化返回 `uid_validity_changed=True` 与显式 `MailScanScope(from_uid=1, to_uid=最后选中UID, truncated=还有更多)`，从新 UID 空间开头顺序重扫，不沿用旧 UID。
@@ -108,7 +109,7 @@
 |---|---|---|
 | `MAIL_IMAP_HOST` | 空（必填） | 测试邮箱 IMAP 服务主机 |
 | `MAIL_IMAP_PORT` | `993` | IMAP 端口 1–65535 |
-| `MAIL_USE_SSL` | `true` | true 用 `IMAP4_SSL`，false 用明文 `IMAP4` |
+| `MAIL_USE_SSL` | `true` | 必须为 `true`；仅允许 `IMAP4_SSL` + `ssl.create_default_context()`，`false` 被拒绝，禁止明文发送凭据 |
 | `MAIL_USERNAME` | 空（必填） | 测试邮箱登录名 |
 | `MAIL_PASSWORD` | 空（必填） | 邮箱授权码/应用专用密码，不是网页登录密码；仅存本地 |
 | `MAIL_ACCOUNT_ID` | `primary` | 游标/去重作用域账户标识，不是邮箱地址 |
@@ -117,6 +118,8 @@
 | `MAIL_POLL_INTERVAL_SECONDS` | `300` | `poll` 默认间隔秒数 |
 | `MAIL_RESCAN_MAX_MESSAGES` | `500` | 单次最多拉取/重扫 UID 数，须为正整数 |
 | `MAIL_DB_PATH` | `.runtime/mail.db` | 本地 SQLite 路径；相对路径以项目根解析 |
+| `MAIL_LIVE_EXPECTED_SUBJECT` | 空（仅真实验收必填） | 指定测试邮件的精确主题，由 `tests/test_mail_live.py` 匹配 |
+| `MAIL_LIVE_EXPECTED_BODY_MARKER` | 空（仅真实验收必填） | 指定测试邮件纯文本正文中必须出现的唯一标记，由真实验收匹配 |
 
 示例（占位符，不要提交）：
 
@@ -137,7 +140,7 @@ MAIL_POLL_INTERVAL_SECONDS=300
 
 全部为实际运行结果；合成数据/邮箱域名为 `example.invalid`，没有真实凭据/私人邮件进入代码或测试。
 
-### 7.1 离线模块测试
+### 7.1 初版离线模块测试（提交 `9c16e67`）
 
 命令：`.venv\Scripts\python.exe -m unittest tests.test_mail tests.test_mail_live -v`
 
@@ -149,13 +152,13 @@ MAIL_POLL_INTERVAL_SECONDS=300
 | 2 重复拉取不重复入库 | 同 message_id 重新编号 UID 再投 → new=0、duplicates=1、库内仍一封；再次同步 EMPTY 也不重复 |
 | 3 重启继续增量 | 第一个仓储/服务提交后关闭，新仓储同路径重启，Provider 收到持久化游标 2，只返回 UID 3；库内 [1,2,3] |
 | 4 失败恢复不漏信 | 网络异常失败游标保持，恢复后只拉新 UID；解析失败 UID5 时保存 6/7 但游标停 4/blocked=5，重试补齐5且6/7计 duplicates；模拟入库异常整批失败旧游标/旧库不变，恢复重试入库成功 |
-| 5 真实邮箱验收 | 见 7.2，当前环境未配置测试邮箱凭据，**真实接入/收件待验，尚未完成** |
+| 5 真实邮箱验收 | 验收脚本已按“指定测试邮件真实入库 + 二次同步不重复”整改；当前无测试邮箱凭据，**真实收件验收尚未完成，仍待验** |
 
 其他精简覆盖：UIDVALIDITY 变化显式截断 scope、新游标续扫及跨 UID 空间按 message_id 去重；初始空邮箱仍建立 `(uid_validity,0)` 游标；INBOX 与 Archive 游标/邮件隔离；认证失败与连接失败为安全 `FAILED`；`UNAVAILABLE` 原样保留；邮箱名控制字符拒绝/quoted/modified UTF-7；header 单次解码；附件邮件不混入正文；轮询间隔/认证停止；SecretStr 不泄露。
 
 ### 7.2 真实测试邮箱验收
 
-当前本机进程环境与项目 `.env` 都没有 `MAIL_*` 测试邮箱配置，未伪造真实收件结果。`tests/test_mail_live.py::ImapLiveTests` 默认 `skipUnless(RUN_MAIL_LIVE_TESTS=1)`，本机：`skipped '需要真实邮箱；设置 RUN_MAIL_LIVE_TESTS=1 后运行'`。
+真实验收只允许使用授权只读的专用测试邮箱，不搜索或复用私人凭据。`tests/test_mail_live.py::ImapLiveTests` 默认 `skipUnless(RUN_MAIL_LIVE_TESTS=1)`。验收要求本地已填写邮箱配置以及 `MAIL_LIVE_EXPECTED_SUBJECT` / `MAIL_LIVE_EXPECTED_BODY_MARKER`，并已向测试邮箱发送对应合成测试邮件；缺少配置时不能把“空邮箱连接成功”当作通过。
 
 在本地配置授权只读的**个人测试邮箱**后执行：
 
@@ -164,17 +167,34 @@ $env:RUN_MAIL_LIVE_TESTS="1"
 .venv\Scripts\python.exe -m unittest tests.test_mail_live -v
 ```
 
-该测试只建立只读 IMAP 会话并同步到隔离临时 SQLite，不打印正文/发件人/凭据、不写邮箱状态。**当前验收状态：离线功能通过；真实邮箱接入与真实收件验收待验。**
+该测试强制 TLS 只读会话，同步到隔离临时 SQLite；断言首轮 `status=OK`、`new_messages>=1`、解析失败为 0、落库记录中恰有一封匹配指定主题与正文标记的测试邮件且基础字段有效；随后在同一持久化库再次同步，断言 `new_messages=0`、`duplicates=0`、记录数量及内容不变。只打印非敏感计数/UID，不打印正文、发件人、主题值或凭据，不写邮箱状态。
 
-### 7.3 最新 main 下全量回归
+**本轮状态**：本机进程环境与项目 `.env` 均没有 `MAIL_*` 测试邮箱配置。已向负责人直接索取并说明本地填写方式；负责人答复目前无法提供测试邮箱。因此没有运行（也不声称通过）需要真实凭据的 `RUN_MAIL_LIVE_TESTS=1` 收件验收。原版验收脚本曾只断言 `EMPTY` 或新入库数非负，本分支已修正为上述明确拒绝空邮箱/零入库的严格版本，但真实收件验收必须等专用测试邮箱可用后实际执行，不能用离线 Mock 或空邮箱连接成功替代。
+
+### 7.3 最新 main 下全量回归（初版提交 `9c16e67` 的历史记录）
 
 命令：`.venv\Scripts\python.exe -m unittest discover -s tests -v`
 
 结果见最终验收报告：`Ran 683 tests` → `FAILED (errors=6, skipped=7)`，其中通过 670、failure 0、error 6、跳过 7。B1 的 22 项离线测试全部通过；新增的 1 项 skipped 是真实邮箱默认开关，其余既有跳过为可选真实模型测试。6 项 error 全部为既有 `test_agent_tools_ui.SyncToolContextTests` 的 Streamlit `AppState` 缺键问题，在干净 `origin/main` 上同样存在，与本分支无关；按所有权未修改队友测试。B1 不调用 LLM，因此没有新增真实模型调用。
 
+按本轮精简要求，SSL/验收脚本整改后**没有重跑全量回归**（也不应把上面的历史结果当作整改后重跑）；本轮只执行受影响的定向测试，见 7.4。
+
+### 7.4 本轮 SSL 整改定向验证结果
+
+命令：
+
+```powershell
+.venv\Scripts\python.exe -m unittest tests.test_mail.ImapProviderTests tests.test_mail.PollingAndSettingsTests.test_local_settings_keep_password_secret_and_unconfigured_is_safe -v
+```
+
+结果：`Ran 7 tests in 0.145s` → `OK`（7 通过、0 失败/错误、0 跳过）。只覆盖受本轮 SSL/连接配置影响的 IMAP Provider 关键路径（含新增 SSL 定向回归）与设置边界；没有重跑全量、没有增加无关测试。
+
+新增断言：在补丁替换 `ssl.create_default_context` 与 `imaplib.IMAP4_SSL` 后，Provider 实际调用 `create_default_context()` 一次并把返回的上下文以 `ssl_context=` 传给 `IMAP4_SSL(host, port, timeout=...)`；构造 `MailAccountConfig(use_ssl=False)` 被模型拒绝；绕过模型构造的明文配置在 Provider 构造边界被拒绝；`MailSettings(mail_use_ssl=False)` 被拒绝。
+
 ## 8. 已知限制
 
-- **真实邮箱接入待验**：无测试邮箱凭据时只验证了标准库 IMAP 调用面与合成响应；不同服务商的 UIDVALIDITY/INTERNALDATE/FETCH 响应细节可能需要真机校准。
+- **真实邮箱接入与真实收件验收待验**：无测试邮箱凭据时只验证了标准库 IMAP 调用面、TLS 参数与合成响应；不同服务商的 UIDVALIDITY/INTERNALDATE/FETCH 响应细节可能需要真机校准。本轮负责人确认暂无法提供测试邮箱，真实拉取/保存/二次同步验收未执行，仍为待验。
+- **仅允许 SSL/TLS**：配置 `use_ssl=False` / `MAIL_USE_SSL=false` 被拒绝，不支持通过明文 IMAP 或 STARTTLS 升级方式登录；真实邮箱必须使用支持标准 SSL 证书校验与授权码/应用专用密码的 IMAP 服务。
 - **附件线上传输**：使用简单标准的 `BODY.PEEK[]` 取整封 RFC822，IMAP 线路层仍会收到附件字节；实现只记录 `has_attachments`，不把附件内容解码、写入正文、落库或执行。若验收把“附件不下载”严格解释为服务器只传正文 part，需要进一步用 BODYSTRUCTURE 选择性取 part；本轮按精简范围未引入该复杂度，特此明示。
 - 首次同步只拉最新 N 封（N=单次上限），不会自动回填更早历史；但会在游标中记录该文件夹 UIDVALIDITY 与已处理最高 UID，之后从新邮件继续。UIDVALIDITY 重扫从新空间最旧 UID 起分批向上，按 `rescan_max_messages` 截断续扫。
 - 正文上限 50,000 字符；附件/图片仅布尔标记，不保存其字节，不解析附件内容；不实现 OCR、发送、回复、删除、归档或标已读。
@@ -186,7 +206,17 @@ $env:RUN_MAIL_LIVE_TESTS="1"
 
 1. **为什么采用当前架构**：外部协议（`imap_provider.py`）、纯 MIME 解码（`parser.py`）、持久化/事务（`repository.py`）、增量状态机（`sync.py`）、定时调度（`polling.py`）与入口配置（`cli.py`/`settings.py`）按关注点分离；Sync 不 import imaplib，Parser 不联网，Provider 不碰数据库，符合 TASK_B 的职责硬要求。
 2. **为什么需要/不需要设计模式**：`MailProvider` 有 IMAP 与 Fake 两种实现且需隔离外部失败，沿用项目已批准的策略/Provider 抽象；`MailRepository` 隔离 SQLite 与未来可选存储；Pydantic 值对象统一校验；其余直接显式代码。没有引入新框架、通用解析引擎、ORM、依赖注入容器或复杂重试框架。
-3. **核心入口**：`parse_message`（`career/mail/parser.py:228`）；`ImapMailProvider.fetch_since`（`imap_provider.py:212`）；`MailSyncService.sync_once`（`sync.py:71`）；`SqliteMailRepository.commit_sync/list_messages`（`repository.py:134/190`）；`run_poll_loop`（`polling.py:15`）；命令入口 `python -m career.mail sync|poll`（`__main__.py`/`cli.py`）。
+3. **核心入口**：`parse_message`（`career/mail/parser.py:228`）；`ImapMailProvider._connect/fetch_since`（`imap_provider.py:104/223`）；`MailSyncService.sync_once`（`sync.py:71`）；`SqliteMailRepository.commit_sync/list_messages`（`repository.py:134/190`）；`run_poll_loop`（`polling.py:15`）；命令入口 `python -m career.mail sync|poll`（`__main__.py`/`cli.py`）。
 4. **扩展方式**：新增邮箱协议实现 `MailProvider.fetch_since` 即可注入现有 Sync；替换存储实现 `MailRepository` 三项即可（持久化 SQLite 已足够本轮）；新增 MIME 字符集只需扩展解码回退顺序；B2 直接消费 `list_messages` 返回的 `MailMessage`，不重新访问 IMAP。若未来批准 BODYSTRUCTURE 选择性附件拉取，只改 IMAP Provider 的取件策略，不改变 Sync/Repository/公共模型语义。
 5. **当前限制**：见第 8 节，尤其是真实接入待验与线路层附件下载边界。
 6. **主动省略的复杂设计**：没有实现发送/删除/标已读/自动回复/自动建日程；没有 LLM 分类（B2）；没有页面（B4）；没有消息队列、后台守护进程、账号多用户 OAuth、邮件全文检索、附件解析/存储、加密库或云密钥管理；不引入 APScheduler 新调度实现，仅复用已安装环境/标准库即可跑通。只读与数据安全边界优先于无关功能。
+
+## 10. PR #13 复审整改记录：显式 TLS 与真实收件验收
+
+1. **问题原因**：原 `ImapMailProvider._connect` 在 `use_ssl=True` 时直接调用 `imaplib.IMAP4_SSL(host, port, timeout=...)` 未显式传入 `ssl.create_default_context()`；`use_ssl=False` 时还会退回明文 `imaplib.IMAP4` 并发送账号/授权码。原真实验收脚本仅检查 `EMPTY` 也可通过及 `new_messages >= 0`，无法证明真实收到指定邮件。
+2. **修复位置与行为**：
+   - `career/mail/imap_provider.py`：`_connect` 每次显式 `ssl.create_default_context()` 并传 `ssl_context` 给 `IMAP4_SSL`；移除明文 `IMAP4` 路径；Provider 构造边界对 `use_ssl is not True` 抛 `MailError`。
+   - `career/mail/models.py` 的 `MailAccountConfig` 与 `career/mail/settings.py` 的 `MAIL_USE_SSL` 同向校验，只允许 true。未加密配置在连接前即被拒绝，不会发送凭据。
+   - `tests/test_mail_live.py` 改为严格真实收件验收：必须配置精确主题/正文标记，首轮必须 `OK`、`new_messages >= 1`、`parse_failed == 0`，实际持久化的邮件中恰有一封指定测试邮件（标题、正文标记、地址/接收时间/Message-ID/无附件）且其 UID 被游标覆盖；同一临时 SQLite 再次同步必须 `EMPTY`、`new_messages=0`、`duplicates=0`、持久化内容不变；不打印正文/发件人/主题值/凭据。
+   - `tests/test_mail.py` 仅增加一组 SSL/明文拒绝定向回归，并让已有 fake 连接工厂接收 `ssl_context` 参数，未改核心同步算法和其他模块。
+3. **验收与剩余项**：受影响定向测试 7 项通过；真实收件验收因当前无可用测试邮箱而未执行。已按流程向负责人请求本地配置，负责人表示目前无法提供；真实收件验收仍待验，等待可用专用测试邮箱后再执行并追加验收记录。未进入 B2、未合并 PR。

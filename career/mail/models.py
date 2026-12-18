@@ -168,7 +168,10 @@ class MailFetchResult(BaseModel):
 
 
 class MailAccountConfig(BaseModel):
-    """邮箱连接配置。凭据不在此模型内，由本地环境或 SecretStr 配置提供。"""
+    """邮箱连接配置。凭据不在此模型内，由本地环境或 SecretStr 配置提供。
+
+    真实邮箱凭据只允许通过 SSL/TLS 加密连接发送，拒绝明文连接配置。
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -177,6 +180,12 @@ class MailAccountConfig(BaseModel):
     port: int = Field(ge=1, le=65535)
     use_ssl: bool = True
     mailbox: str = Field(default="INBOX")
+
+    @model_validator(mode="after")
+    def _require_encrypted_connection(self):
+        if self.use_ssl is not True:
+            raise ValueError("只允许通过 SSL/TLS 加密连接读取邮箱，禁止明文发送凭据")
+        return self
 
 
 class MailSyncResult(BaseModel):
