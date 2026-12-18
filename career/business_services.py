@@ -25,6 +25,7 @@ from career.db.memory_repository import (
     MemoryFavoriteRepository,
     MemoryMaterialRepository,
 )
+from career.db.approval_repository import MemoryApprovalStore, MySQLApprovalStore
 from career.db.models import JobFavorite, JobSnapshot
 from career.db.repositories import (
     ApplicationRepository,
@@ -34,6 +35,8 @@ from career.db.repositories import (
 from career.db.service import ApplicationService, MaterialRecordService
 from career.jobs.models import Job
 from career.materials.service import MaterialService
+from career.workflows.application_approval import ApplicationApprovalService
+from career.workflows.checkpoint import DEFAULT_CHECKPOINT_PATH
 
 if TYPE_CHECKING:
     from career.db.session import MySQLConfig
@@ -76,6 +79,7 @@ class BusinessServices:
     applications: ApplicationService
     materials: MaterialRecordService
     favorites: FavoriteService
+    approvals: ApplicationApprovalService | None = None
 
 
 def _normalize_storage_backend(value: str | None) -> str:
@@ -112,13 +116,16 @@ def _repositories_for(
     backend: str,
     *,
     mysql_config: MySQLConfig | None,
-) -> tuple[ApplicationRepository, MaterialRepository, FavoriteRepository]:
+) -> tuple[object, tuple[ApplicationRepository, MaterialRepository, FavoriteRepository]]:
     if backend == "memory":
         database = MemoryDatabase()
         return (
-            MemoryApplicationRepository(database),
-            MemoryMaterialRepository(database),
-            MemoryFavoriteRepository(database),
+            database,
+            (
+                MemoryApplicationRepository(database),
+                MemoryMaterialRepository(database),
+                MemoryFavoriteRepository(database),
+            ),
         )
 
     # 延迟导入：默认 memory 演示与测试不依赖数据库驱动。MySQL 失败直接抛出，
@@ -134,9 +141,12 @@ def _repositories_for(
         mysql_config = mysql_config_from_settings(_current_settings())
     database = MySQLDatabase(mysql_config)
     return (
-        MySQLApplicationRepository(database),
-        MySQLMaterialRepository(database),
-        MySQLFavoriteRepository(database),
+        database,
+        (
+            MySQLApplicationRepository(database),
+            MySQLMaterialRepository(database),
+            MySQLFavoriteRepository(database),
+        ),
     )
 
 
@@ -145,15 +155,24 @@ def build_business_services(
     storage_backend: str | None = None,
     material_service: MaterialService | None = None,
     mysql_config: MySQLConfig | None = None,
+    approval_checkpoint_path=None,
 ) -> BusinessServices:
-    """按统一配置装配 A2/A3 服务；测试可注入材料服务或 MySQL 配置。"""
+    """按统一配置装配 A2/A3 服务与正式审批仓储；MySQL 使用同一 MySQLDatabase。"""
     if storage_backend is None:
         raw_backend = _current_settings().careerflow_storage_backend
     else:
         raw_backend = storage_backend
     backend = _normalize_storage_backend(raw_backend)
-    application_repository, material_repository, favorite_repository = _repositories_for(
-        backend, mysql_config=mysql_config
+    database, repositories = _repositories_for(backend, mysql_config=mysql_config)
+    application_repository, material_repository, favorite_repository = repositories
+    approval_store = (
+        MemoryApprovalStore(database)
+        if backend == "memory"
+        else MySQLApprovalStore(database)
+    )
+    approval_service = ApplicationApprovalService(
+        approval_store,
+        checkpoint_path=approval_checkpoint_path or DEFAULT_CHECKPOINT_PATH,
     )
     return BusinessServices(
         applications=ApplicationService(application_repository),
@@ -163,6 +182,7 @@ def build_business_services(
             material_service=material_service,
         ),
         favorites=FavoriteService(favorite_repository),
+        approvals=approval_service,
     )
 
 

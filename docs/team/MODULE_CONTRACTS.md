@@ -826,6 +826,9 @@ draft ──submit──> submitted ──interview──> interviewing ──of
 - 非法转换抛 `ApplicationTransitionError`，不改数据库。
 - 转换到相同状态视为幂等成功（不新增 `ApplicationStatusEvent`）。
 - 每次有效转换写一条 `ApplicationStatusEvent`，与 `Application.status` 更新在**同一事务**。
+- **L4-C 起**：`draft → submitted` 的正式路径只有“选择当前投递的已确认材料 → 创建绑定材料 ID/版本/确认快照指纹的审批任务 → 人工批准 → 事务提交”。
+  Streamlit 页面不再提供直接 draft→submitted 按钮；FastAPI `PATCH /api/applications/{id}/status` 对 draft→submitted 返回 409 `application_approval_required`；
+  其他合法转换保持原行为。`ApplicationService.transition` 的通用状态机能力保留给内部/测试，不作为页面/API 绕过正式审批的入口。
 
 ### 5.5 Repository 接口
 
@@ -968,6 +971,30 @@ class ApplicationService:
         """通用状态推进，内部校验转换合法性。"""
 ```
 
+### 5.8 L4-C 正式模拟投递审批与事务（已实现）
+
+**位置**：`career/workflows/state.py`、`career/workflows/binding.py`、`career/workflows/fingerprint.py`、
+`career/workflows/application_approval.py`、`career/db/approval_repository.py`、`career/db/approval_schema.sql`。
+
+- **任务绑定**：`ApprovalTask` 在原有 `task_id/application_id/material_version/action` 上增加 `material_id` 与 `material_fingerprint`；
+  `ApprovalTaskRecord` 持久化 `decision/created_at/decided_at`。`material_fingerprint` 是 `ConfirmedMaterial` 全字段规范化 JSON 的 SHA-256，
+  不只用版本数字；同版本号的不同材料、被修改/取消确认/替换/删除的材料都不能复用旧审批。
+  仅允许选择属于当前投递、岗位 identity 一致且已人工确认的材料；创建审批任务时应用状态必须为 `draft`，动作只支持 `submit_application`。
+- **表结构**（独立脚本 `career/db/approval_schema.sql`，重复执行安全、非破坏性、不修改 A2 表，部署时在 `schema.sql` 之后手工执行一次）：
+  `application_approval_tasks`（`task_id` PK，绑定 application/material/version/fingerprint/action，`decision` nullable 仅 approved/rejected，索引 application+created_at）；
+  `application_approval_receipts`（`task_id` PK + FK→task，`UNIQUE KEY uk_approval_receipt_application (application_id)`，保存 material 绑定/version/fingerprint、
+  `channel='simulated'`、submitted_at、message；CHECK channel 只能 simulated）。不删除/清空 A2 数据，应用不自动执行 DDL。
+- **内存/MySQL 同一套语义**：`MemoryApprovalStore` 复用 I2 的同一个 `MemoryDatabase`（applications/materials/status_events 及同库审批容器）；
+  `MySQLApprovalStore` 复用 A2 `MySQLDatabase` 与 `config.Settings`；`BusinessServices.approvals` 由 `build_business_services()` 装配，
+  LangGraph 检查点继续走独立 SQLite `sqlite_checkpointer`，不在 MySQL 事务内。
+- **首次决定**：`claim_decision` 在行锁/内存锁内只对 `decision IS NULL` 写入，先到决定生效；后续批准/拒绝请求只能沿用首次决定，不能覆盖。
+- **原子执行边界**：`save_receipt` 在一个 MySQL 事务中：锁任务并核对批准决定/动作/绑定 → 锁投递与材料并重新校验归属、确认快照、版本、指纹 →
+  用 `ALLOWED_TRANSITIONS` 确认 draft→submitted → 更新 application 状态 → 插入一条 `application_status_events` → 插入唯一 simulated receipt。
+  任一步失败/注入故障全部回滚；同一任务或不同任务并发提交同一投递都只能得到一次提交与一份回执（行锁 + 唯一键）。
+- **检查点落后**：业务回执已提交但 LangGraph 检查点未推进时，`inspect` 以回执为业务事实报 `executed`，`resume` 在 `execute` 开头复用已有回执，
+  不重做状态更新/事件/回执。未经批准（无持久化 approved 决定）不得通过 `resume_task` 恢复执行。
+- **服务入口**：`ApplicationApprovalService(store, *, checkpoint_path=...)`：`create_task / start_task / create_and_start_task / decide_task / resume_task / inspect_task / list_task_views`；
+  页面复用 `BusinessServices.approvals`，选择已确认材料后发起审批、展示等待/批准/拒绝/回执/失效/中断恢复；FastAPI 普通状态入口对 draft→submitted 明确受控拒绝。
 ---
 
 ## 6. 契约四：招聘邮件事件

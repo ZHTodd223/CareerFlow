@@ -326,6 +326,8 @@ def _build_request(values: dict) -> ApprovalRequest | None:
         task_id=values["task_id"],
         application_id=values["application_id"],
         material_version=values["material_version"],
+        material_id=values.get("material_id", ""),
+        material_fingerprint=values.get("material_fingerprint", ""),
         action=values["action"],
         message=(
             "上一次在等待确认前中断，尚未收到你的决定。"

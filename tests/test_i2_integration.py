@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import builtins
 import os
+import tempfile
 from pathlib import Path
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
@@ -29,6 +30,7 @@ from career.db.session import MySQLConfig, MySQLDatabase
 from career.jobs.manual_job_models import ManualJobStore
 from career.materials.service import MaterialService
 from career.ui import md
+from career.workflows.state import ApprovalDecision
 from config import Settings
 from tests.test_db_mysql import (
     FakeMaterialModel,
@@ -48,6 +50,18 @@ from tests.test_materials_page import (
 )
 
 MYSQL = os.environ.get("RUN_MYSQL_TESTS") == "1"
+APPROVAL_SCHEMA_PATH = (
+    Path(__file__).resolve().parents[1] / "career" / "db" / "approval_schema.sql"
+)
+
+
+def _approval_schema_statements() -> list[str]:
+    lines = [
+        line
+        for line in APPROVAL_SCHEMA_PATH.read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("--")
+    ]
+    return [part.strip() for part in "\n".join(lines).split(";") if part.strip()]
 
 NAV_SCRIPT = (
     "import streamlit as st\n"
@@ -250,8 +264,15 @@ class I2MySQLIntegrationTests(TestCase):
 
     def setUp(self) -> None:
         _clear_scene()
+        runtime = Path(__file__).resolve().parents[1] / ".runtime"
+        runtime.mkdir(parents=True, exist_ok=True)
+        folder = tempfile.TemporaryDirectory(dir=runtime)
+        self.addCleanup(folder.cleanup)
+        self.approval_checkpoint_path = Path(folder.name) / "approval-checkpoint.db"
         with self.database.transaction() as cursor:
             for table in (
+                "application_approval_receipts",
+                "application_approval_tasks",
                 "application_status_events",
                 "materials",
                 "job_favorites",
@@ -260,9 +281,14 @@ class I2MySQLIntegrationTests(TestCase):
                 cursor.execute(f"DROP TABLE IF EXISTS {table}")
             for statement in self.schema:
                 cursor.execute(statement)
+            for statement in _approval_schema_statements():
+                cursor.execute(statement)
 
     def tearDown(self) -> None:
         _clear_scene()
+        with self.database.transaction() as cursor:
+            for table in ("application_approval_receipts", "application_approval_tasks"):
+                cursor.execute(f"DROP TABLE IF EXISTS {table}")
 
     def test_mysql_bidirectional_between_streamlit_pages_and_independent_fastapi_instances(self):
         resume = make_resume()
@@ -274,6 +300,7 @@ class I2MySQLIntegrationTests(TestCase):
             storage_backend="mysql",
             mysql_config=self.mysql_config,
             material_service=MaterialService(model=page_model),
+            approval_checkpoint_path=self.approval_checkpoint_path,
         )
         _set_scene(
             {"services": page_services, "resume": resume, "jobs": [page_job, api_job]}
@@ -327,6 +354,7 @@ class I2MySQLIntegrationTests(TestCase):
             storage_backend="mysql",
             mysql_config=MySQLConfig.from_env(),
             material_service=MaterialService(model=api_model),
+            approval_checkpoint_path=self.approval_checkpoint_path,
         )
         self.assertIsNot(api_services.applications, page_services.applications)
         self.assertIsNot(api_services.materials, page_services.materials)
@@ -469,11 +497,27 @@ class I2MySQLIntegrationTests(TestCase):
             client.get(f"/api/applications/{page_application.application_id}").json()["status"],
             "draft",
         )
-        submitted = client.patch(
+        bypass = client.patch(
             f"/api/applications/{page_application.application_id}/status",
             json={"status": "submitted", "reason": "I2 MySQL 合成验收"},
         )
-        self.assertEqual(submitted.status_code, 200, submitted.text)
+        self.assertEqual(bypass.status_code, 409, bypass.text)
+        self.assertEqual(
+            bypass.json()["detail"]["code"], "application_approval_required"
+        )
+        self.assertEqual(
+            client.get(f"/api/applications/{page_application.application_id}").json()["status"],
+            "draft",
+        )
+        pending = page_services.approvals.create_and_start_task(
+            application_id=page_application.application_id,
+            material_id=page_material.material_id,
+        )
+        self.assertTrue(pending.run.awaiting_approval)
+        approved = page_services.approvals.decide_task(
+            pending.task.task_id, ApprovalDecision.APPROVED
+        )
+        self.assertTrue(approved.executed)
         at.run(timeout=30)
         self.assertEqual(list(at.exception), [])
         self.assertIn("已提交（本地模拟）", visible_text(at))
@@ -483,6 +527,7 @@ class I2MySQLIntegrationTests(TestCase):
             storage_backend="mysql",
             mysql_config=MySQLConfig.from_env(),
             material_service=MaterialService(model=FakeMaterialModel()),
+            approval_checkpoint_path=self.approval_checkpoint_path,
         )
         persisted_page_app = fresh_services.applications.get(
             page_application.application_id
@@ -533,6 +578,7 @@ class I2MySQLIntegrationTests(TestCase):
             api_from_settings = build_services()
             page_from_settings = build_business_services(
                 material_service=MaterialService(model=FakeMaterialModel()),
+                approval_checkpoint_path=self.approval_checkpoint_path,
             )
         self.assertEqual(
             api_from_settings.applications.get(page_application.application_id).status,

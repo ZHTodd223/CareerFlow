@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
 from unittest import TestCase
 
 from streamlit.testing.v1 import AppTest
@@ -16,23 +18,32 @@ from tests.test_materials_page import (
     CONSENT_LABEL,
     button,
     checkbox,
+    selectbox,
     text_area,
     visible_text,
 )
 
-COMBINED_PAGE = (
-    "from tests.test_materials_page import seed_materials_scene\n"
-    "seed_materials_scene(include_claim=True, create_application=False)\n"
-    "from career.application_page import render_application_page\n"
-    "from career.materials_page import render_materials_page\n"
-    "render_application_page()\n"
-    "render_materials_page()\n"
-)
+
+def combined_page(checkpoint_path) -> str:
+    return (
+        "from tests.test_materials_page import seed_materials_scene\n"
+        f"seed_materials_scene(include_claim=True, create_application=False, "
+        f"approval_checkpoint_path={str(checkpoint_path)!r})\n"
+        "from career.application_page import render_application_page\n"
+        "from career.materials_page import render_materials_page\n"
+        "render_application_page()\n"
+        "render_materials_page()\n"
+    )
 
 
 class ApplicationMaterialClosedLoopTests(TestCase):
     def test_shared_business_services_application_material_closed_loop(self) -> None:
-        at = AppTest.from_string(COMBINED_PAGE).run(timeout=30)
+        runtime = Path(__file__).resolve().parents[1] / ".runtime"
+        runtime.mkdir(parents=True, exist_ok=True)
+        folder = tempfile.TemporaryDirectory(dir=runtime)
+        self.addCleanup(folder.cleanup)
+        checkpoint_path = Path(folder.name) / "approval-checkpoint.db"
+        at = AppTest.from_string(combined_page(checkpoint_path)).run(timeout=30)
         self.assertEqual(list(at.exception), [])
         self.assertIn("没有符合条件的投递记录", visible_text(at))
         self.assertIn("所选岗位还没有本地模拟投递记录", visible_text(at))
@@ -87,10 +98,27 @@ class ApplicationMaterialClosedLoopTests(TestCase):
         self.assertIn("已确认快照（只读）", text)  # 投递页关联材料区显示同一快照
         self.assertIn("查看关联材料（1）", [item.label for item in at.expander])
 
-        # 投递页推进本地模拟状态；材料仍关联同一投递记录且仓储实例未更换。
-        button(at, "推进到已提交（本地模拟）").click().run(timeout=30)
+        # draft → submitted 不能直接推进；必须由投递页选择已确认材料发起审批并人工批准。
+        self.assertFalse(
+            any(item.label == "推进到已提交（本地模拟）" for item in at.button)
+        )
+        selectbox(at, "选择已确认材料（不会默认选择最新材料）").select(
+            record_id
+        ).run(timeout=30)
+        self.assertEqual(list(at.exception), [])
+        button(at, "发起模拟投递审批").click().run(timeout=30)
+        self.assertEqual(list(at.exception), [])
+        self.assertEqual(list(at.error), [])
+        self.assertEqual(
+            services.applications.get(application.application_id).status,
+            ApplicationStatus.DRAFT,
+        )
+        self.assertIn("等待人工决定", visible_text(at))
+        button(at, "批准并模拟提交").click().run(timeout=30)
         self.assertEqual(list(at.exception), [])
         self.assertEqual(services.applications.get(application.application_id).status, ApplicationStatus.SUBMITTED)
+        self.assertIn("模拟投递审批已执行", visible_text(at))
+        self.assertIn("本地模拟回执", visible_text(at))
         button(at, "推进到面试中").click().run(timeout=30)
         self.assertEqual(list(at.exception), [])
         final_application = services.applications.get(application.application_id)

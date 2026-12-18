@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import tempfile
+from pathlib import Path
 from unittest import TestCase
 
 from fastapi.testclient import TestClient
@@ -23,12 +25,15 @@ from career.db import (
     MemoryMaterialRepository,
     RepositoryUnavailableError,
 )
-from career.db.models import Application
+from career.db.approval_repository import MemoryApprovalStore
+from career.db.models import Application, ApplicationStatus
 from career.db.service import ApplicationService, MaterialRecordService
 from career.jobs.models import Job, RecruitType
 from career.materials import MaterialService
 from career.materials.models import GeneratedMaterialBlock, MaterialGenerationOutput
 from career.schemas import ConfirmedResume, EvidenceFact, JobPreferences, ResumeProfile
+from career.workflows.application_approval import ApplicationApprovalService
+from career.workflows.state import ApprovalDecision
 from pydantic import ValidationError
 
 NOW = datetime(2026, 12, 18, 5, 0, 0, tzinfo=timezone.utc)
@@ -239,11 +244,22 @@ class ApplicationApiTests(ApiTestBase):
         self.assertEqual(paged.status_code, 200)
         self.assertEqual(len(paged.json()), 1)
 
-        submitted = self.client.patch(
+        blocked = self.client.patch(
             f"/api/applications/{first['application_id']}/status",
             json={"status": "submitted", "reason": "本地模拟提交"},
         )
-        self.assertEqual(submitted.status_code, 200, submitted.text)
+        self.assert_error(blocked, 409, "application_approval_required")
+        self.assertEqual(
+            self.client.get(f"/api/applications/{first['application_id']}").json()["status"],
+            "draft",
+        )
+        # 其他合法推进保持原行为；先在服务层准备一条已通过正式审批的 submitted 记录。
+        self.services.applications.transition(
+            first["application_id"], ApplicationStatus.SUBMITTED,
+            reason="测试前置：等价于正式审批完成",
+        )
+        submitted = self.client.get(f"/api/applications/{first['application_id']}")
+        self.assertEqual(submitted.status_code, 200)
         self.assertEqual(submitted.json()["status"], "submitted")
         self.assertNotIn("user_id", submitted.json())
         # 同状态幂等成功，不改变记录状态。
@@ -566,7 +582,7 @@ class FavoriteApiTests(ApiTestBase):
 
 class ApiRepresentativeClosureTests(ApiTestBase):
     def test_synthetic_business_closed_loop(self):
-        """代表性闭环：创建投递→生成材料→确认→提交→面试→收藏，全部通过 HTTP 接口。"""
+        """代表性闭环：创建投递→生成材料→确认→普通 API 拒绝绕过→正式审批→面试→收藏。"""
         job = make_job("closure-job")
         created = self.client.post(
             "/api/applications",
@@ -588,10 +604,24 @@ class ApiRepresentativeClosureTests(ApiTestBase):
         self.assertEqual(confirmed.status_code, 200, confirmed.text)
         self.assertIsNotNone(confirmed.json()["confirmed"])
 
-        submitted = self.client.patch(
+        blocked = self.client.patch(
             f"/api/applications/{application_id}/status", json={"status": "submitted"}
         )
-        self.assertEqual(submitted.status_code, 200, submitted.text)
+        self.assert_error(blocked, 409, "application_approval_required")
+        runtime = Path(__file__).resolve().parents[1] / ".runtime"
+        runtime.mkdir(parents=True, exist_ok=True)
+        folder = tempfile.TemporaryDirectory(dir=runtime)
+        self.addCleanup(folder.cleanup)
+        approvals = ApplicationApprovalService(
+            MemoryApprovalStore(self.database),
+            checkpoint_path=Path(folder.name) / "approval-checkpoint.db",
+        )
+        view = approvals.create_and_start_task(
+            application_id=application_id, material_id=material_id
+        )
+        approved = approvals.decide_task(view.task.task_id, ApprovalDecision.APPROVED)
+        self.assertTrue(approved.executed)
+        self.assertEqual(approved.receipt.channel, "simulated")
         interviewed = self.client.patch(
             f"/api/applications/{application_id}/status",
             json={"status": "interviewing", "reason": "合成面试安排"},

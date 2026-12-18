@@ -54,6 +54,10 @@ class MemoryDatabase:
         self.status_events: dict[str, list[ApplicationStatusEvent]] = defaultdict(list)
         self.materials: dict[str, StoredMaterial] = {}
         self.favorites: dict[tuple[str, str, str], JobFavorite] = {}
+        # L4-C 正式审批任务/模拟回执与 applications/materials 同属一个内存业务库。
+        # 类型由 approval_repository 的模型约束，这里只提供共享容器与同一把锁。
+        self.application_approval_tasks = {}
+        self.application_approval_receipts = {}
 
 
 def _normalize_application(application: Application) -> Application:

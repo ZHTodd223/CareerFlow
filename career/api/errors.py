@@ -22,6 +22,7 @@ from career.materials.models import (
     MaterialUnresolvedClaims,
     MaterialValidationError,
 )
+from career.workflows.errors import ApplicationApprovalRequiredError
 
 
 class TrustedMaterialContextMissingError(Exception):
@@ -39,6 +40,7 @@ ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     MaterialInputError: (400, "material_input_invalid"),
     MaterialValidationError: (422, "material_validation_failed"),
     MaterialGenerationError: (502, "material_generation_failed"),
+    ApplicationApprovalRequiredError: (409, "application_approval_required"),
     RepositoryUnavailableError: (503, "repository_unavailable"),
     RepositoryError: (409, "repository_conflict"),
     TrustedMaterialContextMissingError: (409, "trusted_material_context_missing"),

@@ -20,6 +20,7 @@ from career.db.models import ApplicationSource, ApplicationStatus
 from career.jobs.models import Job
 from career.materials.models import MaterialType
 from career.ui import md
+from career.workflows.state import ApprovalDecision, RunStage, WorkflowOutcome
 
 NOTICE_KEY = "a4_application_notice"
 ERROR_KEY = "a4_application_error"
@@ -64,6 +65,10 @@ MATERIAL_TYPE_LABELS = {
     MaterialType.APPLICATION_EMAIL: "投递邮件",
     MaterialType.SELF_INTRO: "自我介绍",
     MaterialType.INTERVIEW_PREP: "面试准备建议",
+}
+DECISION_LABELS = {
+    ApprovalDecision.APPROVED: "已批准",
+    ApprovalDecision.REJECTED: "已拒绝",
 }
 
 
@@ -123,6 +128,197 @@ def _render_linked_materials(services, application_id: str) -> None:
                 st.caption("这条材料记录没有草稿内容。")
 
 
+def _approval_material_label(material) -> str:
+    confirmed = material.confirmed
+    stamp = _fmt_dt(confirmed.confirmed_at if confirmed is not None else None)
+    return (
+        f"{MATERIAL_TYPE_LABELS[material.material_type]} · 版本 {material.revision} · "
+        f"{material.material_id[:8]} · 确认于 {stamp}"
+    )
+
+
+def _apply_approval_decision(approvals, task_id: str, decision: ApprovalDecision) -> None:
+    try:
+        approvals.decide_task(task_id, decision)
+    except (RepositoryError, ValueError) as exc:
+        st.session_state[ERROR_KEY] = f"审批决定失败：{exc}"
+    else:
+        st.session_state[NOTICE_KEY] = (
+            "人工决定已处理；仅本地模拟投递，未访问招聘平台、未发送邮件。"
+        )
+    st.rerun()
+
+
+def _render_approval_task(services, view) -> None:
+    approvals = services.approvals
+    task = view.task
+    run = view.run
+    record = view.record
+    if approvals is None:
+        return
+    with st.container(border=True):
+        st.markdown(f"**审批任务** {md(task.task_id)} · 本地模拟投递（submit_application）")
+        st.caption(
+            f"材料 ID：{md(task.material_id)} ｜ 材料版本：{task.material_version} ｜ "
+            f"确认快照指纹：{md(task.material_fingerprint[:16])}… ｜ 创建：{_fmt_dt(record.created_at)}"
+        )
+        if record.decision is not None:
+            st.caption(
+                f"首次人工决定：{DECISION_LABELS.get(record.decision, record.decision)} ｜ "
+                f"决定时间：{_fmt_dt(record.decided_at)}"
+            )
+        if view.stale_reason:
+            st.warning(
+                f"审批已失效：{view.stale_reason} 该任务不能按原批准执行，请重新发起审批。"
+            )
+        if run.executed and run.receipt is not None:
+            receipt = run.receipt
+            st.success("模拟投递审批已执行（仅本地记录）。")
+            st.caption(
+                f"模拟回执：投递 {md(receipt.application_id)} ｜ 材料 {md(receipt.material_id)} ｜ "
+                f"版本 {receipt.material_version} ｜ 时间 {_fmt_dt(receipt.submitted_at)} ｜ "
+                f"channel={receipt.channel}"
+            )
+            st.text(receipt.message)
+            st.caption("这是本地模拟回执：未向招聘平台投递，也未发送邮件。")
+            if run.pending_nodes:
+                st.info(
+                    "业务回执已写入但 LangGraph 检查点尚未推进；可安全恢复同步，"
+                    "将复用原回执，不会重复提交。"
+                )
+                if st.button("同步检查点（恢复）", key=f"l4c_approval_sync_{task.task_id}"):
+                    try:
+                        approvals.resume_task(task.task_id)
+                    except (RepositoryError, ValueError) as exc:
+                        st.session_state[ERROR_KEY] = f"恢复同步检查点失败：{exc}"
+                    else:
+                        st.session_state[NOTICE_KEY] = (
+                            "检查点已同步；复用原业务回执，未产生重复提交。"
+                        )
+                    st.rerun()
+            return
+        if run.interrupted:
+            st.warning(
+                "已批准，但执行/检查点尚未完成；可在此恢复，已有业务回执会被复用，不会重复提交。"
+            )
+            if st.button("恢复模拟投递执行", key=f"l4c_approval_resume_{task.task_id}"):
+                try:
+                    approvals.resume_task(task.task_id)
+                except (RepositoryError, ValueError) as exc:
+                    st.session_state[ERROR_KEY] = f"恢复模拟投递执行失败：{exc}"
+                else:
+                    st.session_state[NOTICE_KEY] = "恢复完成；仅本地模拟投递，未访问招聘平台。"
+                st.rerun()
+            return
+        if run.awaiting_approval:
+            if record.decision is None and view.stale_reason:
+                return
+            if record.decision is not None:
+                st.info("已记录首次人工决定，等待继续完成审批图恢复。")
+                if st.button("继续完成已记录决定", key=f"l4c_approval_continue_{task.task_id}"):
+                    _apply_approval_decision(approvals, task.task_id, record.decision)
+                return
+            st.info("当前状态：等待人工决定（尚未执行任何投递）。")
+            approve_col, reject_col = st.columns(2)
+            with approve_col:
+                if st.button("批准并模拟提交", key=f"l4c_approval_approve_{task.task_id}"):
+                    _apply_approval_decision(approvals, task.task_id, ApprovalDecision.APPROVED)
+            with reject_col:
+                if st.button("拒绝", key=f"l4c_approval_reject_{task.task_id}"):
+                    _apply_approval_decision(approvals, task.task_id, ApprovalDecision.REJECTED)
+            return
+        if run.stage is RunStage.NOT_STARTED:
+            st.info("审批任务已创建但尚未启动。")
+            if st.button("启动模拟投递审批", key=f"l4c_approval_start_existing_{task.task_id}"):
+                try:
+                    approvals.start_task(task.task_id)
+                except (RepositoryError, ValueError) as exc:
+                    st.session_state[ERROR_KEY] = f"启动模拟投递审批失败：{exc}"
+                else:
+                    st.session_state[NOTICE_KEY] = "已启动模拟投递审批，当前等待人工决定。"
+                st.rerun()
+            return
+        if run.outcome is WorkflowOutcome.INVALID:
+            st.error(f"审批失效，未执行投递：{run.invalid_reason}")
+        elif run.outcome is WorkflowOutcome.REJECTED:
+            st.info("已拒绝本次模拟投递审批，未执行投递，无模拟回执。")
+        elif run.outcome is WorkflowOutcome.UNKNOWN:
+            st.error(f"审批任务状态无法归因：{run.invalid_reason}")
+        elif run.outcome is WorkflowOutcome.AWAITING_APPROVAL:
+            st.info("当前状态：等待人工决定（尚未执行任何投递）。")
+        else:
+            st.caption(f"当前状态：{run.outcome or run.stage}")
+
+
+def _render_approval_section(services, application) -> None:
+    approvals = getattr(services, "approvals", None)
+    st.markdown("**模拟投递审批**")
+    st.caption(
+        "draft → submitted 只能通过本审批流程；即使执行成功也只是本地模拟投递记录，"
+        "不访问招聘平台、不发送邮件。"
+    )
+    if approvals is None:
+        st.warning("当前业务服务未装配正式模拟投递审批服务，无法发起或查询审批任务。")
+        return
+    if application.status is ApplicationStatus.DRAFT:
+        try:
+            materials = services.materials.list_by_application(application.application_id)
+        except (RepositoryError, ValueError) as exc:
+            st.error(f"读取可审批材料失败：{exc}")
+            return
+        confirmed_materials = [item for item in materials if item.confirmed is not None]
+        if confirmed_materials:
+            materials_by_id = {item.material_id: item for item in confirmed_materials}
+            select_key = f"l4c_approval_material_{application.application_id}"
+            if st.session_state.get(select_key) not in materials_by_id:
+                st.session_state.pop(select_key, None)
+            selected_material_id = st.selectbox(
+                "选择已确认材料（不会默认选择最新材料）",
+                options=list(materials_by_id),
+                format_func=lambda material_id: _approval_material_label(
+                    materials_by_id[material_id]
+                ),
+                index=None,
+                placeholder="请选择一份已人工确认的材料",
+                key=select_key,
+            )
+            if st.button(
+                "发起模拟投递审批",
+                key=f"l4c_approval_start_{application.application_id}",
+                disabled=selected_material_id is None,
+            ):
+                try:
+                    view = approvals.create_and_start_task(
+                        application_id=application.application_id,
+                        material_id=selected_material_id,
+                    )
+                except (RepositoryError, ValueError) as exc:
+                    st.session_state[ERROR_KEY] = f"发起模拟投递审批失败：{exc}"
+                else:
+                    st.session_state[NOTICE_KEY] = (
+                        f"已发起模拟投递审批（任务 {view.task.task_id}），"
+                        "当前等待人工决定；尚未提交投递。"
+                    )
+                st.rerun()
+        else:
+            st.caption(
+                "该投递暂无可用于审批的已确认材料。请先在“求职材料”页生成并人工确认材料。"
+            )
+    try:
+        views = approvals.list_task_views(
+            application_id=application.application_id, limit=10
+        )
+    except (RepositoryError, ValueError) as exc:
+        st.error(f"读取审批任务失败：{exc}")
+        return
+    if not views:
+        if application.status is not ApplicationStatus.DRAFT:
+            st.caption("该投递没有审批任务记录。")
+        return
+    for view in views:
+        _render_approval_task(services, view)
+
+
 def _render_application_card(services, application) -> None:
     with st.container(border=True):
         st.markdown(f"**{md(application.job.title)}** · {md(application.job.company)}")
@@ -144,13 +340,25 @@ def _render_application_card(services, application) -> None:
         st.caption("这是本地模拟投递记录：未向招聘平台提交，也未发送邮件。")
 
         _render_linked_materials(services, application.application_id)
+        _render_approval_section(services, application)
 
         allowed = ALLOWED_TRANSITIONS.get(application.status, frozenset())
+        direct_targets = [
+            target
+            for target in allowed
+            if not (
+                application.status is ApplicationStatus.DRAFT
+                and target is ApplicationStatus.SUBMITTED
+            )
+        ]
         if not allowed:
             st.caption("当前状态为终态，不能继续推进。")
             return
+        if not direct_targets:
+            st.caption("draft → submitted 已由上方模拟投递审批流程处理，不能直接推进。")
+            return
         st.markdown("**推进本地模拟状态**")
-        targets = sorted(allowed, key=STATUS_INDEX.__getitem__)
+        targets = sorted(direct_targets, key=STATUS_INDEX.__getitem__)
         columns = st.columns(len(targets))
         for column, target in zip(columns, targets):
             with column:
@@ -178,7 +386,8 @@ def render_application_page() -> None:
     st.header("投递记录")
     st.caption(
         "从当前会话的导入岗位库或搜索结果选择岗位，创建并管理本地模拟投递记录；"
-        "状态推进只改本地记录，不执行真实投递、不发送邮件。与“求职材料”页共用同一份会话业务仓储。"
+        "draft → submitted 必须通过正式模拟投递审批；审批与状态推进只改本地记录，"
+        "不执行真实投递、不发送邮件。与“求职材料”页共用同一份会话业务仓储。"
     )
     services = get_business_services()
     notice = st.session_state.pop(NOTICE_KEY, None)

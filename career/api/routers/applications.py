@@ -14,6 +14,7 @@ from career.api.schemas import (
 from career.db.errors import ApplicationNotFoundError
 from career.db.models import ApplicationStatus
 from career.db.service import ApplicationService
+from career.workflows.errors import ApplicationApprovalRequiredError
 
 router = APIRouter(
     prefix="/api/applications",
@@ -71,4 +72,11 @@ def update_application_status(
     payload: ApplicationStatusUpdateRequest,
     service: ApplicationService = Depends(get_application_service),
 ) -> ApplicationResponse:
+    if payload.status is ApplicationStatus.SUBMITTED:
+        current = service.get(application_id)
+        if current is not None and current.status is ApplicationStatus.DRAFT:
+            raise ApplicationApprovalRequiredError(
+                "draft → submitted 必须通过正式模拟投递审批流程；"
+                "普通状态更新入口不能绕过审批。"
+            )
     return service.transition(application_id, payload.status, reason=payload.reason)
