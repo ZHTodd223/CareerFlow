@@ -31,7 +31,7 @@ class PlanningGraphState(TypedDict, total=False):
     | ``task_id`` | 任务身份；thread_id 为 ``planning:{task_id}`` |
     | ``plan_version`` | 方案版本；每次分析递增，恢复必须回传当前值 |
     | ``decision_outcome`` | L5-A 的决策结局（no_conflict / candidates_found / manual_required） |
-    | ``target`` | 当前待安排目标（TargetSchedule 的 JSON 形态；招聘方提议新时间后会更新） |
+    | ``target`` | 当前规划目标（TargetSchedule JSON；初始为原始邀请，招聘方提议新时间或接受候选后更新；原始邀请仍在 PlanningTask.target） |
     | ``waiting_type`` | 当前等待类型；没有等待时为空字符串 |
     | ``candidates`` | 当前方案版本的真实候选（候选标识、名次、ISO 起止时间、时长） |
     | ``conflict_details`` | 与目标相关的冲突说明（纯文本） |
@@ -39,7 +39,8 @@ class PlanningGraphState(TypedDict, total=False):
     | ``selected_candidate_id`` | 用户在当前版本中选中的真实候选标识 |
     | ``registration_decision`` | 用户对登记的最终决定 |
     | ``approved_plan_version`` | 登记批准所绑定的方案版本；未批准为 0 |
-    | ``registration_slot`` | 本次要登记的时段（start/end ISO + duration_minutes） |
+    | ``recruiter_accepted_slot`` | 当前计划中招聘方明确认可的时段（重规划/新分析清除；旧认可不延续） |
+    | ``registration_slot`` | 最终要登记的时段（start/end ISO + duration_minutes） |
     | ``registration_source`` | 登记来源：no_conflict / recruiter_accepted |
     | ``communication_decision`` | 模拟改期沟通确认的用户决定 |
     | ``simulated_communication`` | 已确认的模拟沟通记录（含 communication_id） |
@@ -64,6 +65,7 @@ class PlanningGraphState(TypedDict, total=False):
     selected_candidate_id: str
     registration_decision: str
     approved_plan_version: int
+    recruiter_accepted_slot: dict
     registration_slot: dict
     registration_source: str
     communication_decision: str
@@ -311,6 +313,7 @@ class PlanningRun(BaseModel):
     conflict_details: list[str] = Field(default_factory=list)
     manual_reasons: list[str] = Field(default_factory=list)
     selected_candidate_id: str | None = None
+    recruiter_accepted_slot: RegistrationSlot | None = None
     registration_slot: RegistrationSlot | None = None
     registration_source: str = ""
     simulated_communication: SimulatedRescheduleCommunication | None = None

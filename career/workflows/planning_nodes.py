@@ -97,16 +97,26 @@ def _slot_key(start: datetime, end: datetime) -> tuple[datetime, datetime]:
     return (start.astimezone(timezone.utc), end.astimezone(timezone.utc))
 
 
+def _raw_slot_key(raw: dict) -> tuple[datetime, datetime]:
+    return _slot_key(
+        datetime.fromisoformat(raw["start"]), datetime.fromisoformat(raw["end"])
+    )
+
+
 def _rejected_slot_keys(state: dict) -> set[tuple[datetime, datetime]]:
-    keys: set[tuple[datetime, datetime]] = set()
-    for raw in state.get("rejected_slots", []):
-        keys.add(
-            _slot_key(
-                datetime.fromisoformat(raw["start"]),
-                datetime.fromisoformat(raw["end"]),
-            )
-        )
-    return keys
+    return {_raw_slot_key(raw) for raw in state.get("rejected_slots", [])}
+
+
+def _without_rejected_slot(
+    state: dict, start: datetime, end: datetime
+) -> list[dict]:
+    """招聘方明确重新提出/认可某时段的，解除该时段的旧拒绝记录。"""
+    rejected_key = _slot_key(start, end)
+    return [
+        raw
+        for raw in state.get("rejected_slots", [])
+        if _raw_slot_key(raw) != rejected_key
+    ]
 
 
 def _candidate_slot_key(candidate: CandidateOption) -> tuple[datetime, datetime]:
@@ -274,6 +284,16 @@ class SchedulePlanningNodes:
             ]
         else:
             options = all_options
+        # NO_CONFLICT 不代表目标时段可以登记：目标若是招聘方已拒绝的候选,
+        # 且没有新的明确提出/认可（后者已在 reply 处理里解除拒绝记录），不得绕过过滤规则。
+        target_is_rejected = (
+            _slot_key(target.time_range.start, target.time_range.end) in rejected
+        )
+        blocked_no_conflict = (
+            decision.outcome is DecisionOutcome.NO_CONFLICT and target_is_rejected
+        )
+        if blocked_no_conflict:
+            options = []
         conflict_details = [_conflict_detail(related) for related in decision.conflicts]
         signature = _plan_signature(decision.outcome.value, target, options)
         previous_signature = state.get("plan_signature", "")
@@ -284,7 +304,14 @@ class SchedulePlanningNodes:
         registration_slot: dict = {}
         registration_source = ""
 
-        if previous_signature and signature == previous_signature:
+        if blocked_no_conflict:
+            outcome = PlanningOutcome.MANUAL_REVIEW.value
+            manual_reasons = [
+                *manual_reasons,
+                "当前规划目标是招聘方已拒绝的候选时段，且没有新的明确认可，"
+                "不能按无冲突路径直接登记，转人工处理。",
+            ]
+        elif previous_signature and signature == previous_signature:
             outcome = PlanningOutcome.MANUAL_REVIEW.value
             trigger = state.get("replan_reason") or "重规划被触发。"
             manual_reasons = [
@@ -317,6 +344,7 @@ class SchedulePlanningNodes:
             "selected_candidate_id": "",
             "registration_decision": "",
             "approved_plan_version": 0,
+            "recruiter_accepted_slot": {},
             "registration_slot": registration_slot,
             "registration_source": registration_source,
             "communication_decision": "",
@@ -341,6 +369,7 @@ class SchedulePlanningNodes:
             "selected_candidate_id": "",
             "registration_decision": "",
             "approved_plan_version": 0,
+            "recruiter_accepted_slot": {},
             "registration_slot": {},
             "registration_source": "",
             "communication_decision": "",
@@ -360,6 +389,7 @@ class SchedulePlanningNodes:
             "selected_candidate_id": "",
             "registration_decision": "",
             "approved_plan_version": 0,
+            "recruiter_accepted_slot": {},
             "registration_slot": {},
             "registration_source": "",
             "communication_decision": "",
@@ -584,14 +614,29 @@ class SchedulePlanningNodes:
             return _invalid_resume("回复未绑定当前已确认的模拟沟通记录，未继续推进。")
 
         if reply.reply_type is RecruiterReplyType.ACCEPT:
+            accepted = communication.candidate
+            accepted_slot = _slot_from_candidate(accepted)
+            target = TargetSchedule.model_validate(state["target"])
+            # 接受候选 = 招聘方明确认可该时段，它同时是后续重规划的当前目标；
+            # 原始邀请时间仍保留在 PlanningTask.target，不再作为本计划的规划依据。
+            updated_target = target.model_copy(
+                update={
+                    "time_range": TimeRange(start=accepted.start, end=accepted.end)
+                }
+            )
             return {
-                "selected_candidate_id": communication.candidate.candidate_id,
+                "target": updated_target.model_dump(mode="json"),
+                "recruiter_accepted_slot": accepted_slot,
+                "selected_candidate_id": accepted.candidate_id,
                 "waiting_type": WaitingType.REGISTRATION_CONFIRMATION.value,
-                "registration_slot": _slot_from_candidate(communication.candidate),
+                "registration_slot": accepted_slot,
                 "registration_source": "recruiter_accepted",
                 "registration_decision": "",
                 "approved_plan_version": 0,
                 "outcome": "",
+                "rejected_slots": _without_rejected_slot(
+                    state, accepted.start, accepted.end
+                ),
             }
 
         if reply.reply_type is RecruiterReplyType.REJECT:
@@ -604,6 +649,7 @@ class SchedulePlanningNodes:
                 rejected_slots.append(slot)
             return {
                 "rejected_slots": rejected_slots,
+                "recruiter_accepted_slot": {},
                 "needs_replan": True,
                 "waiting_type": "",
                 "outcome": "",
@@ -618,6 +664,11 @@ class SchedulePlanningNodes:
         )
         return {
             "target": updated_target.model_dump(mode="json"),
+            "recruiter_accepted_slot": {},
+            # 招聘方明确重新提出某时段，解除该时段此前的拒绝记录。
+            "rejected_slots": _without_rejected_slot(
+                state, reply.proposed_time.start, reply.proposed_time.end
+            ),
             "needs_replan": True,
             "waiting_type": "",
             "outcome": "",
@@ -661,6 +712,45 @@ class SchedulePlanningNodes:
                 "invalid_reason": "当前目标与任务不一致，禁止登记。",
             }
         slot = RegistrationSlot.model_validate(state["registration_slot"])
+        slot_key = _slot_key(slot.start, slot.end)
+        target_key = _slot_key(target.time_range.start, target.time_range.end)
+        source = state.get("registration_source", "")
+        if source == "no_conflict":
+            if slot_key != target_key:
+                return {
+                    "waiting_type": "",
+                    "outcome": PlanningOutcome.INVALID.value,
+                    "needs_replan": False,
+                    "invalid_reason": "登记槽位与当前规划目标不一致，禁止登记。",
+                }
+        elif source == "recruiter_accepted":
+            raw_accepted = state.get("recruiter_accepted_slot")
+            if not raw_accepted:
+                return {
+                    "waiting_type": "",
+                    "outcome": PlanningOutcome.INVALID.value,
+                    "needs_replan": False,
+                    "invalid_reason": "缺少招聘方当前认可的时段，禁止登记。",
+                }
+            accepted = RegistrationSlot.model_validate(raw_accepted)
+            if _slot_key(accepted.start, accepted.end) != slot_key or target_key != slot_key:
+                return {
+                    "waiting_type": "",
+                    "outcome": PlanningOutcome.INVALID.value,
+                    "needs_replan": False,
+                    "invalid_reason": "登记槽位、当前规划目标与招聘方认可时段不一致，禁止登记。",
+                }
+        else:
+            return {
+                "waiting_type": "",
+                "outcome": PlanningOutcome.INVALID.value,
+                "needs_replan": False,
+                "invalid_reason": "登记来源无效，禁止登记。",
+            }
+        if slot_key in _rejected_slot_keys(state):
+            return self._manual_registration(
+                "待登记时段是招聘方已拒绝的候选且没有新的明确认可，禁止登记，转人工处理。"
+            )
         item_id = schedule_item_id_for(task_id)
         now = self._clock()
         desired = ScheduleItem(

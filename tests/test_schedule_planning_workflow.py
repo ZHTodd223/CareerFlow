@@ -39,6 +39,7 @@ from career.workflows.planning_state import (
     RegistrationConfirmationRequest,
     WaitingType,
 )
+from career.workflows.planning_nodes import SchedulePlanningNodes
 from career.workflows.planning_stores import MemoryPlanningTaskSource
 from career.workflows.schedule_planning import SchedulePlanningWorkflow
 
@@ -928,6 +929,182 @@ class SchedulePlanningWorkflowTests(unittest.TestCase):
         self.assertTrue(any("拒绝覆盖" in reason for reason in blocked.manual_reasons))
         self.assertEqual(repository.get(stable_id), existing)
         self.assertEqual(repository.list_all(), before)
+
+    def test_accepted_candidate_conflict_replans_instead_of_registering_freed_invitation(self):
+        workflow, repository = build_workflow(conflict_task())
+        task_id = "synthetic-task-conflict"
+        original_invitation = span(WEDNESDAY, 14, 15, 30, 30)
+
+        run = workflow.start(task_id)
+        chosen = workflow.choose_candidate(
+            task_id, plan_version=run.plan_version, candidate_id="candidate-2"
+        )
+        confirmed = workflow.decide_communication(
+            task_id,
+            plan_version=chosen.plan_version,
+            decision=ConfirmationDecision.APPROVED,
+        )
+        accepted = workflow.submit_recruiter_reply(
+            task_id,
+            RecruiterReply(
+                task_id=task_id,
+                plan_version=confirmed.plan_version,
+                communication_id=confirmed.simulated_communication.communication_id,
+                reply_type=RecruiterReplyType.ACCEPT,
+            ),
+        )
+        self.assertIs(accepted.waiting_type, WaitingType.REGISTRATION_CONFIRMATION)
+        self.assertEqual(accepted.registration_source, "recruiter_accepted")
+        self.assertEqual(accepted.target.time_range, span(THURSDAY, 14, 15))
+        self.assertIsNotNone(accepted.recruiter_accepted_slot)
+        self.assertEqual(accepted.recruiter_accepted_slot.start, at(THURSDAY, 14))
+
+        schedule_service = ScheduleService(repository)
+        course = repository.get("synthetic-course-db")
+        schedule_service.update(
+            course.model_copy(
+                update={"time_range": span(18, 14, 16), "updated_at": NOW}
+            )
+        )
+        # 原始邀请时段现在确实空闲。
+        self.assertFalse(
+            schedule_service.check_conflicts(
+                original_invitation, buffer_minutes=15
+            ).has_conflict
+        )
+        # 但招聘方已接受的候选时段出现了新冲突。
+        schedule_service.create(
+            make_item(
+                "synthetic-new-conflict",
+                "临时新增日程",
+                ScheduleKind.PERSONAL,
+                span(THURSDAY, 14, 15, 30, 30),
+            )
+        )
+        self.assertEqual(
+            schedule_service.find_free(
+                span(THURSDAY, 14, 15), min_minutes=60, buffer_minutes=0
+            ),
+            [],
+        )
+
+        replanned = workflow.decide_registration(
+            task_id,
+            plan_version=accepted.plan_version,
+            decision=ConfirmationDecision.APPROVED,
+        )
+        self.assertIs(replanned.stage, PlanningStage.AWAITING_INPUT)
+        self.assertIs(replanned.waiting_type, WaitingType.CANDIDATE_SELECTION)
+        self.assertEqual(replanned.plan_version, 2)
+        self.assertEqual(replanned.replan_count, 1)
+        self.assertIs(replanned.decision_outcome, DecisionOutcome.CANDIDATES_FOUND)
+        self.assertIsNone(replanned.outcome)
+        # 当前规划目标仍是招聘方已接受的候选时段；原始邀请时间不会因空闲而被登记。
+        self.assertEqual(replanned.target.time_range, span(THURSDAY, 14, 15))
+        self.assertIsNone(replanned.recruiter_accepted_slot)
+        self.assertIsNone(replanned.registration_slot)
+        self.assertIsNone(replanned.selected_candidate_id)
+        self.assertIsNone(replanned.simulated_communication)
+        self.assertFalse(replanned.schedule_written)
+        self.assertIsNone(repository.get(f"planning-schedule:{task_id}"))
+        for candidate in replanned.request.candidates:
+            self.assertNotEqual(
+                (candidate.start, candidate.end),
+                (original_invitation.start, original_invitation.end),
+            )
+        self.assertTrue(all(candidate.start.date() == at(THURSDAY, 0).date() for candidate in replanned.request.candidates))
+
+    def test_rejected_slot_is_blocked_on_no_conflict_unless_recruiter_reproposes_it(self):
+        task = free_task("synthetic-rejected-no-conflict")
+        repository = seeded_repository()
+        source = MemoryPlanningTaskSource()
+        source.add(task)
+        rejected_slot = {
+            "start": at(THURSDAY, 10).isoformat(),
+            "end": at(THURSDAY, 11).isoformat(),
+        }
+        nodes = SchedulePlanningNodes(source, repository, clock=lambda: NOW)
+        blocked = nodes.analyze(
+            {
+                "task_id": task.task_id,
+                "plan_version": 1,
+                "target": task.target.model_dump(mode="json"),
+                "rejected_slots": [rejected_slot],
+            }
+        )
+        self.assertEqual(blocked["outcome"], PlanningOutcome.MANUAL_REVIEW.value)
+        self.assertEqual(blocked["waiting_type"], "")
+        self.assertEqual(blocked["registration_slot"], {})
+        self.assertEqual(blocked["registration_source"], "")
+        self.assertTrue(any("已拒绝" in reason for reason in blocked["manual_reasons"]))
+
+        # 明确重新提出时，才解除旧拒绝；仍需用户确认并走受控登记。
+        workflow, repository = build_workflow(conflict_task())
+        task_id = "synthetic-task-conflict"
+        run = workflow.start(task_id)
+        chosen = workflow.choose_candidate(
+            task_id, plan_version=run.plan_version, candidate_id="candidate-1"
+        )
+        confirmed = workflow.decide_communication(
+            task_id,
+            plan_version=chosen.plan_version,
+            decision=ConfirmationDecision.APPROVED,
+        )
+        rejected = workflow.submit_recruiter_reply(
+            task_id,
+            RecruiterReply(
+                task_id=task_id,
+                plan_version=confirmed.plan_version,
+                communication_id=confirmed.simulated_communication.communication_id,
+                reply_type=RecruiterReplyType.REJECT,
+            ),
+        )
+        self.assertEqual(rejected.plan_version, 2)
+        self.assertEqual(rejected.replan_count, 1)
+        self.assertNotIn(
+            (at(THURSDAY, 9), at(THURSDAY, 10)),
+            [(c.start, c.end) for c in rejected.request.candidates],
+        )
+
+        # 第二轮选择剩余候选、确认沟通，再由招聘方明确重新提出此前被拒绝的时段。
+        second_choice = workflow.choose_candidate(
+            task_id, plan_version=rejected.plan_version, candidate_id="candidate-2"
+        )
+        second_confirmed = workflow.decide_communication(
+            task_id,
+            plan_version=second_choice.plan_version,
+            decision=ConfirmationDecision.APPROVED,
+        )
+        reproposed = workflow.submit_recruiter_reply(
+            task_id,
+            RecruiterReply(
+                task_id=task_id,
+                plan_version=second_confirmed.plan_version,
+                communication_id=second_confirmed.simulated_communication.communication_id,
+                reply_type=RecruiterReplyType.PROPOSE_NEW_TIME,
+                proposed_time=span(THURSDAY, 9, 10),
+            ),
+        )
+        self.assertIs(reproposed.stage, PlanningStage.AWAITING_INPUT)
+        self.assertIs(reproposed.waiting_type, WaitingType.REGISTRATION_CONFIRMATION)
+        self.assertIs(reproposed.decision_outcome, DecisionOutcome.NO_CONFLICT)
+        self.assertEqual(reproposed.plan_version, 3)
+        self.assertEqual(reproposed.replan_count, 2)
+        self.assertEqual(reproposed.target.time_range, span(THURSDAY, 9, 10))
+        self.assertIsInstance(reproposed.request, RegistrationConfirmationRequest)
+        self.assertFalse(reproposed.schedule_written)
+
+        registered = workflow.decide_registration(
+            task_id,
+            plan_version=reproposed.plan_version,
+            decision=ConfirmationDecision.APPROVED,
+        )
+        self.assertIs(registered.outcome, PlanningOutcome.REGISTERED)
+        self.assertTrue(registered.schedule_written)
+        self.assertEqual(
+            repository.get(f"planning-schedule:{task_id}").time_range,
+            span(THURSDAY, 9, 10),
+        )
 
 
 if __name__ == "__main__":

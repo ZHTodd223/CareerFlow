@@ -357,6 +357,7 @@ class SchedulePlanningWorkflow:
 
         raw_decision_outcome = values.get("decision_outcome", "")
         raw_target = values.get("target")
+        raw_accepted = values.get("recruiter_accepted_slot")
         raw_slot = values.get("registration_slot")
         raw_simulated = values.get("simulated_communication")
         registered_item_id = values.get("registered_item_id") or None
@@ -384,6 +385,9 @@ class SchedulePlanningWorkflow:
             conflict_details=list(values.get("conflict_details", [])),
             manual_reasons=list(values.get("manual_reasons", [])),
             selected_candidate_id=values.get("selected_candidate_id") or None,
+            recruiter_accepted_slot=(
+                RegistrationSlot.model_validate(raw_accepted) if raw_accepted else None
+            ),
             registration_slot=(
                 RegistrationSlot.model_validate(raw_slot) if raw_slot else None
             ),
