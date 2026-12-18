@@ -4,13 +4,14 @@
 ``tests.test_schedule_service`` 覆盖，这里不重复。
 """
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from career.planning import (
     CandidateProposal,
     ConflictDecisionService,
     DecisionOutcome,
+    DecisionReason,
     DecisionRule,
     PlanningError,
     PlanningInputError,
@@ -22,9 +23,11 @@ from career.planning import (
     decide,
 )
 from career.schedule import ScheduleItem, TimeRange
+from career.schedule.conflict import find_free_slots
 from career.schedule.models import ScheduleFlexibility, ScheduleKind
 
 BEIJING = ZoneInfo("Asia/Shanghai")
+NEW_YORK = ZoneInfo("America/New_York")
 WEDNESDAY = 16
 THURSDAY = 17
 CREATED_AT = datetime(2026, 12, 14, 9, 0, tzinfo=BEIJING)
@@ -381,6 +384,73 @@ class RescheduleScopeTests(unittest.TestCase):
             ["synthetic-course-db", "synthetic-exam-a", "synthetic-interview-c"],
         )
 
+    def test_no_conflict_reschedule_still_states_original_valid_and_needs_confirmation(self):
+        request = self._request(
+            target=TargetSchedule(
+                title="C 公司技术面试（改期）", time_range=span(THURSDAY, 10, 11)
+            ),
+            candidate_windows=[span(THURSDAY, 9, 12)],
+        )
+        decision = service().plan(request)
+        self.assertIs(decision.outcome, DecisionOutcome.NO_CONFLICT)
+        self.assertEqual(len(decision.candidates), 1)
+        notices = [
+            note
+            for note in decision.notes
+            if note.rule is DecisionRule.RESCHEDULE_NEEDS_AGREEMENT
+        ]
+        self.assertEqual(len(notices), 1)
+        self.assertIn("原日程仍然有效", notices[0].detail)
+        self.assertIn("用户与对方确认", notices[0].detail)
+
+
+def _reschedule_request(snapshot_item: ScheduleItem, *, kind: ScheduleKind = ScheduleKind.INTERVIEW) -> PlanningRequest:
+    return PlanningRequest(
+        target=TargetSchedule(
+            title="合成面试（改期）", kind=kind, time_range=span(THURSDAY, 10, 11)
+        ),
+        snapshot=[snapshot_item],
+        candidate_windows=[span(THURSDAY, 9, 12)],
+        reschedule_item_id=snapshot_item.item_id,
+    )
+
+
+class RescheduleTargetValidationTests(unittest.TestCase):
+    """改期目标必须真实存在、允许协商、且类型与目标一致。"""
+
+    def test_fixed_schedule_cannot_be_reschedule_target(self):
+        fixed_exam = exam()  # FIXED + EXAM：类型一致，但不可移动
+        with self.assertRaisesRegex(ValueError, "FIXED"):
+            _reschedule_request(fixed_exam, kind=ScheduleKind.EXAM)
+
+    def test_preferred_schedule_is_not_a_negotiable_reschedule_target(self):
+        preferred = make_item(
+            "synthetic-interview-p",
+            "偏好时段的面试",
+            ScheduleKind.INTERVIEW,
+            ScheduleFlexibility.PREFERRED,
+            span(WEDNESDAY, 14, 15, 30, 30),
+        )
+        with self.assertRaisesRegex(ValueError, "NEGOTIABLE"):
+            _reschedule_request(preferred)
+
+    def test_reschedule_item_kind_must_match_target_kind(self):
+        negotiable_personal = make_item(
+            "synthetic-personal-negotiable",
+            "可协商的个人事务",
+            ScheduleKind.PERSONAL,
+            ScheduleFlexibility.NEGOTIABLE,
+            span(WEDNESDAY, 14, 15, 30, 30),
+        )
+        with self.assertRaisesRegex(ValueError, "类型"):
+            _reschedule_request(negotiable_personal, kind=ScheduleKind.INTERVIEW)
+
+    def test_target_kind_must_be_interview_or_exam(self):
+        with self.assertRaisesRegex(ValueError, "面试或笔试"):
+            TargetSchedule(
+                title="改期课程", kind=ScheduleKind.COURSE, time_range=span(THURSDAY, 10, 11)
+            )
+
 
 class FlexibilitySemanticsTests(unittest.TestCase):
     """NEGOTIABLE 不等于已同意；PREFERRED 仍然占用时间。"""
@@ -494,6 +564,92 @@ class PreferenceSortingTests(unittest.TestCase):
         )
         self.assertIs(decision.outcome, DecisionOutcome.MANUAL_REQUIRED)
         self.assertEqual(decision.candidates, [])
+
+
+class CandidateDurationTests(unittest.TestCase):
+    """候选裁剪按 UTC 真实时刻计算，且不越过原空闲区间、实际时长等于目标。"""
+
+    def test_candidate_end_is_computed_in_utc_across_dst_spring_forward(self):
+        # 纽约 2026-03-08 02:00–03:00 不存在（春季前跳）。窗口从 01:30 EST 开始，
+        # 真实可用区间跨过跳变；目标 60 分钟必须按真实经过时间计算。
+        window = TimeRange(
+            start=datetime(2026, 3, 8, 1, 30, tzinfo=NEW_YORK),
+            end=datetime(2026, 3, 8, 5, 0, tzinfo=NEW_YORK),
+        )
+        busy = make_item(
+            "synthetic-ny-exam",
+            "纽约笔试",
+            ScheduleKind.EXAM,
+            ScheduleFlexibility.FIXED,
+            TimeRange(
+                start=datetime(2026, 3, 7, 20, 0, tzinfo=NEW_YORK),
+                end=datetime(2026, 3, 7, 21, 0, tzinfo=NEW_YORK),
+            ),
+        )
+        request = PlanningRequest(
+            target=TargetSchedule(
+                title="纽约面试",
+                time_range=TimeRange(
+                    start=datetime(2026, 3, 7, 20, 30, tzinfo=NEW_YORK),
+                    end=datetime(2026, 3, 7, 21, 30, tzinfo=NEW_YORK),
+                ),
+            ),
+            snapshot=[busy],
+            candidate_windows=[window],
+            buffer_minutes=0,
+        )
+        decision = service().plan(request)
+        self.assertIs(decision.outcome, DecisionOutcome.CANDIDATES_FOUND)
+        candidate = decision.candidates[0]
+        elapsed = candidate.end.astimezone(timezone.utc) - candidate.start.astimezone(timezone.utc)
+        self.assertEqual(elapsed, timedelta(minutes=60))
+        self.assertEqual(candidate.duration_minutes, 60)
+        # 与 B3 返回的完整空闲区间核对：候选是裁剪结果，没有越出原空档。
+        slots = find_free_slots(
+            [busy.time_range], window, min_minutes=60, buffer_minutes=0
+        )
+        self.assertEqual(len(slots), 1)
+        self.assertGreaterEqual(
+            candidate.start.astimezone(timezone.utc), slots[0].start.astimezone(timezone.utc)
+        )
+        self.assertLessEqual(
+            candidate.end.astimezone(timezone.utc), slots[0].end.astimezone(timezone.utc)
+        )
+        self.assertEqual(candidate.available_seconds, slots[0].duration_seconds)
+        self.assertLessEqual(candidate.duration_minutes * 60, candidate.available_seconds)
+
+    def test_candidate_model_rejects_wall_clock_duration_that_differs_from_real_elapsed(self):
+        start = datetime(2026, 3, 8, 1, 30, tzinfo=NEW_YORK)
+        end = datetime(2026, 3, 8, 3, 30, tzinfo=NEW_YORK)
+        # 墙钟看起来 2 小时，真实 UTC 只经过 1 小时；不能按墙钟声称 120 分钟。
+        with self.assertRaisesRegex(ValueError, "UTC"):
+            CandidateProposal(
+                start=start,
+                end=end,
+                duration_minutes=120,
+                available_seconds=7200,
+                window_index=0,
+                reasons=[
+                    DecisionReason(
+                        rule=DecisionRule.CANDIDATE_VERIFIED, detail="合成校验"
+                    )
+                ],
+            )
+
+    def test_candidate_model_rejects_candidate_longer_than_available_slot(self):
+        with self.assertRaisesRegex(ValueError, "可用"):
+            CandidateProposal(
+                start=at(THURSDAY, 10),
+                end=at(THURSDAY, 11),
+                duration_minutes=60,
+                available_seconds=1800,
+                window_index=0,
+                reasons=[
+                    DecisionReason(
+                        rule=DecisionRule.CANDIDATE_VERIFIED, detail="合成校验"
+                    )
+                ],
+            )
 
 
 class InputValidationTests(unittest.TestCase):

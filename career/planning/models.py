@@ -122,6 +122,12 @@ class TargetSchedule(BaseModel):
         return self.duration_seconds // 60
 
     @model_validator(mode="after")
+    def _check_kind_is_plannable(self):
+        if self.kind not in (ScheduleKind.INTERVIEW, ScheduleKind.EXAM):
+            raise ValueError("待安排目标只支持面试或笔试")
+        return self
+
+    @model_validator(mode="after")
     def _check_whole_minutes(self):
         seconds = self.duration_seconds
         if seconds <= 0:
@@ -183,8 +189,19 @@ class PlanningRequest(BaseModel):
             raise ValueError("日程快照中 item_id 不能重复")
         if TARGET_ITEM_ID in ids:
             raise ValueError(f"item_id {TARGET_ITEM_ID} 是规划保留标识，不能出现在快照中")
-        if self.reschedule_item_id is not None and self.reschedule_item_id not in ids:
-            raise ValueError("reschedule_item_id 必须指向快照中已有的日程")
+        if self.reschedule_item_id is not None:
+            target_item = next(
+                (item for item in self.snapshot if item.item_id == self.reschedule_item_id),
+                None,
+            )
+            if target_item is None:
+                raise ValueError("reschedule_item_id 必须指向快照中已有的日程")
+            if target_item.flexibility is ScheduleFlexibility.FIXED:
+                raise ValueError("FIXED 日程不可移动，不能作为自动规划的改期目标")
+            if target_item.flexibility is not ScheduleFlexibility.NEGOTIABLE:
+                raise ValueError("改期目标必须是允许协商（NEGOTIABLE）的日程")
+            if target_item.kind is not self.target.kind:
+                raise ValueError("改期目标类型必须与待安排目标类型一致")
         return self
 
 
@@ -234,6 +251,21 @@ class CandidateProposal(BaseModel):
         default=False, description="是否落在用户明确给出的偏好窗口内；无偏好时恒为 False"
     )
     reasons: list[DecisionReason] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _check_real_elapsed_duration(self):
+        """按 UTC 真实时刻核对裁剪结果：实际时长等于目标，且不超过可用空闲。"""
+        start = self.start.astimezone(timezone.utc)
+        end = self.end.astimezone(timezone.utc)
+        if start >= end:
+            raise ValueError("候选结束时间必须晚于开始时间（按真实时刻比较）")
+        delta = end - start
+        elapsed_seconds = delta.days * 86400 + delta.seconds
+        if elapsed_seconds != self.duration_minutes * 60:
+            raise ValueError("候选的实际时长必须等于 duration_minutes（按 UTC 真实时刻计算）")
+        if self.available_seconds is not None and elapsed_seconds > self.available_seconds:
+            raise ValueError("裁剪后的候选不能超过所在空闲区间的实际可用时长")
+        return self
 
 
 class PlanningDecision(BaseModel):

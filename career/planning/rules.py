@@ -31,6 +31,7 @@ from career.schedule.conflict import find_free_slots
 from career.schedule.models import (
     ConflictKind,
     ConflictResult,
+    FreeSlot,
     ScheduleFlexibility,
     ScheduleItem,
     ScheduleValidationError,
@@ -242,6 +243,43 @@ def occupied_items(
     ]
 
 
+def trim_slot(slot: FreeSlot, duration_minutes: int) -> tuple[datetime, datetime]:
+    """把完整空闲区间按目标时长裁剪成具体候选时段。
+
+    与 B3 的时间语义一致：结束时间在 UTC 真实时刻上相加，再换回该空闲区间的
+    输出时区（B3 已保证跨夏令时的区间用 UTC 表示）。裁剪结果不越过原空闲区间，
+    实际经过的秒数恰好等于目标时长；不满足时说明 B3 返回值与约定不符，明确报错
+    而不是交出一个看似可行、实际不满足约束的候选。
+    """
+    start_utc = slot.start.astimezone(timezone.utc)
+    slot_end_utc = slot.end.astimezone(timezone.utc)
+    required_seconds = duration_minutes * 60
+    delta = slot_end_utc - start_utc
+    if delta.days * 86400 + delta.seconds < required_seconds:
+        raise PlanningInputError("空闲区间短于目标时长，不能裁剪出可行候选")
+    end_utc = start_utc + timedelta(seconds=required_seconds)
+    if end_utc > slot_end_utc:
+        raise PlanningInputError("裁剪后的候选超出原空闲区间")
+    return slot.start, end_utc.astimezone(slot.start.tzinfo)
+
+
+def reschedule_notice(request: PlanningRequest) -> DecisionReason | None:
+    """改期建议统一附带的口径：原日程仍有效，新时段需用户与对方确认。
+
+    有冲突换时段时是必须说明；无冲突直接给出新时段时同样必须说明。
+    """
+    if request.reschedule_item_id is None:
+        return None
+    return DecisionReason(
+        rule=DecisionRule.RESCHEDULE_NEEDS_AGREEMENT,
+        detail=(
+            "改期只是建议：原日程仍然有效，新时段需要用户与对方确认；"
+            "确认前不会移动或取消任何已有安排。"
+        ),
+        item_id=request.reschedule_item_id,
+    )
+
+
 def in_preferred_window(
     start: datetime, end: datetime, preference: PlanningPreference | None
 ) -> bool:
@@ -296,8 +334,7 @@ def build_candidates(
                 )
             )
         for slot in slots:
-            start = slot.start
-            end = start + timedelta(minutes=duration_minutes)
+            start, end = trim_slot(slot, duration_minutes)
             key = (start.astimezone(timezone.utc), end.astimezone(timezone.utc))
             if key in seen:
                 # 相邻/重叠的候选窗口可能给出同一段空档；同一时段只建议一次。

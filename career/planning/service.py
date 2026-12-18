@@ -34,6 +34,7 @@ from career.planning.rules import (
     in_preferred_window,
     preserved_schedules,
     related_conflicts,
+    reschedule_notice,
     sorting_reasons,
 )
 from career.schedule.conflict import detect_conflicts
@@ -113,15 +114,21 @@ class ConflictDecisionService:
     ) -> PlanningDecision:
         """无冲突：给出且只给出一条可直接安排的建议，不额外制造候选。"""
         target = request.target
-        reasons = [
-            DecisionReason(
-                rule=DecisionRule.NO_CONFLICT_FOUND,
-                detail=(
-                    f"对方给出的时段与全部 {len(request.snapshot)} 条既有日程都不冲突"
-                    f"（含 {request.buffer_minutes} 分钟缓冲），可以直接按此安排。"
-                ),
+        if request.reschedule_item_id is None:
+            detail = (
+                f"对方给出的时段与全部 {len(request.snapshot)} 条既有日程都不冲突"
+                f"（含 {request.buffer_minutes} 分钟缓冲），可以直接按此安排。"
             )
-        ]
+        else:
+            # 改期目标自身不在比较范围内；无冲突也只代表新时段可行，不等于已经改期。
+            detail = (
+                f"新时段与其余 {len(request.snapshot) - 1} 条既有日程都不冲突"
+                f"（含 {request.buffer_minutes} 分钟缓冲），可以作为改期建议。"
+            )
+        notice = reschedule_notice(request)
+        if notice is not None:
+            notes = [*notes, notice]
+        reasons = [DecisionReason(rule=DecisionRule.NO_CONFLICT_FOUND, detail=detail)]
         proposal = CandidateProposal(
             start=target.time_range.start,
             end=target.time_range.end,
@@ -202,17 +209,9 @@ class ConflictDecisionService:
 
         # 有候选时，逐窗口的不可行说明不丢弃：它们解释了为什么某些窗口没有方案。
         notes = [*notes, *shortfalls, *sorting_reasons(request.preferences)]
-        if request.reschedule_item_id is not None:
-            notes.append(
-                DecisionReason(
-                    rule=DecisionRule.RESCHEDULE_NEEDS_AGREEMENT,
-                    detail=(
-                        "候选时段只是建议：原日程仍然有效，必须先与对方确认改期，"
-                        "确认前不会移动或取消任何已有安排。"
-                    ),
-                    item_id=request.reschedule_item_id,
-                )
-            )
+        notice = reschedule_notice(request)
+        if notice is not None:
+            notes.append(notice)
         return PlanningDecision(
             outcome=DecisionOutcome.CANDIDATES_FOUND,
             has_conflict=True,

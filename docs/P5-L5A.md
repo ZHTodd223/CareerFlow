@@ -34,7 +34,7 @@
 | `career/planning/rules.py` | 确定性规则：保留原因、冲突筛选、候选计算与排序（**只写规则，不做时间算术**） | 中 |
 | `career/planning/service.py` | `ConflictDecisionService.plan()` 与函数式入口 `decide()` | 中 |
 | `career/planning/demo.py` | 五个可重复的合成场景演示 | 中 |
-| `tests/test_planning_decision.py` | 39 项离线测试 | 中 |
+| `tests/test_planning_decision.py` | 47 项离线测试 | 中 |
 | `docs/P5-L5A.md` | 本文档 | — |
 
 **为什么是三个模块而不是更多**：模型、规则、编排三件事的变化原因不同，各一个文件已经够用；
@@ -72,18 +72,28 @@
 2. **全部现有日程**：`busy` 是快照中除「显式改期目标自身原区间」之外的全部日程；
 3. **缓冲**：B3 会把每个忙区间向两侧各扩张 `buffer_minutes`，返回的空档已预留缓冲。
 
-**B3 返回的是完整空闲区间，不是固定长度的安排。** 本层用 `start = slot.start`、
-`end = start + 目标时长` 裁出具体时段，并把 `slot.duration_seconds` 原样放进
-`CandidateProposal.available_seconds`，让调用方看得见「这个空档其实有多长」。
+**B3 返回的是完整空闲区间，不是固定长度的安排。** 本层用 `rules.trim_slot` 裁出具体时段：
+结束时间在 **UTC 真实时刻**上由 `slot.start` 加目标时长得到（与 B3 时间语义一致，跨夏令时
+不按墙钟误算），再换回该空闲区间的输出时区；同时核对裁剪结果不超过原 `FreeSlot` 的结束
+时刻、实际经过秒数等于 `duration_minutes × 60`。`slot.duration_seconds` 原样放进
+`CandidateProposal.available_seconds`，让调用方看得见「这个空档其实有多长」；
+`CandidateProposal` 的模型校验也会拒绝实际时长不等于目标、或 `duration_minutes × 60`
+大于 `available_seconds` 的候选。
 
 ### 3.5 改期：只排除自身原区间
 
 `reschedule_item_id` 存在时：
 
+- **改期目标校验**（`PlanningRequest` 模型校验）：必须指向快照中真实存在的日程；必须是
+  允许协商的 `NEGOTIABLE`（`FIXED` 不可移动，`PREFERRED` 只是偏好，均拒绝）；其 `kind`
+  必须与 `TargetSchedule.kind` 一致，避免把课程/个人事务误当成面试改期。`TargetSchedule.kind`
+  只支持面试或笔试。
 - **冲突检测**把这条日程的区间替换为目标提出的新时间（`rules.detection_items`），
   所以不会与自己原区间互相冲突，也不会让任何无关日程从计算中消失；
 - **候选计算**只把它从 `busy` 中排除（`rules.occupied_items`）；
-- 输出固定追加 `RESCHEDULE_NEEDS_AGREEMENT`：原日程仍然有效，必须先与对方确认。
+- 输出固定追加 `RESCHEDULE_NEEDS_AGREEMENT`（`rules.reschedule_notice`）：原日程仍然有效，
+  新时段需要用户与对方确认，确认前不会移动或取消任何已有安排。**无冲突的改期建议同样
+  附带这条说明**，不会因为“无冲突”就把建议说成已经改期。
 
 ### 3.6 排序口径
 
@@ -114,6 +124,8 @@
 | `rules.related_conflicts(...)` | 同上 | 过滤出目标参与的冲突，并把 `FIXED/NEGOTIABLE/PREFERRED` 翻译成保留原因 |
 | `rules.preserved_schedules(...)` | 同上 | 输出「应保留的日程及原因」，不修改任何日程 |
 | `rules.build_candidates(...)` | 同上 | 逐窗口调 `find_free_slots`、裁剪、去重、排序 |
+| `rules.trim_slot(slot, duration_minutes)` | 同上 | 按 UTC 真实时刻把完整空闲区间裁剪为目标时长，并核对不越过原区间 |
+| `rules.reschedule_notice(request)` | 同上 | 改期建议统一附带「原日程仍有效、新时段需用户与对方确认」说明 |
 | `rules.sort_candidates(...)` | 同上 | 稳定排序 + 连续名次 |
 
 ## 5. 完整业务流程
@@ -131,7 +143,7 @@ PlanningRequest(target, snapshot, candidate_windows, buffer_minutes, preferences
   ├─ 3. related_conflicts()     只留目标参与的那一条；无关冲突 → notes
   ├─ 4. preserved_schedules()   FIXED / NEGOTIABLE / PREFERRED 各自的保留原因
   │
-  ├─ 无冲突 → NO_CONFLICT：给出 1 条「可直接安排」的建议（对方时段原样）
+  ├─ 无冲突 → NO_CONFLICT：给出 1 条建议（新安排：可直接按对方时段安排；改期：同样附带需用户与对方确认的说明）
   │
   └─ 有冲突
        ├─ build_candidates()  find_free_slots → 按目标时长裁剪 → 去重 → 排序
@@ -180,7 +192,7 @@ PlanningDecision（纯数据；不写日程、不发邮件、不代表招聘方�
 ## 7. 关键测试
 
 命令：`.venv\Scripts\python.exe -m unittest tests.test_planning_decision -v`
-结果：`Ran 39 tests` → `OK`。不重复 B3 已验证的底层算术（重叠、缓冲、空闲、时区、夏令时），
+结果：`Ran 47 tests` → `OK`。不重复 B3 已验证的底层算术（重叠、缓冲、空闲、时区、夏令时），
 只测本层规则。四类必测项：
 
 | 要求 | 测试 |
@@ -194,8 +206,18 @@ PlanningDecision（纯数据；不写日程、不发邮件、不代表招聘方�
 改期只排除自身原区间、快照不被修改、同输入同输出、非法输入明确报错、
 以及「逐窗口说明不可行原因」（有候选时保留为说明，无候选时作为转人工理由）。
 
-**全量回归**（本分支执行一次）：`Ran 642 tests` → `OK (skipped=6)`。
-合并前 `main` 为 603 项，新增 39 项，无 failure / error，未删除或跳过任何既有测试。
+小范围修复补充的关键回归（8 项）：
+
+- `RescheduleTargetValidationTests`：`FIXED` 不能作为改期目标；`PREFERRED` 非 `NEGOTIABLE`
+  不能作为改期目标；改期日程 `kind` 与目标不一致被拒绝；目标类型只支持面试/笔试。
+- `RescheduleScopeTests.test_no_conflict_reschedule_still_states_original_valid_and_needs_confirmation`：
+  无冲突改期建议仍带 `RESCHEDULE_NEEDS_AGREEMENT`，且明确写出「原日程仍然有效」「用户与对方确认」。
+- `CandidateDurationTests`：跨春季夏令时跳变时，候选在 UTC 真实时刻上精确 60 分钟、不越过
+  B3 原空闲区间且 `available_seconds` 一致；模型拒绝墙钟时长与真实时长不符的候选；模型拒绝
+  超过所在空闲区间可用时长的候选。
+
+**全量回归**（修复后执行一次）：`Ran 650 tests` → `OK (skipped=6)`。
+合并前 `main` 为 603 项，新增 47 项，无 failure / error，未删除或跳过任何既有测试。
 
 ## 8. 已知限制
 
