@@ -20,7 +20,7 @@ from career.schemas import ConfirmedResume, EvidenceFact, JobPreferences, Resume
 
 SCRIPT = (
     "import streamlit as st\n"
-    "from app import CONSENT_KEY_PREFIX, _consent_key, _schedule_consent_key, _sync_tool_context\n"
+    "from app import CONSENT_KEY_PREFIX, _consent_key, _material_consent_key, _schedule_consent_key, _sync_tool_context\n"
     "from agent.react_agent import ReactAgent\n"
     "from career.agent_tools.session_state import ToolSessionStore\n"
     "store = ToolSessionStore()\n"
@@ -34,10 +34,14 @@ SCRIPT = (
     "st.session_state.synced_consent = state.consent_for_external_model\n"
     "st.session_state.synced_schedule_consent = state.schedule_consent_for_external_model\n"
     "st.session_state.current_schedule_key = _schedule_consent_key(session)\n"
+    "st.session_state.synced_material_consent = state.material_consent_for_external_model\n"
     "record = st.session_state.get('resume_record')\n"
     "confirmed = getattr(record, 'confirmed', None)\n"
     "st.session_state.current_consent_key = (\n"
     "    _consent_key(session, confirmed.confirmed_at) if confirmed else ''\n"
+    ")\n"
+    "st.session_state.current_material_key = (\n"
+    "    _material_consent_key(session, confirmed.confirmed_at) if confirmed else ''\n"
     ")\n"
 )
 
@@ -167,6 +171,28 @@ class SyncToolContextTests(unittest.TestCase):
         at.run()
         self.assertFalse(at.session_state["synced_schedule_consent"])
         self.assertNotEqual(at.session_state["current_schedule_key"], key)
+
+    def test_material_consent_is_independent_and_invalidated_by_resume_reconfirm(self):
+        """材料生成授权独立于匹配授权，并绑定当前已确认画像版本。"""
+        at = AppTest.from_string(SCRIPT, default_timeout=30)
+        at.session_state["resume_record"] = make_record(make_confirmed_resume())
+        at.run()
+        material_key = at.session_state["current_material_key"]
+        at.session_state[material_key] = True
+        at.run()
+        self.assertEqual(list(at.exception), [])
+        self.assertTrue(at.session_state["synced_material_consent"])
+        self.assertFalse(at.session_state["synced_consent"])
+
+        # 重新确认简历：旧材料授权自动失效，键不再沿用旧版本。
+        at.session_state["resume_record"] = make_record(
+            make_confirmed_resume(
+                datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)
+            )
+        )
+        at.run()
+        self.assertFalse(at.session_state["synced_material_consent"])
+        self.assertNotEqual(at.session_state["current_material_key"], material_key)
 
 
 if __name__ == "__main__":

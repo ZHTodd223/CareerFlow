@@ -5,6 +5,7 @@
 - ``models.py``       ``ToolStatus`` / ``ToolReason`` / ``ToolResult``
 - ``session_state.py`` 会话内可信对象（真实 ``Job`` 与 ``ConfirmedResume``）
 - ``job_tools.py``    ``search_jobs`` / ``match_jobs`` / ``explain_job_match``
+- ``material_tools.py`` ``generate_material``（只生成材料草稿；独立授权）
 - ``schedule_tools.py`` ``check_schedule_conflicts`` / ``find_free_slots``（只读日程工具）
 - ``registry.py``     统一注册入口，把服务实例绑定到工具
 
@@ -20,6 +21,7 @@ from career.agent_tools.job_tools import (
     make_match_jobs_tool,
     make_search_jobs_tool,
 )
+from career.agent_tools.material_tools import make_generate_material_tool
 from career.agent_tools.models import ToolReason, ToolResult, ToolStatus
 from career.agent_tools.registry import CareerTools, build_career_tools
 from career.agent_tools.schedule_tools import (
@@ -57,6 +59,7 @@ __all__ = [
     "make_check_schedule_conflicts_tool",
     "make_explain_job_match_tool",
     "make_find_free_slots_tool",
+    "make_generate_material_tool",
     "make_match_jobs_tool",
     "make_search_jobs_tool",
 ]

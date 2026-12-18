@@ -16,6 +16,8 @@ from memory.conversation import Conversation
 CONSENT_KEY_PREFIX = "chat_consent"
 # 日程数据授权独立于简历画像授权：按对话隔离，不绑定简历版本，也不读取简历授权。
 SCHEDULE_CONSENT_KEY_PREFIX = "schedule_consent"
+# 材料生成授权独立于匹配/解释授权，并绑定"对话 + 简历确认时间"。
+MATERIAL_CONSENT_KEY_PREFIX = "material_consent"
 
 
 def _consent_key(session: str, confirmed_at) -> str:
@@ -33,6 +35,12 @@ def _schedule_consent_key(session: str) -> str:
     return f"{SCHEDULE_CONSENT_KEY_PREFIX}:{session}"
 
 
+def _material_consent_key(session: str, confirmed_at) -> str:
+    """材料生成授权键：同一对话、同一份已确认画像才复用勾选状态。"""
+    stamp = confirmed_at.isoformat() if confirmed_at is not None else "none"
+    return f"{MATERIAL_CONSENT_KEY_PREFIX}:{session}:{stamp}"
+
+
 def _sync_tool_context(agent: ReactAgent, session: str) -> None:
     """把应用层可信状态同步到当前对话的工具上下文。
 
@@ -46,6 +54,8 @@ def _sync_tool_context(agent: ReactAgent, session: str) -> None:
        状态从 ``session_state`` 移除，避免界面上仍显示为已授权。
     4. **独立的日程数据授权**：按当前对话自己的日程授权勾选同步，不读取简历授权，
        也不受简历确认/重新确认影响。
+    5. **独立的材料生成授权**：按"当前对话 + 当前简历确认时间"同步；不读取匹配/解释
+       授权，重新确认简历后旧材料授权失效并需要重新勾选。
 
     这段代码每次脚本重跑都会执行，因此取消确认简历后工具会立刻看不到画像。
     """
@@ -62,6 +72,7 @@ def _sync_tool_context(agent: ReactAgent, session: str) -> None:
 
     if state.confirmed_resume is None:
         state.revoke_consent()
+        state.revoke_material_consent()
         return
 
     # 画像变了（重新确认）→ 旧授权失效，并清掉旧勾选状态。
@@ -76,6 +87,21 @@ def _sync_tool_context(agent: ReactAgent, session: str) -> None:
         state.grant_consent()
     else:
         state.revoke_consent()
+
+    # 材料生成授权独立于匹配/解释授权，并绑定当前简历版本。
+    material_key = _material_consent_key(session, state.confirmed_resume.confirmed_at)
+    if not state.material_consent_matches_resume():
+        state.revoke_material_consent()
+    for old_key in [
+        k
+        for k in st.session_state
+        if k.startswith(f"{MATERIAL_CONSENT_KEY_PREFIX}:{session}:") and k != material_key
+    ]:
+        st.session_state.pop(old_key, None)
+    if st.session_state.get(material_key) is True:
+        state.grant_material_consent()
+    else:
+        state.revoke_material_consent()
 
 
 def _render_tool_sidebar(agent: ReactAgent, session: str) -> None:
@@ -104,6 +130,27 @@ def _render_tool_sidebar(agent: ReactAgent, session: str) -> None:
             st.caption(
                 "撤销授权只阻止后续工具读取画像。已产生的聊天历史仍可能作为上下文再次发送给模型，"
                 "如需避免旧内容再次外发，请新建对话。"
+            )
+
+            st.divider()
+            st.caption("材料生成授权")
+            st.checkbox(
+                "允许工具生成求职材料草稿（将简历与岗位内容发送给外部模型）",
+                key=_material_consent_key(session, confirmed.confirmed_at),
+                help=(
+                    "独立于岗位匹配与 AI 匹配解释授权。不勾选时 generate_material 返回 denied，"
+                    "不调用材料服务，也不会向外部模型发送简历或岗位内容。"
+                ),
+            )
+            st.caption(
+                "材料生成授权只对当前对话与当前这份已确认画像有效；重新确认简历后旧授权失效，需要重新授权。"
+            )
+            st.caption(
+                "本阶段只生成草稿，不自动确认、不发送邮件、不投递岗位。"
+            )
+            st.caption(
+                "撤销材料生成授权只阻止后续生成。已经生成的聊天历史与草稿仍可能包含简历、岗位或材料信息，"
+                "并作为模型上下文再次发送；如需避免旧内容再次外发，请新建对话。"
             )
 
         st.divider()

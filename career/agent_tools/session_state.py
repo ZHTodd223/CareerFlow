@@ -23,6 +23,11 @@
 会话级开关，只允许调用日程只读工具（冲突检查、空闲查询）；它不绑定简历版本，
 也不读取或复用 ``consent_for_external_model``。新建对话默认未授权，撤销简历授权
 不会改变它，反之亦然。同样只由应用层显式写入，工具与模型无法修改。
+
+**材料生成授权独立且绑定简历版本**：``material_consent_for_external_model`` 只允许
+调用 ``generate_material``，记录的是当前已确认画像的 ``confirmed_at``；复用现有
+``consent_for_external_model`` 的绑定思路但不共享其授权字段。用户重新确认简历后
+旧材料授权自动失效；新建对话默认未授权。只由应用层显式写入，工具与模型无法修改。
 """
 
 from collections import OrderedDict
@@ -55,6 +60,8 @@ class ToolSessionState:
         self._consent_resume_confirmed_at: datetime | None = None
         # 日程数据授权独立于简历画像授权；默认未授权，由应用层显式开启。
         self._schedule_consent_for_external_model: bool = False
+        # 材料生成授权：记录被允许生成材料的已确认画像版本（confirmed_at）。
+        self._material_consent_resume_confirmed_at: datetime | None = None
 
     # ---- 岗位 ----------------------------------------------------------
 
@@ -152,6 +159,56 @@ class ToolSessionState:
             self.grant_consent()
         else:
             self.revoke_consent()
+
+    # ---- 材料生成授权（独立于匹配/解释授权，绑定简历版本） -----------------
+
+    def grant_material_consent(self) -> bool:
+        """为当前已确认画像授权生成材料草稿；没有画像时不授权并返回 False。"""
+        resume = self.confirmed_resume
+        if not isinstance(resume, ConfirmedResume):
+            self._material_consent_resume_confirmed_at = None
+            return False
+        self._material_consent_resume_confirmed_at = resume.confirmed_at
+        return True
+
+    def revoke_material_consent(self) -> None:
+        """撤销材料生成授权；不影响匹配/解释或日程授权，也不追溯聊天历史。"""
+        self._material_consent_resume_confirmed_at = None
+
+    def material_consent_matches_resume(self) -> bool:
+        """材料授权记录是否仍对应当前画像版本；无记录时返回 True。"""
+        if self._material_consent_resume_confirmed_at is None:
+            return True
+        resume = self.confirmed_resume
+        return (
+            isinstance(resume, ConfirmedResume)
+            and self._material_consent_resume_confirmed_at == resume.confirmed_at
+        )
+
+    @property
+    def material_consent_resume_confirmed_at(self) -> datetime | None:
+        """材料生成授权绑定的简历确认时间；未授权为 None。"""
+        return self._material_consent_resume_confirmed_at
+
+    @property
+    def material_consent_for_external_model(self) -> bool:
+        """当前对话是否已授权对当前这份已确认画像生成材料草稿。
+
+        简历重新确认后 ``confirmed_at`` 变化，这里自动变回 False。
+        """
+        resume = self.confirmed_resume
+        return (
+            self._material_consent_resume_confirmed_at is not None
+            and isinstance(resume, ConfirmedResume)
+            and self._material_consent_resume_confirmed_at == resume.confirmed_at
+        )
+
+    @material_consent_for_external_model.setter
+    def material_consent_for_external_model(self, value: bool) -> None:
+        if value is True:
+            self.grant_material_consent()
+        else:
+            self.revoke_material_consent()
 
     # ---- 日程数据授权（独立于简历画像授权） ------------------------------
 
