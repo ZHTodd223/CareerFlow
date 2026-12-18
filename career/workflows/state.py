@@ -229,6 +229,13 @@ class WorkflowRun(BaseModel):
             "在执行中途停住了，可调用 resume() 受控继续"
         ),
     )
+    checkpoint_error: str = Field(
+        default="",
+        description=(
+            "业务回执已存在但检查点缺失或仍为旧等待状态时的异常说明；"
+            "业务结论仍以回执为准，不伪造检查点可恢复"
+        ),
+    )
 
     @property
     def awaiting_approval(self) -> bool:
@@ -242,3 +249,8 @@ class WorkflowRun(BaseModel):
     def interrupted(self) -> bool:
         """用户已批准但执行没跑完，可以 resume()。"""
         return self.stage is RunStage.RESUMABLE
+
+    @property
+    def checkpoint_syncable(self) -> bool:
+        """有可安全同步的待执行节点，且检查点没有被标记为异常。"""
+        return bool(self.pending_nodes) and not self.checkpoint_error

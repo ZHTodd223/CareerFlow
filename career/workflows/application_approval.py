@@ -19,6 +19,7 @@ from career.workflows.binding import material_binding_error
 from career.workflows.checkpoint import DEFAULT_CHECKPOINT_PATH, sqlite_checkpointer
 from career.workflows.errors import (
     ApprovalTaskNotFoundError,
+    WorkflowCheckpointAnomalyError,
     WorkflowNotResumableError,
     WorkflowNotStartedError,
 )
@@ -209,12 +210,14 @@ class ApplicationApprovalService:
     def resume_task(self, task_id: str) -> WorkflowRun:
         """受控恢复已批准但执行/检查点未完成的任务；没有批准决定不得恢复。"""
         record = self._store.get_task_record(task_id)
-        if record is None:
-            raise ApprovalTaskNotFoundError(f"审批任务 {task_id} 不存在。")
         with _task_lock(self._checkpoint_path, task_id):
             with sqlite_checkpointer(self._checkpoint_path) as saver:
                 workflow = self._workflow(saver)
                 existing = workflow.inspect(task_id)
+                if existing.checkpoint_error:
+                    raise WorkflowCheckpointAnomalyError(existing.checkpoint_error)
+                if record is None:
+                    raise ApprovalTaskNotFoundError(f"审批任务 {task_id} 不存在。")
                 if existing.stage is RunStage.NOT_STARTED:
                     raise WorkflowNotStartedError(
                         f"任务 {task_id} 尚未启动，没有可恢复的执行点。"

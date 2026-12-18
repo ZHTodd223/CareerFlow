@@ -23,8 +23,12 @@ from career.materials.service import MaterialService
 from career.workflows.application_approval import ApplicationApprovalService
 from career.workflows.approval import ApprovalWorkflow
 from career.workflows.checkpoint import sqlite_checkpointer
-from career.workflows.errors import ApprovalTaskValidationError, WorkflowNotResumableError
-from career.workflows.state import ApprovalDecision, RunStage, WorkflowOutcome
+from career.workflows.errors import (
+    ApprovalTaskValidationError,
+    WorkflowCheckpointAnomalyError,
+    WorkflowNotResumableError,
+)
+from career.workflows.state import ApprovalDecision, RunStage, SimulatedReceipt, WorkflowOutcome
 from tests.test_db_mysql import FakeMaterialModel, _schema_statements, make_job, make_resume
 
 RUNTIME_DIR = Path(__file__).resolve().parents[1] / ".runtime"
@@ -289,6 +293,89 @@ class FormalApprovalMemoryTests(FormalApprovalTestBase):
             self.services.applications.get(status_app.application_id).status,
             ApplicationStatus.CANCELLED,
         )
+
+    def test_existing_receipt_beats_old_awaiting_or_missing_checkpoint(self):
+        application, material = self._new_pair()
+        record = self.approval.create_task(
+            application_id=application.application_id,
+            material_id=material.material_id,
+        )
+        task_id = record.task.task_id
+        started = self.approval.start_task(task_id)
+        self.assertTrue(started.awaiting_approval)
+        self.approval._store.claim_decision(
+            task_id=task_id,
+            decision=ApprovalDecision.APPROVED,
+            at=datetime.now(timezone.utc),
+        )
+        receipt = self.approval._store.save_receipt(
+            SimulatedReceipt(
+                task_id=task_id,
+                application_id=record.task.application_id,
+                material_id=record.task.material_id,
+                material_version=record.task.material_version,
+                material_fingerprint=record.task.material_fingerprint,
+                submitted_at=datetime.now(timezone.utc),
+                message="已以模拟方式提交（业务事务已提交，检查点尚未推进）。",
+            )
+        )
+        # 模拟“MySQL 事务已提交，但 SQLite 检查点仍停留在旧审批等待状态”。
+        waited = self.approval.inspect_task(task_id)
+        self.assertEqual(waited.outcome, WorkflowOutcome.EXECUTED)
+        self.assertEqual(waited.stage, RunStage.FINISHED)
+        self.assertFalse(waited.awaiting_approval)
+        self.assertEqual(waited.receipt.submitted_at, receipt.submitted_at)
+        self.assertTrue(waited.checkpoint_error)
+        self.assertIn("等待", waited.checkpoint_error)
+        self.assertEqual(
+            self.services.applications.get(application.application_id).status,
+            ApplicationStatus.SUBMITTED,
+        )
+        self.assertEqual(len(self._events(application.application_id)), 1)
+
+        # 原有 ApprovalWorkflow 演示接口也必须看到已执行，且不得重新发起审批/再次执行。
+        with sqlite_checkpointer(self.checkpoint_path) as saver:
+            direct = ApprovalWorkflow(self.approval.workflow_stores(), checkpointer=saver)
+            restarted = direct.start(task_id)
+            self.assertTrue(restarted.executed)
+            decided_directly = direct.decide(task_id, ApprovalDecision.APPROVED)
+            self.assertTrue(decided_directly.executed)
+            self.assertEqual(decided_directly.receipt.submitted_at, receipt.submitted_at)
+            with self.assertRaises(WorkflowCheckpointAnomalyError):
+                direct.resume(task_id)
+
+        # 已有回执后再次批准/恢复：只能返回原已执行结论，不能重新审批或重复提交。
+        again = self.approval.decide_task(task_id, ApprovalDecision.APPROVED)
+        self.assertTrue(again.executed)
+        self.assertEqual(again.receipt.submitted_at, receipt.submitted_at)
+        with self.assertRaises(WorkflowCheckpointAnomalyError):
+            self.approval.resume_task(task_id)
+        self.assertEqual(len(self._events(application.application_id)), 1)
+        self.assertEqual(
+            self._store_receipt_count(task_id), 1
+        )
+
+        # 模拟“SQLite 检查点文件缺失”：新 Service 指向不存在的检查点，仍以业务回执为准。
+        missing_checkpoint = self.checkpoint_path.with_name("missing-checkpoint.db")
+        fresh = ApplicationApprovalService(
+            self.approval._store, checkpoint_path=missing_checkpoint
+        )
+        missing = fresh.inspect_task(task_id)
+        self.assertEqual(missing.outcome, WorkflowOutcome.EXECUTED)
+        self.assertEqual(missing.receipt.submitted_at, receipt.submitted_at)
+        self.assertTrue(missing.checkpoint_error)
+        self.assertIn("缺失", missing.checkpoint_error)
+        self.assertFalse(missing.awaiting_approval)
+        again_missing = fresh.decide_task(task_id, ApprovalDecision.REJECTED)
+        self.assertTrue(again_missing.executed)
+        self.assertEqual(again_missing.receipt.submitted_at, receipt.submitted_at)
+        with self.assertRaises(WorkflowCheckpointAnomalyError):
+            fresh.resume_task(task_id)
+        self.assertEqual(len(self._events(application.application_id)), 1)
+        self.assertEqual(self._store_receipt_count(task_id), 1)
+
+    def _store_receipt_count(self, task_id: str) -> int:
+        return 1 if self.approval._store.get_receipt(task_id) is not None else 0
 
     def test_injected_receipt_write_failure_rolls_back_app_and_events(self):
         application, material = self._new_pair()

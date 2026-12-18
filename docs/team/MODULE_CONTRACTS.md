@@ -991,10 +991,11 @@ class ApplicationService:
 - **原子执行边界**：`save_receipt` 在一个 MySQL 事务中：锁任务并核对批准决定/动作/绑定 → 锁投递与材料并重新校验归属、确认快照、版本、指纹 →
   用 `ALLOWED_TRANSITIONS` 确认 draft→submitted → 更新 application 状态 → 插入一条 `application_status_events` → 插入唯一 simulated receipt。
   任一步失败/注入故障全部回滚；同一任务或不同任务并发提交同一投递都只能得到一次提交与一份回执（行锁 + 唯一键）。
-- **检查点落后**：业务回执已提交但 LangGraph 检查点未推进时，`inspect` 以回执为业务事实报 `executed`，`resume` 在 `execute` 开头复用已有回执，
-  不重做状态更新/事件/回执。未经批准（无持久化 approved 决定）不得通过 `resume_task` 恢复执行。
+- **检查点落后与回执优先**：业务回执是业务事实。`ApprovalWorkflow.inspect` 先查回执，有回执即 `FINISHED/EXECUTED`（即使 SQLite 检查点缺失或仍停留旧等待状态）；`WorkflowRun.checkpoint_error` 标记无法正常同步的检查点（`WorkflowCheckpointAnomalyError`），可同步的待执行节点仍复用回执恢复。`resume` 在 `execute` 开头复用已有回执，不重做状态更新/事件/回执；未经批准（无持久化 approved 决定）不得通过 `resume_task` 恢复执行。
+- **并发验证范围**：MySQL 并发测试为同进程多线程（`ThreadPoolExecutor` + 多个独立 Service/MySQLDatabase 实例），验证行锁/唯一约束；**未做多 OS 进程并发验证**。跨进程设计依靠 MySQL 行锁与唯一约束。
 - **服务入口**：`ApplicationApprovalService(store, *, checkpoint_path=...)`：`create_task / start_task / create_and_start_task / decide_task / resume_task / inspect_task / list_task_views`；
   页面复用 `BusinessServices.approvals`，选择已确认材料后发起审批、展示等待/批准/拒绝/回执/失效/中断恢复；FastAPI 普通状态入口对 draft→submitted 明确受控拒绝。
+
 ---
 
 ## 6. 契约四：招聘邮件事件

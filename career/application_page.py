@@ -181,7 +181,12 @@ def _render_approval_task(services, view) -> None:
             )
             st.text(receipt.message)
             st.caption("这是本地模拟回执：未向招聘平台投递，也未发送邮件。")
-            if run.pending_nodes:
+            if run.checkpoint_error:
+                st.warning(
+                    "业务回执已写入并已执行（以回执为准），但 LangGraph 检查点异常："
+                    f"{run.checkpoint_error}"
+                )
+            elif run.pending_nodes:
                 st.info(
                     "业务回执已写入但 LangGraph 检查点尚未推进；可安全恢复同步，"
                     "将复用原回执，不会重复提交。"

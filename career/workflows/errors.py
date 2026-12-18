@@ -55,3 +55,7 @@ class ApprovalExecutionRejected(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+class WorkflowCheckpointAnomalyError(WorkflowError):
+    """业务回执已提交但检查点缺失/异常，无法按正常待执行节点同步。"""
