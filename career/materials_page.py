@@ -267,14 +267,18 @@ def render_materials_page() -> None:
 
         matching_application: Application | None = None
         if selected_job is not None:
-            matching_application = next(
-                (
-                    application
-                    for application in services.applications.list_by_user(limit=100)
-                    if application.job.identity == selected_job.identity
-                ),
-                None,
-            )
+            try:
+                matching_application = next(
+                    (
+                        application
+                        for application in services.applications.list_by_user(limit=100)
+                        if application.job.identity == selected_job.identity
+                    ),
+                    None,
+                )
+            except (RepositoryError, ValueError) as exc:
+                st.error(f"读取投递记录失败：{exc}")
+                return
             if matching_application is None:
                 st.info(
                     "所选岗位还没有本地模拟投递记录。材料必须关联投递记录："
@@ -326,7 +330,11 @@ def render_materials_page() -> None:
     if matching_application is None:
         st.caption("选择已确认简历、已有投递记录的目标岗位并授权后，可生成材料草稿。")
         return
-    records = services.materials.list_by_application(matching_application.application_id)
+    try:
+        records = services.materials.list_by_application(matching_application.application_id)
+    except (RepositoryError, ValueError) as exc:
+        st.error(f"读取材料记录失败：{exc}")
+        return
     if not records:
         st.info("该投递记录尚无材料草稿。请完成上方的显式授权并点击“生成材料草稿”。")
         return
@@ -340,7 +348,11 @@ def render_materials_page() -> None:
         format_func=lambda material_id: _record_option_label(records_by_id[material_id]),
         key=RECORD_SELECT_KEY,
     )
-    record = services.materials.get(selected_record_id)
+    try:
+        record = services.materials.get(selected_record_id)
+    except (RepositoryError, ValueError) as exc:
+        st.error(f"读取材料记录失败：{exc}")
+        return
     if record is None:
         st.session_state[ERROR_KEY] = "材料记录不存在，可能已被移除，请刷新后重试。"
         st.rerun()

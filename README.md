@@ -21,6 +21,24 @@ uv run streamlit run app.py --server.address 127.0.0.1
 
 命令行空行退出。同一会话 ID 可恢复历史。两个入口共享 local 用户，避免同时写同一会话。仅供本机学习，无鉴权。若要指定临时目录，请先将 TEMP、TMP 和 uv 缓存指向允许写入的工作盘。
 
+## 业务数据持久化（A2/A3/A4/I2）
+
+Streamlit 左侧导航新增「求职材料」「投递记录」两个页面（本地模拟投递，不真实投递、不发送邮件）。两个页面与 FastAPI 共用 `career/business_services.py` 的业务服务装配；默认使用内存仓储，可在 `.env` 或进程环境变量中切换到已有 MySQL 配置：
+
+```dotenv
+CAREERFLOW_STORAGE_BACKEND=mysql
+CAREERFLOW_MYSQL_HOST=127.0.0.1
+CAREERFLOW_MYSQL_PORT=3306
+CAREERFLOW_MYSQL_USER=root
+CAREERFLOW_MYSQL_PASSWORD=
+CAREERFLOW_MYSQL_DATABASE=careerflow
+```
+
+- 默认 `CAREERFLOW_STORAGE_BACKEND=memory`：同一 Streamlit 浏览器会话（页面切换/普通重跑）或同一 FastAPI 应用内共享；**不同进程/不同 Streamlit 会话不共享，重启即丢**。
+- `mysql`：Streamlit 与 FastAPI 使用同一配置（环境变量优先于 `config.py` 读取的项目 `.env`）和同一套 A2 MySQL Repository/表结构。首次部署须先创建数据库并手工执行一次 `career/db/schema.sql`（MySQL 8.0+）；应用启动与页面重跑不会执行 DDL，也不会清空已有数据。连接或查询失败会明确报错（FastAPI 映射 503 `repository_unavailable`），不会悄悄降级到内存数据。
+- MySQL 只共享投递/材料/收藏业务记录，**不共享 `ToolSessionStore` 的可信简历/岗位上下文**；独立 FastAPI 进程没有可信上下文时，材料生成仍明确返回 409 `trusted_material_context_missing`。密码不要提交到仓库，仅放在未提交的 `.env` 或环境变量中。
+- 详细装配结构、边界与验收结果见 [I2 阶段说明](docs/I2.md)。
+
 ## 启用向量能力
 
 补全三项 EMBEDDING 参数，停止现有进程后执行 `uv run python main.py --index`，再启动一个入口。更换嵌入模型时使用新的索引目录。知识库读取 data/knowledge 下的 UTF-8 TXT 和文本 PDF，重建会更新同名片段并移除已删除的来源。仅放可共享的合成资料。没有 OCR。

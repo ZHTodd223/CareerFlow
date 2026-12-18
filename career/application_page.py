@@ -78,7 +78,11 @@ def _job_label(job: Job) -> str:
 
 
 def _render_linked_materials(services, application_id: str) -> None:
-    materials = services.materials.list_by_application(application_id)
+    try:
+        materials = services.materials.list_by_application(application_id)
+    except (RepositoryError, ValueError) as exc:
+        st.error(f"读取关联材料失败：{exc}")
+        return
     with st.expander(f"查看关联材料（{len(materials)}）", expanded=False):
         if not materials:
             st.caption(
