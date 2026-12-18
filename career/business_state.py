@@ -1,43 +1,19 @@
-"""A4 两个页面共用的一份会话业务仓储与服务装配。
+"""A4 两个页面共用的会话业务服务入口（装配由公共入口提供）。
 
 材料页与投递页都从 ``get_business_services()`` 取同一实例；它只在当前浏览器
-会话首次访问时创建一个 ``MemoryDatabase``，两个页面不各自建库。页面只读现有
-会话里的已确认简历、导入岗位库与搜索结果，不写回这些来源。
+会话首次访问时按统一配置（默认 memory，也可用 MySQL）创建一次，两个页面不各自
+建库/建连接。页面只读现有会话里的已确认简历、导入岗位库与搜索结果，不写回来源。
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 import streamlit as st
 
-from career.db import MemoryApplicationRepository, MemoryDatabase, MemoryMaterialRepository
-from career.db.service import ApplicationService, MaterialRecordService
+from career.business_services import BusinessServices, build_business_services
 from career.jobs.manual_job_models import ManualJobStore
 from career.jobs.models import Job
-from career.materials.service import MaterialService
 from career.schemas import ConfirmedResume
 
 BUSINESS_SERVICES_KEY = "a4_business_services"
-
-
-@dataclass(frozen=True)
-class BusinessServices:
-    applications: ApplicationService
-    materials: MaterialRecordService
-
-
-def build_business_services(*, material_service: MaterialService | None = None) -> BusinessServices:
-    """新建一套共享同一内存库的 A2 业务服务；测试可注入 Fake/自定义材料服务。"""
-    database = MemoryDatabase()
-    application_repository = MemoryApplicationRepository(database)
-    material_repository = MemoryMaterialRepository(database)
-    return BusinessServices(
-        applications=ApplicationService(application_repository),
-        materials=MaterialRecordService(
-            material_repository,
-            application_repository,
-            material_service=material_service,
-        ),
-    )
 
 
 def get_business_services() -> BusinessServices:

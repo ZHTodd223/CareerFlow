@@ -34,6 +34,14 @@ class Settings(BaseSettings):
     jobradar_update_misfire_grace_seconds: int = Field(default=300, ge=1, le=86400)
     # OfferDao 个人 API Key；空白表示未配置，不发送请求。SecretStr 避免默认打印泄露。
     offerdao_api_key: SecretStr = SecretStr("")
+    # A2/A3 业务仓储装配：默认 memory；mysql 时复用 CAREERFLOW_MYSQL_* 配置。
+    # Streamlit 与 FastAPI 都从同一个 Settings 读取，环境变量优先于 .env。
+    careerflow_storage_backend: str = "memory"
+    careerflow_mysql_host: str = "127.0.0.1"
+    careerflow_mysql_port: int = 3306
+    careerflow_mysql_user: str = "root"
+    careerflow_mysql_password: SecretStr = SecretStr("")
+    careerflow_mysql_database: str = "careerflow"
 
     @property
     def vectors_enabled(self) -> bool:

@@ -4,9 +4,11 @@ from uuid import uuid4
 import streamlit as st
 
 from agent.react_agent import ReactAgent
+from career.application_page import render_application_page
 from career.job_import_page import render_job_import_page
 from career.job_search_page import render_job_search_page
 from career.mail_page import render_mail_page
+from career.materials_page import render_materials_page
 from career.planning_page import planning_page
 from career.resume_page import render_resume_page
 from career.schedule import ScheduleService
@@ -275,12 +277,14 @@ def chat_page():
 
 
 def build_app_pages():
-    """应用导航页清单：保留原有页面并接入 B4 邮件、日程页面。"""
+    """应用导航页清单：保留原有页面并接入 B4 邮件/日程、A4 材料/投递页面。"""
     return [
         st.Page(chat_page, title="对话", icon=":material/chat:", default=True),
         st.Page(render_job_search_page, title="岗位搜索", icon=":material/search:"),
         st.Page(render_job_import_page, title="导入岗位", icon=":material/edit_note:"),
         st.Page(render_resume_page, title="简历管理", icon=":material/description:"),
+        st.Page(render_materials_page, title="求职材料", icon=":material/article:"),
+        st.Page(render_application_page, title="投递记录", icon=":material/send:"),
         st.Page(render_mail_page, title="邮件", icon=":material/mail:"),
         st.Page(render_schedule_page, title="日程", icon=":material/calendar_month:"),
         planning_page(),
