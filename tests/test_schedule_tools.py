@@ -151,7 +151,7 @@ class ScheduleConflictToolTests(ScheduleToolTestBase):
         self.assertEqual(empty["status"], ToolStatus.EMPTY.value)
         self.assertFalse(empty["data"]["has_conflict"])
         self.assertEqual(empty["data"]["conflicts"], [])
-        self.assertIn("未发现冲突", empty["summary"])
+        self.assertIn("未发现已有日程之间的冲突", empty["summary"])
 
     def test_tool_schema_has_no_consent_or_runtime_parameters(self):
         self.assertNotIn("consented", self.tool.args)
@@ -337,6 +337,61 @@ class ScheduleToolAuthorizationTests(ScheduleToolTestBase):
                 self.assertEqual(result["data"]["reason"], ToolReason.INVALID_ARGUMENT.value)
                 self.assertNotIn("slots", result["data"])
         self.assertEqual(self.forbidden.calls, [])
+
+
+class ScheduleSemanticsRegressionTests(ScheduleToolTestBase):
+    def test_fully_occupied_window_has_no_pairwise_conflict_but_no_free_slot(self):
+        """一条日程铺满窗口：已有日程之间无冲突，但实际可用空档为零。"""
+        repository = MemoryScheduleRepository()
+        service = ScheduleService(repository, clock=lambda: CHECKED_AT)
+        service.create(
+            make_item(
+                "synthetic-blocker",
+                "完整占用窗口的日程",
+                ScheduleKind.PERSONAL,
+                at(DAY, 9),
+                at(DAY, 11),
+            )
+        )
+        window = TimeRange(start=at(DAY, 9), end=at(DAY, 11))
+        # B3 事实：只有一条日程时不存在“已有日程之间”的冲突；但窗口被完全占用，无空闲。
+        self.assertFalse(service.check_conflicts(window, buffer_minutes=0).has_conflict)
+        self.assertEqual(service.find_free(window, min_minutes=60, buffer_minutes=0), [])
+
+        check_result = self.invoke(
+            make_check_schedule_conflicts_tool(service, store=self.store),
+            {
+                "window_start": iso(DAY, 9),
+                "window_end": iso(DAY, 11),
+                "buffer_minutes": 0,
+            },
+        )
+        free_result = self.invoke(
+            make_find_free_slots_tool(service, store=self.store),
+            {
+                "window_start": iso(DAY, 9),
+                "window_end": iso(DAY, 11),
+                "duration_minutes": 60,
+                "buffer_minutes": 0,
+            },
+        )
+
+        # 冲突检查：无冲突，但摘要明确说明这不代表窗口空闲或可以安排面试。
+        self.assertEqual(check_result["status"], ToolStatus.EMPTY.value)
+        self.assertFalse(check_result["data"]["has_conflict"])
+        self.assertEqual(check_result["data"]["conflict_count"], 0)
+        self.assertEqual(check_result["data"]["conflicts"], [])
+        self.assertIn("未发现已有日程之间的冲突", check_result["summary"])
+        self.assertIn("不代表该窗口空闲", check_result["summary"])
+        self.assertIn("find_free_slots", check_result["summary"])
+
+        # 空闲查询：没有实际可用时段；摘要与冲突检查不同，并指向真实可用性。
+        self.assertEqual(free_result["status"], ToolStatus.EMPTY.value)
+        self.assertEqual(free_result["data"]["slot_count"], 0)
+        self.assertEqual(free_result["data"]["slots"], [])
+        self.assertIn("扣除全部日程与缓冲后没有", free_result["summary"])
+        self.assertIn("实际可用空闲时段", free_result["summary"])
+        self.assertNotEqual(check_result["summary"], free_result["summary"])
 
 
 if __name__ == "__main__":

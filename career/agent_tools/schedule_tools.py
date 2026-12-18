@@ -11,6 +11,13 @@
    且与简历画像授权相互独立。未授权时不调用服务、不返回任何日程信息。
 4. 不向模型抛异常，统一返回 ``ToolResult.as_dict()``；输出只保留完成当前
    查询所需的最小事实（时间、类型、ID、秒数），不返回标题/备注等完整日程。
+
+**两个工具语义不同，不能互相替代**：
+
+- ``check_schedule_conflicts``：检查指定窗口相关的**已有日程之间**是否存在重叠或缓冲冲突；
+  "未发现冲突"只表示已有日程之间没有这类冲突，**不代表该窗口空闲或可以安排面试**。
+- ``find_free_slots``：扣除全部日程及缓冲后返回**实际可用的空闲区间**；判断某个时段
+  能否安排面试、寻找可用空档必须依据它返回的结果。
 """
 from datetime import datetime, timezone
 
@@ -156,7 +163,12 @@ def make_check_schedule_conflicts_tool(
         buffer_minutes: int = 0,
         runtime: ToolRuntime = None,
     ) -> dict:
-        """只读检查指定时间窗口内当前用户日程的冲突（重叠或缓冲不足）。
+        """只读检查指定时间窗口相关的已有日程之间是否存在重叠或缓冲冲突。
+
+        本工具只回答"已有日程之间有没有冲突"：未发现冲突只表示已有日程之间没有
+        这类冲突，不代表该窗口空闲，也不代表可以安排面试或新日程。需要判断某时段
+        能否安排面试、寻找可用时间时，请使用 find_free_slots 并依据它返回的实际
+        空闲区间判断，不要凭本工具的无冲突结果下结论。
 
         window_start / window_end 必须是带时区偏移的 ISO 8601 时间字符串
         （如 2026-12-16T09:00:00+08:00），区间左闭右开；buffer_minutes 是要求
@@ -215,7 +227,8 @@ def make_check_schedule_conflicts_tool(
         if not result.has_conflict:
             return ToolResult.empty(
                 f"检查 {window.start.isoformat()} 至 {window.end.isoformat()}"
-                f"（缓冲 {buffer} 分钟）：未发现冲突。",
+                f"（缓冲 {buffer} 分钟）：未发现已有日程之间的冲突。"
+                "这不代表该窗口空闲或可以安排面试；如需判断可用时间，请使用 find_free_slots。",
                 data=data,
             ).as_dict()
 
@@ -223,7 +236,7 @@ def make_check_schedule_conflicts_tool(
         buffer_count = len(conflicts) - overlap_count
         summary = (
             f"检查 {window.start.isoformat()} 至 {window.end.isoformat()}"
-            f"（缓冲 {buffer} 分钟）：发现 {len(conflicts)} 处冲突"
+            f"（缓冲 {buffer} 分钟）：发现 {len(conflicts)} 处已有日程之间的冲突"
             f"（{overlap_count} 处重叠，{buffer_count} 处缓冲不足）。"
         )
         return ToolResult.ok(summary, data).as_dict()
@@ -251,7 +264,12 @@ def make_find_free_slots_tool(
         limit: int = DEFAULT_FREE_SLOT_LIMIT,
         runtime: ToolRuntime = None,
     ) -> dict:
-        """只读查询指定时间窗口内满足目标时长与缓冲的空闲时段。
+        """只读查询指定时间窗口内实际可用的空闲时段（已扣除全部日程与缓冲）。
+
+        判断"某段时间能不能安排面试/我什么时候有空"应使用本工具，并依据返回的
+        slots 实际区间判断：只有完整空闲区间覆盖所需时长时该时段才可安排；slots
+        为空表示没有实际可用时段。不要仅凭 check_schedule_conflicts 的无冲突结果
+        推断可以安排。
 
         window_start / window_end 必须是带时区偏移的 ISO 8601 时间字符串，区间
         左闭右开；duration_minutes 是目标时长（整数分钟，至少 1）；buffer_minutes
@@ -317,13 +335,14 @@ def make_find_free_slots_tool(
         if total == 0:
             return ToolResult.empty(
                 f"在 {window.start.isoformat()} 至 {window.end.isoformat()} 内，"
-                f"没有满足至少 {duration} 分钟且缓冲 {buffer} 分钟的空闲时段。",
+                f"扣除全部日程与缓冲后没有满足至少 {duration} 分钟且缓冲 {buffer} 分钟的"
+                "实际可用空闲时段。",
                 data=data,
             ).as_dict()
 
         summary = (
             f"在 {window.start.isoformat()} 至 {window.end.isoformat()} 内"
-            f"找到 {total} 个空闲时段（至少 {duration} 分钟、缓冲 {buffer} 分钟），"
+            f"找到 {total} 个实际可用的空闲时段（至少 {duration} 分钟、缓冲 {buffer} 分钟），"
             f"返回前 {len(shown)} 个；duration_seconds 是完整空闲区间的实际秒数，未按目标时长裁剪。"
         )
         return ToolResult.ok(summary, data).as_dict()

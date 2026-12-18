@@ -1838,15 +1838,22 @@ def make_find_free_slots_tool(service: ScheduleService | None = None, *, store=.
 | `check_schedule_conflicts` | `window_start: str`、`window_end: str`、`buffer_minutes: int = 0` | `ScheduleService.check_conflicts(window, buffer_minutes=...)` |
 | `find_free_slots` | `window_start: str`、`window_end: str`、`duration_minutes: int = 30`、`buffer_minutes: int = 0`、`limit: int = 10`（1–20） | `ScheduleService.find_free(window, min_minutes=duration_minutes, buffer_minutes=...)` |
 
+**语义区分（不得混用）**：
+- `check_schedule_conflicts` 只检查指定窗口相关的**已有日程之间**是否存在重叠/缓冲冲突；`has_conflict=false` / `empty`
+  **不代表该窗口空闲，也不代表可以安排面试**（单条日程铺满窗口时也没有已有日程之间的冲突）。
+- `find_free_slots` 扣除全部日程与缓冲后返回**实际可用**的空闲区间；判断某时段能否安排面试、寻找可用空档必须依据它返回的
+  `slots` 实际区间。`empty` 表示没有实际可用时段。工具 docstring、摘要与 `prompts/system.txt` 均要求模型遵守这一选择规则。
+
 **时间与时区语义**：`window_start` / `window_end` 必须为带时区偏移的 ISO 8601 字符串，左闭右开；
 工具不接受 naive 时间、不做本地时区猜测、不接受微秒；`TimeRange` 校验/服务的时间规则校验失败统一映射为
 `failed` + `invalid_argument`。不重新实现任何时间计算、冲突检测或空闲算法。
 
 **结果状态**：
-- `check_schedule_conflicts`：发现冲突 → `ok`；检查成功但冲突列表为空 → `empty`（`data.has_conflict=false`）；
+- `check_schedule_conflicts`：发现已有日程之间的冲突 → `ok`；检查成功但冲突列表为空 → `empty`（`data.has_conflict=false`，
+  摘要明确说明“未发现已有日程之间的冲突”且“不代表该窗口空闲或可以安排面试”，并提示用 `find_free_slots` 判断可用性）；
   参数非法 → `failed` + `invalid_argument`；未注入日程服务 → `unavailable` + `schedule_service_unavailable`；
   未授权 → `denied` + `consent_required`；服务异常 → `failed` + `service_error`。
-- `find_free_slots`：有空闲时段 → `ok`；没有任何满足时长与缓冲的时段 → `empty`；其余同上。
+- `find_free_slots`：有实际可用空闲时段 → `ok`；扣除全部日程与缓冲后没有任何满足时长与缓冲的可用时段 → `empty`；其余同上。
 - `data` 只含最小事实：`check_schedule_conflicts` 返回窗口、缓冲、`has_conflict`、冲突数、
   `conflicts[]`（`kind`、相关 `first_item_id`/`second_item_id` 及重叠/间隔/缓冲秒数）与 `checked_at`，
   冲突列表最多返回 20 条并带 `truncated`；`find_free_slots` 返回窗口、`duration_minutes`、`buffer_minutes`、
@@ -1867,6 +1874,8 @@ def make_find_free_slots_tool(service: ScheduleService | None = None, *, store=.
 - 两个日程工具都没有 `consented` / `schedule_consent` / `schedule_service` 参数；未授权返回 `denied` + `consent_required`，
   且在调用服务之前返回，不读取、不返回任何日程信息。
 - 聊天页 `app.py` 增加按对话隔离的日程数据授权勾选（`schedule_consent:<session>`），`_sync_tool_context` 每次重跑时同步。
+- 与简历授权提示一致：**撤销授权只阻止后续工具读取日程；已生成的聊天历史仍可能包含日程信息，并作为模型上下文再次发送**；
+  如需避免旧内容再次外发，请新建对话。不引入历史清理机制。
 
 **边界**：只读；不实现创建、删除、移动日程，不接真实邮箱/模型，不新增依赖或数据库。
 

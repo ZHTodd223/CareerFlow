@@ -119,6 +119,10 @@ def _render_tool_sidebar(agent: ReactAgent, session: str) -> None:
         st.caption(
             "日程授权只对当前对话有效；当前对话尚未接入真实日程仓储时，日程工具会返回 unavailable。"
         )
+        st.caption(
+            "撤销日程授权只阻止后续工具读取日程。已经生成的聊天历史仍可能包含日程信息，"
+            "并作为模型上下文再次发送给模型；如需避免旧内容再次外发，请新建对话。"
+        )
 
 
 def chat_page():
