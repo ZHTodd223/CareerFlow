@@ -765,10 +765,12 @@ class RegistrationTests(unittest.TestCase):
                 "find_free_slots",
                 "generate_material",
                 "list_mail_events",
+                "list_applications",
             ],
         )
         self.assertIsNone(tools.schedule_service)
         self.assertIsNotNone(tools.material_service)
+        self.assertIsNone(tools.application_service)
         self.assertIsNone(tools.mail_event_settings_loader)
         self.assertIsNone(tools.mail_event_repository_factory)
 
@@ -795,6 +797,7 @@ class RegistrationTests(unittest.TestCase):
                 "find_free_slots",
                 "generate_material",
                 "list_mail_events",
+                "list_applications",
             ],
         )
 
@@ -827,6 +830,7 @@ class RegistrationTests(unittest.TestCase):
                 "find_free_slots",
                 "generate_material",
                 "list_mail_events",
+                "list_applications",
                 "rag_summarize",
                 "save_memory",
                 "recall_memory",

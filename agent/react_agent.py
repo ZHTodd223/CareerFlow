@@ -18,6 +18,7 @@ def build_tools(
     session_store=None,
     schedule_service=None,
     material_service=None,
+    application_service=None,
     mail_event_settings_loader=None,
     mail_event_repository_factory=None,
 ):
@@ -29,8 +30,8 @@ def build_tools(
 
     1. **求职业务工具**（``search_jobs`` / ``match_jobs`` / ``explain_job_match``）、
        材料草稿生成工具（``generate_material``）、两个只读日程工具
-       （``check_schedule_conflicts`` / ``find_free_slots``）与只读邮件事件查询工具
-       （``list_mail_events``）。
+        （``check_schedule_conflicts`` / ``find_free_slots``）与只读邮件事件查询工具
+        （``list_mail_events``）、只读投递记录查询工具（``list_applications``）。
        它们只依赖已实现的 ``career/jobs``、``career/matching``、``career/schedule``、
        ``career/materials``、``career/mail``，**不依赖 Embedding**；关闭知识库后仍然可用。
     2. **知识库与长期记忆工具**只在 ``vectors_enabled`` 为真时组装，行为与之前一致。
@@ -40,7 +41,9 @@ def build_tools(
     当前用户实际使用的 ``ScheduleService``；省略时日程工具仍注册但返回
     ``unavailable``，不会在工具侧新建空仓储冒充真实日程。``material_service`` 为
     可选的材料服务/测试替身注入点，省略时由 ``build_career_tools`` 构造默认
-    ``MaterialService``（模型调用惰性）。``mail_event_settings_loader`` /
+    ``MaterialService``（模型调用惰性）。``application_service`` 必须是调用方注入的
+    共享 ``ApplicationService``；省略时 ``list_applications`` 返回 ``unavailable``，
+    不会新建 MemoryDatabase/空记录。``mail_event_settings_loader`` /
     ``mail_event_repository_factory`` 是邮件事件工具的可选注入点；省略时每次调用
     按可信 ``MailSettings`` 临时打开 SQLite，不在 Agent 中长期持有 Repository。
     """
@@ -50,6 +53,7 @@ def build_tools(
             session_store=store,
             schedule_service=schedule_service,
             material_service=material_service,
+            application_service=application_service,
             mail_event_settings_loader=mail_event_settings_loader,
             mail_event_repository_factory=mail_event_repository_factory,
         ).tools
@@ -87,6 +91,7 @@ class ReactAgent:
         session_store=None,
         schedule_service=None,
         material_service=None,
+        application_service=None,
         mail_event_settings_loader=None,
         mail_event_repository_factory=None,
     ):
@@ -99,6 +104,8 @@ class ReactAgent:
         使用的日程服务；不传时日程只读工具会返回 unavailable，工具不会自建空仓储。
         material_service 为可选的材料服务/测试替身注入点，省略时使用默认
         MaterialService（只在用户明确要求并授权材料生成时才调用模型）。
+        application_service 为调用方注入的共享投递业务服务；省略时只读投递工具返回
+        unavailable，不会自建空仓储。
         mail_event_settings_loader / mail_event_repository_factory 为邮件事件只读工具
         的可选测试注入点；默认不长期持有 SQLite Repository，每次调用临时打开并关闭。
         """
@@ -126,6 +133,7 @@ class ReactAgent:
                 session_store=self.session_store,
                 schedule_service=schedule_service,
                 material_service=material_service,
+                application_service=application_service,
                 mail_event_settings_loader=mail_event_settings_loader,
                 mail_event_repository_factory=mail_event_repository_factory,
             )

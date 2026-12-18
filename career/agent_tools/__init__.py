@@ -8,6 +8,7 @@
 - ``material_tools.py`` ``generate_material``（只生成材料草稿；独立授权）
 - ``schedule_tools.py`` ``check_schedule_conflicts`` / ``find_free_slots``（只读日程工具）
 - ``mail_tools.py``    ``list_mail_events``（只读本地已识别邮件事件；独立授权；每次调用临时打开/关闭 SQLite）
+- ``application_tools.py`` ``list_applications``（只读本地业务投递记录；独立授权；复用共享 ApplicationService）
 - ``registry.py``     统一注册入口，把服务实例/测试工厂绑定到工具
 
 本包依赖已实现的 ``career/jobs``、``career/matching``、``career/schedule``、
@@ -22,6 +23,11 @@ from career.agent_tools.job_tools import (
     make_explain_job_match_tool,
     make_match_jobs_tool,
     make_search_jobs_tool,
+)
+from career.agent_tools.application_tools import (
+    DEFAULT_APPLICATION_LIMIT,
+    MAX_APPLICATION_LIMIT,
+    make_list_applications_tool,
 )
 from career.agent_tools.mail_tools import (
     DEFAULT_MAIL_EVENT_LIMIT,
@@ -48,12 +54,14 @@ from career.agent_tools.session_state import (
 
 __all__ = [
     "CareerTools",
+    "DEFAULT_APPLICATION_LIMIT",
     "DEFAULT_FREE_SLOT_LIMIT",
     "DEFAULT_MAIL_EVENT_LIMIT",
     "DEFAULT_SESSION_STORE",
     "DEFAULT_SLOT_DURATION_MINUTES",
     "DEFAULT_TOOL_LIMIT",
     "MAX_CONFLICT_RESULTS",
+    "MAX_APPLICATION_LIMIT",
     "MAX_FREE_SLOT_LIMIT",
     "MAX_MAIL_EVENT_LIMIT",
     "MAX_SESSION_JOBS",
@@ -66,6 +74,7 @@ __all__ = [
     "ToolStatus",
     "build_career_tools",
     "make_check_schedule_conflicts_tool",
+    "make_list_applications_tool",
     "make_explain_job_match_tool",
     "make_find_free_slots_tool",
     "make_generate_material_tool",
