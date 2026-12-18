@@ -16,7 +16,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import TypedDict
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 # 与 ``MODULE_CONTRACTS.md`` §5.3 的 ``ApplicationStatus.DRAFT`` 取值一致。
 # A2 的 ``career/db/models.py`` 尚未实现，这里不复制一份枚举（那会形成两套真相），
@@ -39,6 +39,8 @@ class ApprovalGraphState(TypedDict, total=False):
     | ``task_id`` | 任务身份；同时也是 thread_id 的来源 |
     | ``application_id`` | 投递记录身份，用于恢复后重新读取当前状态 |
     | ``material_version`` | 审批时确认的材料版本；与当前版本不符即视为过期 |
+    | ``material_id`` | 审批绑定的材料记录身份（同版本号的不同材料不能混用） |
+    | ``material_fingerprint`` | 审批时已确认材料快照的内容指纹 |
     | ``action`` | 待执行动作标识，写进回执供审计，不参与分支判断 |
     | ``decision`` | 用户决定，取值只有 ``approved`` / ``rejected`` |
     | ``attempt`` | 该任务被启动的次数；用于观察"恢复不会重跑 prepare" |
@@ -57,6 +59,8 @@ class ApprovalGraphState(TypedDict, total=False):
     task_id: str
     application_id: str
     material_version: int
+    material_id: str
+    material_fingerprint: str
     action: str
     decision: str
     attempt: int
@@ -119,6 +123,12 @@ class ApprovalTask(BaseModel):
     material_version: int = Field(
         ge=0, description="任务创建时的材料版本；与当前版本不一致说明任务已过期"
     )
+    material_id: str = Field(
+        default="", description="审批绑定的材料记录 ID（同版本号的不同材料不能混用）"
+    )
+    material_fingerprint: str = Field(
+        default="", description="审批时已确认材料快照的内容指纹（SHA-256）"
+    )
     action: str = Field(
         default=SUBMIT_APPLICATION_ACTION,
         description=(
@@ -139,7 +149,12 @@ class ApplicationState(BaseModel):
 
     application_id: str
     status: str = Field(description="取值见契约 §5.3 的 ApplicationStatus，如 draft")
-    material_version: int = Field(ge=0, description="该投递记录当前绑定的材料版本")
+    material_version: int | None = Field(
+        default=None,
+        ge=0,
+        description="旧版演示事务的最小视图；正式材料绑定使用 material_id + 指纹核对",
+    )
+    job_identity: str = Field(default="", description="投递岗位快照 identity（用于核对材料所属岗位）")
 
 
 class ApprovalRequest(BaseModel):
@@ -154,6 +169,8 @@ class ApprovalRequest(BaseModel):
     task_id: str
     application_id: str
     material_version: int
+    material_id: str = ""
+    material_fingerprint: str = ""
     action: str
     message: str = Field(description="给人看的一句话说明，标明是模拟执行")
 
@@ -170,9 +187,22 @@ class SimulatedReceipt(BaseModel):
     task_id: str
     application_id: str
     material_version: int
+    material_id: str = ""
+    material_fingerprint: str = ""
     channel: str = "simulated"
     submitted_at: datetime
     message: str
+
+
+class ApprovalTaskRecord(BaseModel):
+    """正式审批任务的持久化视图：任务绑定 + 首次决定与时间。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    task: ApprovalTask
+    decision: ApprovalDecision | None = None
+    created_at: AwareDatetime
+    decided_at: AwareDatetime | None = None
 
 
 class WorkflowRun(BaseModel):
@@ -199,6 +229,13 @@ class WorkflowRun(BaseModel):
             "在执行中途停住了，可调用 resume() 受控继续"
         ),
     )
+    checkpoint_error: str = Field(
+        default="",
+        description=(
+            "业务回执已存在但检查点缺失或仍为旧等待状态时的异常说明；"
+            "业务结论仍以回执为准，不伪造检查点可恢复"
+        ),
+    )
 
     @property
     def awaiting_approval(self) -> bool:
@@ -212,3 +249,8 @@ class WorkflowRun(BaseModel):
     def interrupted(self) -> bool:
         """用户已批准但执行没跑完，可以 resume()。"""
         return self.stage is RunStage.RESUMABLE
+
+    @property
+    def checkpoint_syncable(self) -> bool:
+        """有可安全同步的待执行节点，且检查点没有被标记为异常。"""
+        return bool(self.pending_nodes) and not self.checkpoint_error

@@ -35,3 +35,27 @@ class WorkflowNotResumableError(WorkflowError):
     任务应该走 ``decide``；已经结束的任务没有待执行的节点。强行恢复这两种，
     等于凭空执行一个用户没同意（或已经结束）的动作。
     """
+
+
+class ApplicationApprovalRequiredError(WorkflowError):
+    """普通状态更新入口不能绕过正式模拟投递审批完成 draft → submitted。"""
+
+
+class ApprovalTaskNotFoundError(WorkflowError):
+    """正式审批任务不存在。"""
+
+
+class ApprovalTaskValidationError(WorkflowError):
+    """发起审批时选择的任务/材料/动作不满足前置条件。"""
+
+
+class ApprovalExecutionRejected(Exception):
+    """事务内复核不通过：节点把它转成 ``validation_error``，不产生回执。"""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class WorkflowCheckpointAnomalyError(WorkflowError):
+    """业务回执已提交但检查点缺失/异常，无法按正常待执行节点同步。"""

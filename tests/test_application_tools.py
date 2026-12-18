@@ -384,19 +384,21 @@ class ApplicationToolTests(TestCase):
             [created.application_id],
         )
 
-        # 投递页推进状态后，Agent 下一次调用读取同一份共享服务的最新状态。
-        button(at, "推进到已提交（本地模拟）").click().run(timeout=30)
+        # 投递页推进仍允许的直接状态（draft → cancelled）后，Agent 读取同一份最新状态。
+        # draft → submitted 已由 L4-C 正式审批替代，不能从普通按钮直接推进。
+        self.assertFalse(any(item.label == "推进到已提交（本地模拟）" for item in at.button))
+        button(at, "推进到已取消").click().run(timeout=30)
         self.assertEqual(list(at.exception), [])
         self.assertEqual(list(at.error), [])
         self.assertEqual(
             services.applications.get(created.application_id).status,
-            ApplicationStatus.SUBMITTED,
+            ApplicationStatus.CANCELLED,
         )
         latest = invoke_tool(tool, session_id="chat-a")
         self.assertEqual(latest["status"], ToolStatus.OK.value)
-        self.assertEqual(latest["data"]["applications"][0]["status"], "submitted")
+        self.assertEqual(latest["data"]["applications"][0]["status"], "cancelled")
         self.assertEqual(
-            latest["data"]["applications"][0]["status_label"], "已提交（本地模拟）"
+            latest["data"]["applications"][0]["status_label"], "已取消"
         )
 
         # 另一个对话没有该授权：即使服务存在且有一条记录也拒绝，不返回投递数据。

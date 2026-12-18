@@ -1,12 +1,15 @@
 """A4 投递记录页面测试：AppTest 驱动页面，合成简历/岗位与共享内存业务仓储。"""
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
 from unittest import TestCase
 
 from streamlit.testing.v1 import AppTest
 
 from career.business_state import BUSINESS_SERVICES_KEY
 from career.db.models import ApplicationStatus
+from career.materials.models import MaterialType
 from tests.test_materials_page import (
     build_scene_services,
     button,
@@ -22,7 +25,7 @@ from tests.test_materials_page import (
 )
 
 
-def seed_application_scene() -> None:
+def seed_application_scene(approval_checkpoint_path=None) -> None:
     """写入当前会话的简历、导入岗位与搜索结果，以及一份共享业务服务。"""
     import streamlit as st
 
@@ -34,23 +37,32 @@ def seed_application_scene() -> None:
     st.session_state["resume_record"] = make_resume_record(resume)
     st.session_state["manual_job_store"] = make_manual_store(manual_job)
     st.session_state["job_search_state"] = make_search_state([search_job])
-    services, _model = build_scene_services(include_claim=False)
+    services, _model = build_scene_services(
+        include_claim=False, approval_checkpoint_path=approval_checkpoint_path
+    )
     st.session_state[BUSINESS_SERVICES_KEY] = services
     st.session_state["_a4_application_job_ids"] = [manual_job.identity, search_job.identity]
     st.session_state["_a4_application_scene_seeded"] = True
 
 
-APPLICATION_PAGE_SCRIPT = (
-    "from tests.test_application_page import seed_application_scene\n"
-    "seed_application_scene()\n"
-    "from career.application_page import render_application_page\n"
-    "render_application_page()\n"
-)
+def application_page_script(checkpoint_path) -> str:
+    return (
+        "from tests.test_application_page import seed_application_scene\n"
+        f"seed_application_scene(approval_checkpoint_path={str(checkpoint_path)!r})\n"
+        "from career.application_page import render_application_page\n"
+        "render_application_page()\n"
+    )
 
 
 class ApplicationPageTests(TestCase):
     def test_create_list_filter_status_and_linked_materials_empty(self) -> None:
-        at = AppTest.from_string(APPLICATION_PAGE_SCRIPT).run(timeout=30)
+        runtime = Path(__file__).resolve().parents[1] / ".runtime"
+        runtime.mkdir(parents=True, exist_ok=True)
+        folder = tempfile.TemporaryDirectory(dir=runtime)
+        self.addCleanup(folder.cleanup)
+        at = AppTest.from_string(
+            application_page_script(Path(folder.name) / "approval-checkpoint.db")
+        ).run(timeout=30)
         self.assertEqual(list(at.exception), [])
         self.assertIn("投递记录", visible_text(at))
         self.assertIn("没有符合条件的投递记录", visible_text(at))
@@ -93,16 +105,49 @@ class ApplicationPageTests(TestCase):
         )
         self.assertIn("该投递暂未关联材料", visible_text(at))
 
-        # 最新创建的记录（搜索结果岗位）排前面；推进 draft -> submitted -> interviewing。
-        submit_buttons = [item for item in at.button if item.label == "推进到已提交（本地模拟）"]
-        self.assertEqual(len(submit_buttons), 2)
-        submit_buttons[0].click().run(timeout=30)
+        # 不能直接推进 draft -> submitted；必须先为已确认材料发起审批并人工批准。
+        self.assertFalse(
+            any(item.label == "推进到已提交（本地模拟）" for item in at.button)
+        )
+        self.assertIn("该投递暂无可用于审批的已确认材料", visible_text(at))
+        search_app = next(
+            app
+            for app in services.applications.list_by_user()
+            if app.job.identity == job_ids[1]
+        )
+        generated = services.materials.generate(
+            search_app.application_id,
+            make_resume(),
+            make_job("a4-search-job"),
+            MaterialType.COVER_LETTER,
+            consented=True,
+        )
+        confirmed_material = services.materials.confirm(
+            generated.material_id, acknowledged=True
+        )
+        at.run(timeout=30)
+        self.assertEqual(list(at.exception), [])
+        selectbox(at, "选择已确认材料（不会默认选择最新材料）").select(
+            confirmed_material.material_id
+        ).run(timeout=30)
+        self.assertEqual(list(at.exception), [])
+        button(at, "发起模拟投递审批").click().run(timeout=30)
+        self.assertEqual(list(at.exception), [])
+        self.assertEqual(list(at.error), [])
+        self.assertEqual(
+            services.applications.get(search_app.application_id).status,
+            ApplicationStatus.DRAFT,
+        )
+        self.assertIn("等待人工决定", visible_text(at))
+        button(at, "批准并模拟提交").click().run(timeout=30)
         self.assertEqual(list(at.exception), [])
         self.assertEqual(list(at.error), [])
         statuses = {app.job.identity: app.status for app in services.applications.list_by_user()}
         self.assertEqual(statuses[job_ids[1]], ApplicationStatus.SUBMITTED)
         self.assertEqual(statuses[job_ids[0]], ApplicationStatus.DRAFT)
         self.assertIn("已提交（本地模拟）", visible_text(at))
+        self.assertIn("模拟投递审批已执行", visible_text(at))
+        self.assertIn("本地模拟回执", visible_text(at))
 
         interview_button = button(at, "推进到面试中")
         interview_button.click().run(timeout=30)

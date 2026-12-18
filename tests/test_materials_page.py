@@ -145,12 +145,20 @@ class FakeMaterialModel:
         return self.result
 
 
-def build_scene_services(*, include_claim: bool = False):
+def build_scene_services(*, include_claim: bool = False, approval_checkpoint_path=None):
     model = FakeMaterialModel(include_claim=include_claim)
-    return build_business_services(material_service=MaterialService(model=model)), model
+    return build_business_services(
+        material_service=MaterialService(model=model),
+        approval_checkpoint_path=approval_checkpoint_path,
+    ), model
 
 
-def seed_materials_scene(*, include_claim: bool = False, create_application: bool = True) -> None:
+def seed_materials_scene(
+    *,
+    include_claim: bool = False,
+    create_application: bool = True,
+    approval_checkpoint_path=None,
+) -> None:
     """在当前 AppTest 会话写入可信简历与合成岗位，并初始化共享业务服务一次。"""
     import streamlit as st
 
@@ -161,7 +169,9 @@ def seed_materials_scene(*, include_claim: bool = False, create_application: boo
     st.session_state["resume_record"] = make_resume_record(resume)
     st.session_state["manual_job_store"] = ManualJobStore()
     st.session_state["job_search_state"] = make_search_state([job])
-    services, _model = build_scene_services(include_claim=include_claim)
+    services, _model = build_scene_services(
+        include_claim=include_claim, approval_checkpoint_path=approval_checkpoint_path
+    )
     if create_application:
         services.applications.create(
             job, note="合成材料归属投递", resume_confirmed_at=resume.confirmed_at

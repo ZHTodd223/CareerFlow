@@ -23,6 +23,9 @@ from typing import Protocol
 
 from langgraph.types import interrupt
 
+from career.db.models import StoredMaterial
+from career.workflows.binding import material_binding_error
+from career.workflows.errors import ApprovalExecutionRejected
 from career.workflows.state import (
     DRAFT_STATUS,
     SUBMIT_APPLICATION_ACTION,
@@ -59,6 +62,12 @@ class ReceiptStore(Protocol):
     def get(self, task_id: str) -> SimulatedReceipt | None: ...
 
 
+class ApprovalMaterialSource(Protocol):
+    """正式审批绑定的材料读取端；按 material_id 取当前服务端材料记录。"""
+
+    def get(self, material_id: str) -> StoredMaterial | None: ...
+
+
 @dataclass(frozen=True)
 class WorkflowStores:
     """三个协作对象打成一包，避免每个节点都传三个参数。"""
@@ -66,6 +75,7 @@ class WorkflowStores:
     tasks: ApprovalTaskSource
     applications: ApplicationStore
     receipts: ReceiptStore
+    materials: ApprovalMaterialSource | None = None
 
 
 def _now() -> datetime:
@@ -116,6 +126,8 @@ class ApprovalNodes:
         return {
             "application_id": task.application_id,
             "material_version": task.material_version,
+            "material_id": task.material_id,
+            "material_fingerprint": task.material_fingerprint,
             "action": task.action,
             "attempt": state.get("attempt", 0) + 1,
             "validation_error": "",
@@ -139,6 +151,8 @@ class ApprovalNodes:
             task_id=state["task_id"],
             application_id=state["application_id"],
             material_version=state["material_version"],
+            material_id=state.get("material_id", ""),
+            material_fingerprint=state.get("material_fingerprint", ""),
             action=state["action"],
             message=(
                 "即将以模拟方式提交该投递（不会触达真实平台）。"
@@ -177,22 +191,9 @@ class ApprovalNodes:
                 "validation_error": "任务指向的投递记录与审批时不一致，已中止。",
             }
 
-        if application.material_version != state["material_version"]:
-            return {
-                "validation_error": (
-                    f"材料版本已从 {state['material_version']} 变为 "
-                    f"{application.material_version}，审批时确认的内容已失效，"
-                    "请重新发起审批。"
-                ),
-            }
-
-        if task.material_version != state["material_version"]:
-            return {
-                "validation_error": (
-                    f"任务的材料版本已从 {state['material_version']} 变为 "
-                    f"{task.material_version}，审批已过期。"
-                ),
-            }
+        material_error = self._material_binding_check(state, task, application)
+        if material_error:
+            return {"validation_error": material_error}
 
         # 动作一致性：审批时确认的动作必须仍是任务当前要求的动作。
         # 用户在等待期间把任务改成别的动作时，原来那次批准不能顺延到新动作上。
@@ -262,13 +263,23 @@ class ApprovalNodes:
             task_id=state["task_id"],
             application_id=state["application_id"],
             material_version=state["material_version"],
+            material_id=state.get("material_id", ""),
+            material_fingerprint=state.get("material_fingerprint", ""),
             submitted_at=self._clock(),
             message=(
                 f"已以模拟方式提交投递记录 {state['application_id']}"
-                f"（材料版本 {state['material_version']}）。本阶段不触达真实平台。"
+                + (
+                    f"（材料 {state['material_id']}，版本 {state['material_version']}）"
+                    if state.get("material_id")
+                    else f"（材料版本 {state['material_version']}）"
+                )
+                + "。本阶段不触达真实平台。"
             ),
         )
-        saved = self._stores.receipts.save(receipt)
+        try:
+            saved = self._stores.receipts.save(receipt)
+        except ApprovalExecutionRejected as exc:
+            return {"validation_error": exc.reason}
         return {
             "receipt": saved.model_dump(mode="json"),
             "executed_at": saved.submitted_at.isoformat(),
@@ -317,17 +328,10 @@ class ApprovalNodes:
         if application.application_id != state["application_id"]:
             return "投递记录身份与状态不一致，未执行。"
 
-        # 5. 材料版本：两边都要等于审批时的版本。
-        if application.material_version != state["material_version"]:
-            return (
-                f"材料版本已从 {state['material_version']} 变为 "
-                f"{application.material_version}，批准时的内容已失效，未执行。"
-            )
-        if task.material_version != state["material_version"]:
-            return (
-                f"任务的材料版本已从 {state['material_version']} 变为 "
-                f"{task.material_version}，批准已过期，未执行。"
-            )
+        # 5. 材料：旧演示任务仅比版本；正式任务必须比 material_id、版本、确认指纹。
+        material_error = self._material_binding_check(state, task, application)
+        if material_error:
+            return material_error
 
         # 6. 动作一致性。
         if task.action != state["action"]:
@@ -346,6 +350,46 @@ class ApprovalNodes:
             )
 
         return ""
+
+
+    def _material_binding_check(self, state: dict, task: ApprovalTask, application: ApplicationState) -> str:
+        """同时兼容旧演示任务（只有版本）与正式材料绑定任务（ID+版本+指纹）。"""
+        material_bound = bool(
+            task.material_id
+            or task.material_fingerprint
+            or state.get("material_id")
+            or state.get("material_fingerprint")
+        )
+        if not material_bound:
+            if (
+                application.material_version is not None
+                and application.material_version != state["material_version"]
+            ):
+                return (
+                    f"材料版本已从 {state['material_version']} 变为 "
+                    f"{application.material_version}，审批时确认的内容已失效，"
+                    "请重新发起审批。"
+                )
+            if task.material_version != state["material_version"]:
+                return (
+                    f"任务的材料版本已从 {state['material_version']} 变为 "
+                    f"{task.material_version}，审批已过期。"
+                )
+            return ""
+
+        if task.material_id != state.get("material_id", ""):
+            return "任务的材料标识与审批时不一致，旧审批已失效。"
+        if task.material_fingerprint != state.get("material_fingerprint", ""):
+            return "任务的材料确认快照指纹与审批时不一致，旧审批已失效。"
+        if task.material_version != state["material_version"]:
+            return (
+                f"任务的材料版本已从 {state['material_version']} 变为 "
+                f"{task.material_version}，审批已过期。"
+            )
+        if self._stores.materials is None:
+            return "材料来源未注入，无法核对审批材料，旧审批已失效。"
+        material = self._stores.materials.get(task.material_id)
+        return material_binding_error(task, application, material)
 
 
 def _normalize_decision(raw) -> str:

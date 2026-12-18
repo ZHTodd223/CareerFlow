@@ -7,6 +7,10 @@
 ``career.workflows.memory_stores`` 显式导入，让"这是替身"在 import 语句上就看得见。
 """
 from career.workflows.approval import ApprovalWorkflow
+from career.workflows.application_approval import (
+    ApplicationApprovalService,
+    ApprovalTaskView,
+)
 from career.workflows.checkpoint import (
     DEFAULT_CHECKPOINT_PATH,
     DEMO_CHECKPOINT_PATH,
@@ -14,13 +18,18 @@ from career.workflows.checkpoint import (
     sqlite_checkpointer,
 )
 from career.workflows.errors import (
+    ApplicationApprovalRequiredError,
+    ApprovalTaskNotFoundError,
+    ApprovalTaskValidationError,
     WorkflowActionNotSupported,
+    WorkflowCheckpointAnomalyError,
     WorkflowError,
     WorkflowNotResumableError,
     WorkflowNotStartedError,
 )
 from career.workflows.graph import build_approval_graph
 from career.workflows.nodes import (
+    ApprovalMaterialSource,
     ApplicationStore,
     ApprovalNodes,
     ApprovalTaskSource,
@@ -32,6 +41,7 @@ from career.workflows.state import (
     ApprovalDecision,
     ApprovalRequest,
     ApprovalTask,
+    ApprovalTaskRecord,
     ApplicationState,
     RunStage,
     SimulatedReceipt,
@@ -42,11 +52,18 @@ from career.workflows.state import (
 __all__ = [
     "ApplicationState",
     "ApplicationStore",
+    "ApplicationApprovalRequiredError",
+    "ApplicationApprovalService",
     "ApprovalDecision",
+    "ApprovalMaterialSource",
     "ApprovalNodes",
     "ApprovalRequest",
     "ApprovalTask",
+    "ApprovalTaskNotFoundError",
+    "ApprovalTaskRecord",
     "ApprovalTaskSource",
+    "ApprovalTaskValidationError",
+    "ApprovalTaskView",
     "ApprovalWorkflow",
     "DEFAULT_CHECKPOINT_PATH",
     "DEMO_CHECKPOINT_PATH",
@@ -55,6 +72,7 @@ __all__ = [
     "SUBMIT_APPLICATION_ACTION",
     "SimulatedReceipt",
     "WorkflowActionNotSupported",
+    "WorkflowCheckpointAnomalyError",
     "WorkflowError",
     "WorkflowNotResumableError",
     "WorkflowNotStartedError",

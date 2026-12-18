@@ -24,6 +24,7 @@ from langgraph.types import Command
 from career.workflows.errors import (
     WorkflowNotResumableError,
     WorkflowNotStartedError,
+    WorkflowCheckpointAnomalyError,
 )
 from career.workflows.graph import build_approval_graph
 from career.workflows.nodes import ApprovalNodes, WorkflowStores
@@ -155,6 +156,8 @@ class ApprovalWorkflow:
         ``validate`` 的旧结论仍然有效。
         """
         existing = self.inspect(task_id)
+        if existing.checkpoint_error:
+            raise WorkflowCheckpointAnomalyError(existing.checkpoint_error)
         if existing.stage is RunStage.NOT_STARTED:
             raise WorkflowNotStartedError(
                 f"任务 {task_id} 尚未启动，没有可恢复的执行点。"
@@ -186,12 +189,13 @@ class ApprovalWorkflow:
         - **没有明确证据时不下"用户拒绝"的结论**。``pending_nodes`` 非空不代表
           "用户已批准"，也可能是在审批之前就中断了。
 
-        判定链：
+        判定链（L4-C 审查整改：业务回执优先于任何检查点形态）：
 
+        0. **已有业务回执** → 已执行（回执是业务事实）；检查点缺失/仍处旧等待态/
+           其它异常只写 ``checkpoint_error``，不把结论降级为未启动/等待审批。
         1. **有 ``interrupts``** → 等待审批。
-        2. **有回执** → 已执行。
-        3. **有 ``validation_error``** → 已失效。
-        4. **``next`` 停在 ``await_decision``** → 审批前中断，**回到等待审批**。
+        2. **有 ``validation_error``** → 已失效。
+        3. **``next`` 停在 ``await_decision``** → 审批前中断，**回到等待审批**。
            这种任务从没拿到过用户决定，不能当作已批准，也不能当作已拒绝 ——
            恢复它的正确方式是重新暂停，让用户确认。
         5. **``next`` 非空且状态里有 ``approved``** → 执行中断，可 ``resume()``。
@@ -202,11 +206,23 @@ class ApprovalWorkflow:
         config = self.thread_config(task_id)
         snapshot = self._graph.get_state(config)
         values = snapshot.values or {}
+        pending = tuple(snapshot.next or ())
+        receipt = self._stores.receipts.get(task_id)
+        if receipt is not None:
+            return WorkflowRun(
+                task_id=task_id,
+                stage=RunStage.FINISHED,
+                outcome=WorkflowOutcome.EXECUTED,
+                receipt=receipt,
+                pending_nodes=pending,
+                checkpoint_error=_receipt_checkpoint_error(
+                    values, pending, snapshot.interrupts
+                ),
+            )
 
         if not values:
             return WorkflowRun(task_id=task_id, stage=RunStage.NOT_STARTED)
 
-        pending = tuple(snapshot.next or ())
         decision = values.get("decision", "")
 
         if snapshot.interrupts:
@@ -216,16 +232,6 @@ class ApprovalWorkflow:
                 stage=RunStage.AWAITING_APPROVAL,
                 outcome=WorkflowOutcome.AWAITING_APPROVAL,
                 request=request,
-                pending_nodes=pending,
-            )
-
-        receipt = self._stores.receipts.get(task_id)
-        if receipt is not None:
-            return WorkflowRun(
-                task_id=task_id,
-                stage=RunStage.FINISHED,
-                outcome=WorkflowOutcome.EXECUTED,
-                receipt=receipt,
                 pending_nodes=pending,
             )
 
@@ -304,6 +310,45 @@ def _read_request(raw) -> ApprovalRequest:
     return ApprovalRequest(**raw)
 
 
+def _receipt_checkpoint_error(values: dict, pending: tuple[str, ...], interrupts) -> str:
+    """有业务回执时检查 LangGraph 检查点是否还能正常同步；无异常返回空串。"""
+    if not values:
+        return (
+            "SQLite 检查点缺失：未找到该任务的 LangGraph 状态。"
+            "MySQL 业务回执已提交并已执行，以业务回执为准；检查点无法同步。"
+        )
+    decision = values.get("decision", "")
+    if interrupts or _is_pre_approval(pending):
+        return (
+            "SQLite 检查点仍停留在旧的人工审批等待状态。"
+            "MySQL 业务回执已提交并已执行，以业务回执为准；"
+            "该检查点不能按正常待执行节点同步。"
+        )
+    if values.get("validation_error"):
+        return (
+            "SQLite 检查点记录了失效错误，但 MySQL 业务回执已提交并已执行；"
+            "以业务回执为准，检查点状态异常且无法同步。"
+        )
+    if pending:
+        if decision == ApprovalDecision.APPROVED.value:
+            return ""
+        return (
+            "SQLite 检查点仍有待执行节点，但没有已保存的批准决定。"
+            "MySQL 业务回执已提交并已执行，以业务回执为准；检查点状态异常，无法同步。"
+        )
+    if values.get("receipt"):
+        return ""
+    if decision == ApprovalDecision.REJECTED.value:
+        return (
+            "SQLite 检查点记录为已拒绝，但 MySQL 业务回执已提交并已执行；"
+            "以业务回执为准，检查点状态异常。"
+        )
+    return (
+        "SQLite 检查点已结束，但没有与业务回执一致的成功状态；"
+        "MySQL 业务回执已提交并已执行，以业务回执为准，检查点状态异常。"
+    )
+
+
 def _is_pre_approval(pending: tuple[str, ...]) -> bool:
     """待执行节点是否停在"还没拿到用户决定"的位置。
 
@@ -326,6 +371,8 @@ def _build_request(values: dict) -> ApprovalRequest | None:
         task_id=values["task_id"],
         application_id=values["application_id"],
         material_version=values["material_version"],
+        material_id=values.get("material_id", ""),
+        material_fingerprint=values.get("material_fingerprint", ""),
         action=values["action"],
         message=(
             "上一次在等待确认前中断，尚未收到你的决定。"
