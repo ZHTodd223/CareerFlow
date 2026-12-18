@@ -1,0 +1,670 @@
+"""A3 FastAPI 核心接口测试：路由正常路径、参数校验、异常映射与一次业务闭环。
+
+全部使用内存 Repository、合成简历/岗位与 Fake Model；不联网、不调用真实模型、
+不触达真实投递平台。真实 MySQL 已在 A2 验收，A3 的契约测试默认走内存装配。
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+from unittest import TestCase
+
+from fastapi.testclient import TestClient
+
+from career.agent_tools.session_state import ToolSessionStore
+from career.api.app import create_app
+from career.api.deps import ApiServices
+from career.api.services import FavoriteService
+from career.api.trusted_inputs import ToolSessionMaterialContextProvider
+from career.db import (
+    MemoryApplicationRepository,
+    MemoryDatabase,
+    MemoryFavoriteRepository,
+    MemoryMaterialRepository,
+    RepositoryUnavailableError,
+)
+from career.db.models import Application
+from career.db.service import ApplicationService, MaterialRecordService
+from career.jobs.models import Job, RecruitType
+from career.materials import MaterialService
+from career.materials.models import GeneratedMaterialBlock, MaterialGenerationOutput
+from career.schemas import ConfirmedResume, EvidenceFact, JobPreferences, ResumeProfile
+from pydantic import ValidationError
+
+NOW = datetime(2026, 12, 18, 5, 0, 0, tzinfo=timezone.utc)
+
+
+def make_job(source_job_id: str = "api-job-1", *, source: str = "job_radar") -> Job:
+    return Job(
+        source=source,
+        source_job_id=source_job_id,
+        title="后端开发实习生",
+        company="青禾合成制造有限公司",
+        cities=["杭州"],
+        recruit_types=[RecruitType.INTERN],
+        description="A3 合成测试岗位，不指向真实招聘信息。",
+        source_url="https://example.invalid/jobs/api-1",
+    )
+
+
+def make_resume() -> ConfirmedResume:
+    return ConfirmedResume(
+        profile=ResumeProfile(
+            name=EvidenceFact(value="林知夏", evidence="姓名：林知夏"),
+        ),
+        preferences=JobPreferences(),
+        confirmed_at=NOW,
+    )
+
+
+def job_payload(job: Job | None = None) -> dict:
+    return (job or make_job()).model_dump(mode="json")
+
+
+def resume_payload() -> dict:
+    return make_resume().model_dump(mode="json")
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.current = NOW
+
+    def __call__(self) -> datetime:
+        value = self.current
+        self.current = value + timedelta(seconds=1)
+        return value
+
+
+class FakeMaterialModel:
+    def __init__(self, *, text: str = "您好！\n\n感谢您阅读这份材料。", error: Exception | None = None):
+        self.calls = 0
+        self.text = text
+        self.error = error
+
+    def with_structured_output(self, schema):
+        return self
+
+    def invoke(self, messages):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return MaterialGenerationOutput(blocks=[GeneratedMaterialBlock(text=self.text)])
+
+
+def make_services(model=None) -> tuple[ApiServices, MemoryDatabase, object]:
+    database = MemoryDatabase()
+    app_repo = MemoryApplicationRepository(database)
+    clock = Clock()
+    fake_model = model if model is not None else FakeMaterialModel()
+    services = ApiServices(
+        applications=ApplicationService(app_repo, clock=clock),
+        materials=MaterialRecordService(
+            MemoryMaterialRepository(database),
+            app_repo,
+            material_service=MaterialService(model=fake_model),
+        ),
+        favorites=FavoriteService(MemoryFavoriteRepository(database), clock=clock),
+    )
+    return services, database, fake_model
+
+
+class ApiTestBase(TestCase):
+    def setUp(self) -> None:
+        self.services, self.database, self.model = make_services()
+        self.session_id = "a3-synthetic-session"
+        self.session_store = ToolSessionStore()
+        self.trusted_provider = ToolSessionMaterialContextProvider(self.session_store)
+        self.client = TestClient(
+            create_app(
+                services=self.services,
+                trusted_material_provider=self.trusted_provider,
+            )
+        )
+
+    def session_state(self, session_id: str | None = None):
+        return self.session_store.for_session(session_id or self.session_id)
+
+    def trust_resume(self, resume: ConfirmedResume | None = None) -> None:
+        self.session_state().confirmed_resume = resume if resume is not None else make_resume()
+
+    def trust_job(self, job: Job | None = None) -> None:
+        self.session_state().remember_jobs([job if job is not None else make_job()])
+
+    def trust_session(self, *, job: Job | None = None, resume: ConfirmedResume | None = None) -> None:
+        """把 A4/宿主应写入的可信简历与岗位同步到当前测试会话。"""
+        self.trust_resume(resume)
+        self.trust_job(job)
+
+    def create_application(self, source_job_id: str = "api-job-1") -> dict:
+        response = self.client.post(
+            "/api/applications",
+            json={
+                "job": job_payload(make_job(source_job_id)),
+                "note": "A3 合成备注",
+                "resume_confirmed_at": NOW.isoformat(),
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()
+
+    def material_payload(self, application_id: str, **overrides) -> dict:
+        # 客户端只提供 session_id/业务标识/类型/授权，不提供简历或岗位对象。
+        payload = {
+            "session_id": self.session_id,
+            "application_id": application_id,
+            "material_type": "cover_letter",
+            "consented": True,
+        }
+        payload.update(overrides)
+        return payload
+
+    def assert_error(self, response, status_code: int, code: str) -> dict:
+        self.assertEqual(response.status_code, status_code, response.text)
+        body = response.json()
+        self.assertEqual(body["detail"]["code"], code, body)
+        self.assertIsInstance(body["detail"]["message"], str)
+        self.assertTrue(body["detail"]["message"])
+        return body
+
+
+class ApiDocsAndHealthTests(ApiTestBase):
+    def test_health_docs_openapi_and_no_internal_material_field_leak(self):
+        health = self.client.get("/api/health")
+        self.assertEqual(health.status_code, 200)
+        self.assertEqual(health.json(), {"status": "ok"})
+
+        docs = self.client.get("/docs")
+        self.assertEqual(docs.status_code, 200)
+        self.assertIn("swagger-ui", docs.text.lower())
+        schema_response = self.client.get("/openapi.json")
+        self.assertEqual(schema_response.status_code, 200)
+        schema = schema_response.json()
+        self.assertEqual(schema["info"]["title"], "CareerFlow API")
+        expected = {
+            "/api/health": {"get"},
+            "/api/materials/generate": {"post"},
+            "/api/materials/{material_id}": {"get"},
+            "/api/materials/{material_id}/confirm": {"post"},
+            "/api/applications": {"get", "post"},
+            "/api/applications/{application_id}": {"get"},
+            "/api/applications/{application_id}/status": {"patch"},
+            "/api/favorites": {"get", "post"},
+            "/api/favorites/{identity}": {"delete"},
+        }
+        actual = {
+            path: {method for method in operations if method != "parameters"}
+            for path, operations in schema["paths"].items()
+        }
+        self.assertEqual(actual, expected)
+        schemas = schema["components"]["schemas"]
+        for name in (
+            "ApplicationCreateRequest",
+            "ApplicationResponse",
+            "MaterialGenerateRequest",
+            "MaterialConfirmRequest",
+            "MaterialResponse",
+            "FavoriteCreateRequest",
+            "JobFavoriteResponse",
+        ):
+            self.assertIn(name, schemas)
+        serialized = str(schema)
+        self.assertNotIn("unsupported_statements", serialized)
+        self.assertNotIn("MaterialRecord", schemas)
+        generate_props = schemas["MaterialGenerateRequest"]["properties"]
+        self.assertIn("session_id", generate_props)
+        self.assertIn("consented", generate_props)
+        self.assertNotIn("resume", generate_props)
+        self.assertNotIn("job", generate_props)
+        self.assertIn("acknowledged", schemas["MaterialConfirmRequest"]["properties"])
+
+
+class ApplicationApiTests(ApiTestBase):
+    def test_create_get_list_and_status_happy_path(self):
+        first = self.create_application("api-job-1")
+        second = self.create_application("api-job-2")
+        self.assertNotEqual(first["application_id"], second["application_id"])
+        self.assertEqual(first["status"], "draft")
+        self.assertEqual(first["source"], "manual")
+        self.assertEqual(first["job"]["source_job_id"], "api-job-1")
+        self.assertNotIn("user_id", first)
+
+        detail = self.client.get(f"/api/applications/{first['application_id']}")
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.json()["application_id"], first["application_id"])
+
+        listed = self.client.get("/api/applications")
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual({item["application_id"] for item in listed.json()}, {first["application_id"], second["application_id"]})
+        paged = self.client.get("/api/applications", params={"limit": 1, "offset": 1})
+        self.assertEqual(paged.status_code, 200)
+        self.assertEqual(len(paged.json()), 1)
+
+        submitted = self.client.patch(
+            f"/api/applications/{first['application_id']}/status",
+            json={"status": "submitted", "reason": "本地模拟提交"},
+        )
+        self.assertEqual(submitted.status_code, 200, submitted.text)
+        self.assertEqual(submitted.json()["status"], "submitted")
+        self.assertNotIn("user_id", submitted.json())
+        # 同状态幂等成功，不改变记录状态。
+        same = self.client.patch(
+            f"/api/applications/{first['application_id']}/status",
+            json={"status": "submitted", "reason": "重复请求"},
+        )
+        self.assertEqual(same.status_code, 200)
+        self.assertEqual(same.json()["updated_at"], submitted.json()["updated_at"])
+
+        filtered = self.client.get("/api/applications", params={"status": "submitted"})
+        self.assertEqual(filtered.status_code, 200)
+        self.assertEqual([item["application_id"] for item in filtered.json()], [first["application_id"]])
+        empty = self.client.get("/api/applications", params={"status": "offered"})
+        self.assertEqual(empty.status_code, 200)
+        self.assertEqual(empty.json(), [])
+
+    def test_application_business_errors_and_422_validation(self):
+        job = make_job("api-errors-job")
+        create_payload = {
+            "job": job_payload(job),
+            "note": "合成",
+            "resume_confirmed_at": NOW.isoformat(),
+        }
+        created = self.client.post("/api/applications", json=create_payload)
+        self.assertEqual(created.status_code, 201)
+        application_id = created.json()["application_id"]
+
+        duplicate = self.client.post("/api/applications", json=create_payload)
+        self.assert_error(duplicate, 409, "application_duplicate")
+        missing = self.client.get("/api/applications/missing")
+        self.assert_error(missing, 404, "application_not_found")
+        missing_patch = self.client.patch("/api/applications/missing/status", json={"status": "submitted"})
+        self.assert_error(missing_patch, 404, "application_not_found")
+
+        illegal = self.client.patch(
+            f"/api/applications/{application_id}/status", json={"status": "offered"}
+        )
+        self.assert_error(illegal, 400, "invalid_application_transition")
+        unchanged = self.client.get(f"/api/applications/{application_id}")
+        self.assertEqual(unchanged.json()["status"], "draft")
+
+        # POST /api/applications：不接受客户端完整投递记录或额外控制字段。
+        for bad in (
+            {"job": job_payload(job), "application_id": "forged-id"},
+            {"job": job_payload(job), "status": "offered"},
+            {"job": job_payload(job), "user_id": "other"},
+            {"note": "missing job"},
+            {"job": {**job_payload(job), "source": "InvalidSource"}},
+            {"job": job_payload(job), "resume_confirmed_at": "2026-12-18T05:00:00"},
+        ):
+            self.assertEqual(self.client.post("/api/applications", json=bad).status_code, 422, bad)
+        # 岗位字段在 HTTP 边界按 A2 JobSnapshot 约束校验：超长应 422，不能把 Pydantic ValidationError 漏成 500。
+        for field, value in (
+            ("source", "a" * 65),
+            ("source_job_id", "x" * 256),
+            ("title", "x" * 256),
+            ("company", "x" * 256),
+        ):
+            bad_job = {**job_payload(job), field: value}
+            response = self.client.post("/api/applications", json={"job": bad_job})
+            self.assertEqual(response.status_code, 422, (field, response.text))
+            self.assertNotEqual(response.status_code, 500)
+        # 上界本身允许（64/255），确保不是把合法输入误拒。
+        boundary_job = make_job("b" * 255, source="a" * 64)
+        boundary = self.client.post("/api/applications", json={"job": job_payload(boundary_job)})
+        self.assertEqual(boundary.status_code, 201, boundary.text)
+        # GET /api/applications 查询参数。
+        for params in ({"status": "unknown"}, {"limit": 0}, {"limit": 101}, {"offset": -1}):
+            self.assertEqual(self.client.get("/api/applications", params=params).status_code, 422, params)
+        # GET 详情与 PATCH 状态路径/请求体。
+        self.assertEqual(self.client.get("/api/applications/" + "x" * 37).status_code, 422)
+        for bad in (
+            {"status": "unknown"},
+            {"status": "submitted", "reason": "x" * 501},
+            {"status": "submitted", "status2": "offered"},
+            {"reason": "missing status"},
+        ):
+            self.assertEqual(
+                self.client.patch(f"/api/applications/{application_id}/status", json=bad).status_code,
+                422,
+                bad,
+            )
+        self.assertEqual(
+            self.client.patch("/api/applications/" + "x" * 37 + "/status", json={"status": "submitted"}).status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.patch(f"/api/applications/{application_id}/status").status_code,
+            422,
+        )
+
+
+class MaterialApiTests(ApiTestBase):
+    def generate(self, application_id: str, **overrides):
+        return self.client.post(
+            "/api/materials/generate",
+            json=self.material_payload(application_id, **overrides),
+        )
+
+    def test_generate_get_and_confirm_happy_path(self):
+        application = self.create_application()
+        self.trust_session()
+        generated = self.generate(application["application_id"])
+        self.assertEqual(generated.status_code, 201, generated.text)
+        body = generated.json()
+        self.assertEqual(body["application_id"], application["application_id"])
+        self.assertEqual(body["material_type"], "cover_letter")
+        self.assertEqual(body["revision"], 0)
+        self.assertIsNone(body["confirmed"])
+        self.assertEqual(body["draft"]["revision"], 0)
+        self.assertIn("unsupported_claims", body["draft"])
+        self.assertEqual(body["draft"]["unsupported_claims"], [])
+        self.assertNotIn("unsupported_statements", body)
+        self.assertNotIn("unsupported_statements", body["draft"])
+        self.assertEqual(self.model.calls, 1)
+        material_id = body["material_id"]
+
+        fetched = self.client.get(f"/api/materials/{material_id}")
+        self.assertEqual(fetched.status_code, 200)
+        self.assertEqual(fetched.json(), body)
+
+        confirmed = self.client.post(
+            f"/api/materials/{material_id}/confirm", json={"acknowledged": True}
+        )
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        confirmed_body = confirmed.json()
+        self.assertIsNotNone(confirmed_body["confirmed"])
+        self.assertEqual(confirmed_body["confirmed"]["content"], body["draft"]["content"])
+        self.assertEqual(confirmed_body["confirmed"]["job_identity"], "job_radar:api-job-1")
+        self.assertEqual(self.model.calls, 1)
+        reread = self.client.get(f"/api/materials/{material_id}")
+        self.assertEqual(reread.json()["confirmed"]["content"], body["draft"]["content"])
+
+    def test_material_consent_trust_unresolved_and_errors(self):
+        with self.subTest("no application"):
+            missing_app = self.generate("missing")
+            self.assert_error(missing_app, 404, "application_not_found")
+            self.assertEqual(self.model.calls, 0)
+        application = self.create_application()
+        application_id = application["application_id"]
+
+        # 可信会话上下文缺失（无、仅简历、仅岗位）都是受控 409，模型不被调用、不落库。
+        for missing_step in ("none", "resume_only", "job_only"):
+            if missing_step == "resume_only":
+                self.trust_resume()
+            elif missing_step == "job_only":
+                self.session_state().confirmed_resume = None
+                self.trust_job()
+            response = self.generate(application_id)
+            self.assert_error(response, 409, "trusted_material_context_missing")
+            self.assertEqual(self.model.calls, 0, missing_step)
+            self.assertEqual(self.database.materials, {}, missing_step)
+        # 别的会话中有可信数据也不能被当前 session_id 使用。
+        other_state = self.session_state("other-session")
+        other_state.confirmed_resume = make_resume()
+        other_state.remember_jobs([make_job()])
+        self.assert_error(self.generate(application_id), 409, "trusted_material_context_missing")
+
+        # 仅由服务端 provider 注入当前会话的可信对象；请求本身不能带 resume/job。
+        self.trust_session()
+        denied = self.generate(application_id, consented=False)
+        self.assert_error(denied, 403, "material_consent_required")
+        self.assertEqual(self.model.calls, 0)
+        self.assertEqual(self.database.materials, {})
+
+        # 省略、数字或字符串均不能冒充授权；客户端伪造完整对象/内部字段直接 422。
+        bad_payload = self.material_payload(application_id)
+        del bad_payload["consented"]
+        self.assertEqual(self.client.post("/api/materials/generate", json=bad_payload).status_code, 422)
+        for bad_consent in (1, "true", None):
+            self.assertEqual(
+                self.generate(application_id, consented=bad_consent).status_code, 422, bad_consent
+            )
+        for extra_key, extra_value in (
+            ("resume", resume_payload()),
+            ("job", job_payload()),
+            ("material_id", "forged-material"),
+            ("confirmed", {"content": "伪造快照"}),
+            ("unsupported_statements", []),
+        ):
+            self.assertEqual(
+                self.generate(application_id, **{extra_key: extra_value}).status_code, 422, extra_key
+            )
+        for bad_material_type in ("unknown", ""):
+            self.assertEqual(
+                self.generate(application_id, material_type=bad_material_type).status_code,
+                422,
+                bad_material_type,
+            )
+        self.assertEqual(self.generate("x" * 37).status_code, 422)
+        self.assertEqual(self.generate(application_id, session_id="").status_code, 422)
+        self.assertEqual(self.generate(application_id, session_id="x" * 201).status_code, 422)
+        self.assertEqual(self.generate(application_id, session_id="missing-session").status_code, 409)
+        self.assertEqual(self.model.calls, 0)
+
+        # 受信 provider 若给出无时区的伪确认简历，A1 的输入校验错误应映射 400，而非 500。
+        naive_resume = make_resume().model_copy(update={"confirmed_at": datetime(2026, 12, 18, 5, 0, 0)})
+        self.trust_resume(naive_resume)
+        self.assert_error(self.generate(application_id), 400, "material_input_invalid")
+        self.assertEqual(self.model.calls, 0)
+        self.assertEqual(self.database.materials, {})
+        self.trust_session()
+
+        # 缺记录与确认门的错误映射。
+        self.assert_error(self.client.get("/api/materials/missing"), 404, "material_not_found")
+        self.assert_error(
+            self.client.post("/api/materials/missing/confirm", json={"acknowledged": True}),
+            404,
+            "material_not_found",
+        )
+        generated = self.generate(application_id)
+        self.assertEqual(generated.status_code, 201, generated.text)
+        material_id = generated.json()["material_id"]
+        self.assertEqual(self.model.calls, 1)
+        for bad_body in ({"acknowledged": 1}, {"acknowledged": "true"}, {"acknowledged": None}, {"acknowledged": True, "confirmed": {}}):
+            self.assertEqual(
+                self.client.post(f"/api/materials/{material_id}/confirm", json=bad_body).status_code,
+                422,
+                bad_body,
+            )
+        self.assertEqual(self.client.post(f"/api/materials/{material_id}/confirm").status_code, 422)
+        denied_confirm = self.client.post(
+            f"/api/materials/{material_id}/confirm", json={"acknowledged": False}
+        )
+        self.assert_error(denied_confirm, 400, "material_confirmation_required")
+        self.assertIsNone(self.client.get(f"/api/materials/{material_id}").json()["confirmed"])
+        self.assertEqual(self.client.get("/api/materials/" + "x" * 37).status_code, 422)
+        self.assertEqual(self.client.post("/api/materials/" + "x" * 37 + "/confirm", json={"acknowledged": True}).status_code, 422)
+
+    def test_unresolved_claims_still_output_but_cannot_confirm(self):
+        self.services, self.database, self.model = make_services(
+            FakeMaterialModel(text="我叫王小明，今年24岁，精通量子计算。")
+        )
+        self.client = TestClient(
+            create_app(services=self.services, trusted_material_provider=self.trusted_provider)
+        )
+        application = self.create_application()
+        self.trust_session()
+        generated = self.generate(application["application_id"])
+        self.assertEqual(generated.status_code, 201, generated.text)
+        body = generated.json()
+        self.assertGreater(len(body["draft"]["unsupported_claims"]), 0)
+        self.assertEqual(body["draft"]["unsupported_claims"][0]["statement"], "我叫王小明，今年24岁，精通量子计算。")
+        material_id = body["material_id"]
+        blocked = self.client.post(
+            f"/api/materials/{material_id}/confirm", json={"acknowledged": True}
+        )
+        self.assert_error(blocked, 409, "material_unresolved_claims")
+        reread = self.client.get(f"/api/materials/{material_id}")
+        self.assertEqual(reread.status_code, 200)
+        self.assertIsNone(reread.json()["confirmed"])
+        self.assertGreater(len(reread.json()["draft"]["unsupported_claims"]), 0)
+
+    def test_model_failure_maps_to_502_without_partial_record(self):
+        self.services, self.database, self.model = make_services(
+            FakeMaterialModel(error=RuntimeError("synthetic model failure"))
+        )
+        self.client = TestClient(
+            create_app(services=self.services, trusted_material_provider=self.trusted_provider)
+        )
+        application = self.create_application()
+        self.trust_session()
+        response = self.generate(application["application_id"])
+        self.assert_error(response, 502, "material_generation_failed")
+        self.assertEqual(self.database.materials, {})
+
+
+class FavoriteApiTests(ApiTestBase):
+    def test_add_list_idempotent_delete_and_validation(self):
+        first = self.client.post("/api/favorites", json={"job": job_payload(make_job("Case-Job"))})
+        self.assertEqual(first.status_code, 201, first.text)
+        self.assertEqual(first.json()["job"]["source_job_id"], "Case-Job")
+        self.assertNotIn("user_id", first.json())
+        repeated = self.client.post("/api/favorites", json={"job": job_payload(make_job("Case-Job"))})
+        self.assertEqual(repeated.status_code, 201)
+        self.assertEqual(repeated.json()["created_at"], first.json()["created_at"])
+        second = self.client.post("/api/favorites", json={"job": job_payload(make_job("case-job"))})
+        self.assertEqual(second.status_code, 201)
+        self.assertNotEqual(second.json()["job"]["source_job_id"], first.json()["job"]["source_job_id"])
+        listed = self.client.get("/api/favorites")
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual([item["job"]["source_job_id"] for item in listed.json()], ["case-job", "Case-Job"])
+        limited = self.client.get("/api/favorites", params={"limit": 1})
+        self.assertEqual(len(limited.json()), 1)
+
+        removed = self.client.delete("/api/favorites/job_radar:Case-Job")
+        self.assertEqual(removed.status_code, 200, removed.text)
+        self.assertEqual(removed.json(), {"job_identity": "job_radar:Case-Job", "removed": True})
+        repeated_remove = self.client.delete("/api/favorites/job_radar:Case-Job")
+        self.assertEqual(repeated_remove.status_code, 200)
+        self.assertFalse(repeated_remove.json()["removed"])
+        remaining = self.client.get("/api/favorites")
+        self.assertEqual([item["job"]["source_job_id"] for item in remaining.json()], ["case-job"])
+
+        overlong_jobs = (
+            {**job_payload(make_job("long-source")), "source": "a" * 65},
+            {**job_payload(make_job("long-id")), "source_job_id": "x" * 256},
+            {**job_payload(make_job("long-title")), "title": "x" * 256},
+            {**job_payload(make_job("long-company")), "company": "x" * 256},
+        )
+        for bad_job in overlong_jobs:
+            self.assertEqual(self.client.post("/api/favorites", json={"job": bad_job}).status_code, 422, bad_job)
+        self.assertEqual(self.client.post("/api/favorites", json={"job": {} }).status_code, 422)
+        self.assertEqual(
+            self.client.post("/api/favorites", json={"job": job_payload(make_job()), "user_id": "forged"}).status_code,
+            422,
+        )
+        for params in ({"limit": 0}, {"limit": 101}):
+            self.assertEqual(self.client.get("/api/favorites", params=params).status_code, 422)
+        for bad_identity in (
+            "not-an-identity",
+            "Job_Radar:case",
+            "job_radar:",
+            "a" * 65 + ":x",
+            "job_radar:" + "x" * 256,
+        ):
+            self.assertEqual(self.client.delete("/api/favorites/" + bad_identity).status_code, 422, bad_identity)
+
+
+class ApiRepresentativeClosureTests(ApiTestBase):
+    def test_synthetic_business_closed_loop(self):
+        """代表性闭环：创建投递→生成材料→确认→提交→面试→收藏，全部通过 HTTP 接口。"""
+        job = make_job("closure-job")
+        created = self.client.post(
+            "/api/applications",
+            json={"job": job_payload(job), "note": "合成闭环", "resume_confirmed_at": NOW.isoformat()},
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        application_id = created.json()["application_id"]
+
+        self.trust_session(job=job)
+        generated = self.client.post(
+            "/api/materials/generate",
+            json=self.material_payload(application_id),
+        )
+        self.assertEqual(generated.status_code, 201, generated.text)
+        material_id = generated.json()["material_id"]
+        confirmed = self.client.post(
+            f"/api/materials/{material_id}/confirm", json={"acknowledged": True}
+        )
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertIsNotNone(confirmed.json()["confirmed"])
+
+        submitted = self.client.patch(
+            f"/api/applications/{application_id}/status", json={"status": "submitted"}
+        )
+        self.assertEqual(submitted.status_code, 200, submitted.text)
+        interviewed = self.client.patch(
+            f"/api/applications/{application_id}/status",
+            json={"status": "interviewing", "reason": "合成面试安排"},
+        )
+        self.assertEqual(interviewed.status_code, 200, interviewed.text)
+        self.assertEqual(interviewed.json()["status"], "interviewing")
+        self.assertEqual(interviewed.json()["source"], "manual")
+
+        favorite = self.client.post("/api/favorites", json={"job": job_payload(job)})
+        self.assertEqual(favorite.status_code, 201, favorite.text)
+        self.assertEqual(len(self.client.get("/api/favorites").json()), 1)
+        self.assertEqual(
+            self.client.get(f"/api/applications/{application_id}").json()["status"], "interviewing"
+        )
+        self.assertEqual(
+            self.client.get(f"/api/applications", params={"status": "interviewing"}).json()[0]["application_id"],
+            application_id,
+        )
+        self.assertIsNotNone(self.client.get(f"/api/materials/{material_id}").json()["confirmed"])
+        self.assertEqual(self.model.calls, 1)
+
+
+class ApiUnavailableMappingTests(TestCase):
+    def test_repository_unavailable_maps_to_503(self):
+        class UnavailableApplications:
+            def get(self, application_id, *, user_id="local"):
+                raise RepositoryUnavailableError("合成数据库不可用")
+
+        class UnavailableMaterials:
+            def get(self, material_id):
+                raise RepositoryUnavailableError("合成数据库不可用")
+
+        class UnavailableFavorites:
+            def list_by_user(self, *, user_id="local", limit=50):
+                raise RepositoryUnavailableError("合成数据库不可用")
+
+        services = ApiServices(
+            applications=UnavailableApplications(),
+            materials=UnavailableMaterials(),
+            favorites=UnavailableFavorites(),
+        )
+        client = TestClient(create_app(services=services))
+        for response in (
+            client.get("/api/applications/missing"),
+            client.get("/api/materials/missing"),
+            client.get("/api/favorites"),
+        ):
+            self.assertEqual(response.status_code, 503, response.text)
+            self.assertEqual(response.json()["detail"]["code"], "repository_unavailable")
+
+    def test_unhandled_model_validation_maps_to_422_not_500(self):
+        class ValidationFailingApplications:
+            def create(self, job, *, note="", resume_confirmed_at=None):
+                try:
+                    Application.model_validate({})
+                except ValidationError as exc:
+                    raise exc
+
+        class Unused:
+            pass
+
+        services = ApiServices(
+            applications=ValidationFailingApplications(),
+            materials=Unused(),
+            favorites=Unused(),
+        )
+        client = TestClient(create_app(services=services))
+        response = client.post("/api/applications", json={"job": job_payload(make_job())})
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "model_validation_failed")
+
+
+if __name__ == "__main__":
+    import unittest
+
+    unittest.main()
