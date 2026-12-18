@@ -1570,12 +1570,12 @@ class ScheduleService:
 
 ## 8. 契约六：Agent 工具调用结果
 
-**状态**：已实现（L3-A + L3-B1）。**归属**：负责人（`career/agent_tools/`）。
+**状态**：已实现（L3-A + L3-B1 + L3-B2）。**归属**：负责人（`career/agent_tools/`）。
 
 **L3-A 范围**：`search_jobs`、`match_jobs`、`explain_job_match` 三个求职工具。
 **L3-B1 增量**：`check_schedule_conflicts`、`find_free_slots` 两个只读日程工具（依赖 B3，已实现，见 §8.11）。
-`generate_material`（依赖 A1）、`list_applications`（依赖 A2）、`list_mail_events`（依赖 B2）**尚未实现**，
-等对应模块合并后按同一范式增量加入。
+**L3-B2 增量**：`generate_material` 材料草稿生成工具（依赖 A1，已实现，见 §8.12）。
+`list_applications`（依赖 A2）、`list_mail_events`（依赖 B2）**尚未实现**，等对应模块合并后按同一范式增量加入。
 
 ### 8.1 设计目标
 
@@ -1621,14 +1621,14 @@ class ToolResult(BaseModel):
 
 **纪律**：原因码用于测试断言与后续工作流分支；中文文案只给人看，**不得**用来做逻辑判断。
 
-### 8.3 工具清单（L3-A 已实现三个）
+### 8.3 工具清单
 
 | 工具名 | 依赖 | 状态 |
 |---|---|---|
 | `search_jobs` | `JobService` | **已实现** |
 | `match_jobs` | `MatchingService` | **已实现** |
 | `explain_job_match` | `MatchExplanationService` | **已实现** |
-| `generate_material` | `MaterialService`（A1） | 待实现，依赖 A1 |
+| `generate_material` | `MaterialService`（A1） | **已实现（L3-B2）**，只生成草稿 |
 | `list_applications` | `ApplicationRepository`（A2） | 待实现，依赖 A2 |
 | `check_schedule_conflicts` / `find_free_slots` | `ScheduleService`（B3） | **已实现（L3-B1）**，只读 |
 | `list_mail_events` | `MailEventService`（B2） | 待实现，依赖 B2 |
@@ -1810,6 +1810,7 @@ class ToolSessionStore:          # 按 session_id 分发
 ```
 search_jobs, match_jobs, explain_job_match,                 # 不依赖 Embedding
 check_schedule_conflicts, find_free_slots,                  # L3-B1 只读日程工具，不依赖 Embedding
+generate_material,                                          # L3-B2 材料草稿生成，不依赖 Embedding
 [rag_summarize, save_memory, recall_memory]                 # 仅 vectors_enabled 为真时追加
 ```
 
@@ -1878,6 +1879,42 @@ def make_find_free_slots_tool(service: ScheduleService | None = None, *, store=.
   如需避免旧内容再次外发，请新建对话。不引入历史清理机制。
 
 **边界**：只读；不实现创建、删除、移动日程，不接真实邮箱/模型，不新增依赖或数据库。
+
+### 8.12 L3-B2 材料草稿生成工具（已实现）
+
+**位置**：`career/agent_tools/material_tools.py`，工厂函数形式；Registry / `build_tools` / `ReactAgent` 负责注入。
+
+```python
+def make_generate_material_tool(service: MaterialService, *, store=...): ...
+def build_career_tools(..., material_service: MaterialService | None = None): ...
+```
+
+- **模型可见参数**：`identity: str`、`material_type: str`；`runtime` 由框架注入，不在 schema 中。
+  不接受 `resume` / `job` / `consented` / `evidence` / `session_id` / 授权状态等模型参数。
+- **`material_type`**：只支持 A1 已定义的 `resume_suggestion` / `cover_letter` / `greeting` /
+  `application_email` / `self_intro` / `interview_prep`；不新增材料类型。
+- **可信对象**：简历只取当前对话 `ToolSessionState.confirmed_resume`；岗位只取同一状态
+  `state.job(identity)`（来自 `search_jobs` 返回过的 identity）。
+- **独立材料授权**：`ToolSessionState.material_consent_for_external_model` 记录当前已确认画像的
+  `confirmed_at`，绑定当前对话与简历版本；与 `consent_for_external_model` / 日程授权互不复用。
+  重新确认简历后旧材料授权自动失效。未授权返回 `denied + consent_required`，不调用 `MaterialService`。
+  应用层通过 `grant_material_consent()` / `revoke_material_consent()` 写入；聊天侧边栏独立勾选，
+  撤销提示沿用简历授权：只阻止后续工具读取，已生成聊天历史/草稿仍可能作为模型上下文再次发送，不追溯清理。
+- **调用**：仅在用户明确提出生成材料需求时调用 `MaterialService.generate(resume, job, material_type, consented=True)`；
+  工具层不生成、修改、确认、重试或改写事实校验结果。`search_jobs` / `match_jobs` 不自动触发材料生成。
+- **草稿输出**：`data` 含 `job_identity`、`material_type`、`is_draft`、`stage`、`draft`（`content` / `revision` /
+  `resume_confirmed_at`）、`record_revision`、`facts`（已核验非占位事实）、`placeholder_hints`（占位提示）、
+  `unsupported_claims`（**完整、不隐藏**）、`unsupported_statements`、`has_unsupported_claims`、
+  `unsupported_claim_count`、`confirmed_material=None`、`confirmed_at=None`。
+- **约束**：本阶段只生成草稿，不调用 `MaterialService.confirm`，不提供确认/修改工具，不保存到 A2 仓储、
+  不发送邮件、不投递岗位；存在无依据断言时仍返回 `ok` 草稿内容，但摘要明确列出 `unsupported_claims`、
+  提示不能满足确认条件，要求用户逐条核对/修改，模型不得隐藏或改写事实校验结果。
+- **ToolStatus 映射**：生成草稿（含带 `unsupported_claims` 的草稿）→ `ok`；无已确认简历 → `unavailable + no_confirmed_resume`；
+  无会话上下文 → `unavailable + no_session_context`；岗位不存在 → `unavailable + job_not_found`；
+  MaterialService 输入错误 → `unavailable + material_input_invalid`；未授权/授权过期 → `denied + consent_required`；
+  参数非法 → `failed + invalid_argument`；生成/校验异常 → `failed + material_generation_failed`（其它服务异常 `service_error`）。
+- **系统提示与 UI**：`prompts/system.txt` 写明仅用户明确要求时调用、独立授权、只生成草稿、完整陈述
+  `unsupported_claims`/`placeholder_hints`、不得声称已确认/已发送/已投递；聊天页最小授权框由 `_sync_tool_context` 独立同步。
 
 ---
 

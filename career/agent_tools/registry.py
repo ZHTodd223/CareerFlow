@@ -19,6 +19,7 @@ from career.agent_tools.job_tools import (
     make_match_jobs_tool,
     make_search_jobs_tool,
 )
+from career.agent_tools.material_tools import make_generate_material_tool
 from career.agent_tools.schedule_tools import (
     make_check_schedule_conflicts_tool,
     make_find_free_slots_tool,
@@ -30,6 +31,7 @@ from career.agent_tools.session_state import (
 from career.jobs.service import JobService
 from career.matching.explanation_service import MatchExplanationService
 from career.matching.service import MatchingService
+from career.materials.service import MaterialService
 from career.schedule.service import ScheduleService
 
 
@@ -47,6 +49,7 @@ class CareerTools:
     matching_service: MatchingService
     explanation_service: MatchExplanationService
     schedule_service: ScheduleService | None = None
+    material_service: MaterialService | None = None
 
 
 def build_career_tools(
@@ -56,10 +59,12 @@ def build_career_tools(
     matching_service: MatchingService | None = None,
     explanation_service: MatchExplanationService | None = None,
     schedule_service: ScheduleService | None = None,
+    material_service: MaterialService | None = None,
 ) -> CareerTools:
-    """组装求职工具与两个只读日程工具。
+    """组装求职工具、日程只读工具与材料草稿生成工具。
 
-    所有依赖都可以注入；``JobService`` 等省略时按默认构造。
+    所有依赖都可以注入；``JobService`` / ``MatchingService`` / ``MatchExplanationService`` /
+    ``MaterialService`` 省略时按默认构造（``MaterialService`` 的模型调用是惰性的）。
     ``schedule_service`` **不会在省略时自动创建**：尚未接入当前用户实际使用的
     日程服务时保持 None，日程工具仍注册但调用返回 ``unavailable``，不会用空仓储
     冒充真实用户日程。
@@ -71,6 +76,9 @@ def build_career_tools(
         if explanation_service is not None
         else MatchExplanationService()
     )
+    material = (
+        material_service if material_service is not None else MaterialService()
+    )
 
     tools = (
         make_search_jobs_tool(jobs, store=session_store),
@@ -78,6 +86,7 @@ def build_career_tools(
         make_explain_job_match_tool(explanation, store=session_store),
         make_check_schedule_conflicts_tool(schedule_service, store=session_store),
         make_find_free_slots_tool(schedule_service, store=session_store),
+        make_generate_material_tool(material, store=session_store),
     )
     return CareerTools(
         tools=tools,
@@ -86,6 +95,7 @@ def build_career_tools(
         matching_service=matching,
         explanation_service=explanation,
         schedule_service=schedule_service,
+        material_service=material,
     )
 
 

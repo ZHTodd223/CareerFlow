@@ -763,9 +763,11 @@ class RegistrationTests(unittest.TestCase):
                 "explain_job_match",
                 "check_schedule_conflicts",
                 "find_free_slots",
+                "generate_material",
             ],
         )
         self.assertIsNone(tools.schedule_service)
+        self.assertIsNotNone(tools.material_service)
 
     def test_career_tools_work_without_embedding(self):
         """关闭 Embedding 后，三个求职工具仍然注册。"""
@@ -788,6 +790,7 @@ class RegistrationTests(unittest.TestCase):
                 "explain_job_match",
                 "check_schedule_conflicts",
                 "find_free_slots",
+                "generate_material",
             ],
         )
 
@@ -818,6 +821,7 @@ class RegistrationTests(unittest.TestCase):
                 "explain_job_match",
                 "check_schedule_conflicts",
                 "find_free_slots",
+                "generate_material",
                 "rag_summarize",
                 "save_memory",
                 "recall_memory",
