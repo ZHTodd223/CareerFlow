@@ -176,16 +176,28 @@ def _clear_query_results() -> None:
     st.session_state.pop(FREE_KEY, None)
 
 
+def get_schedule_repository() -> MemoryScheduleRepository:
+    """获取或初始化当前浏览器会话唯一共享的日程仓储（最小公共获取逻辑）。
+
+    所有应用层入口（B4 日程页、ReactAgent 注入的 ScheduleService、后续
+    SchedulePlanningWorkflow 的 schedules 参数）都通过这里取同一个
+    ``st.session_state[SCHEDULE_REPO_KEY]`` 实例；页面切换/聊天切换/普通重跑
+    不替换已有实例。仅当前浏览器会话内有效，进程重启或新会话不保留日程。
+    """
+    repository = st.session_state.get(SCHEDULE_REPO_KEY)
+    if not isinstance(repository, MemoryScheduleRepository):
+        repository = MemoryScheduleRepository()
+        st.session_state[SCHEDULE_REPO_KEY] = repository
+    return repository
+
+
 def render_schedule_page() -> None:
     """B4 日程页：增删改查、冲突检测、空闲查询，全部调用 B3 ScheduleService。"""
     st.header("日程")
     st.caption(
         "管理当前会话的日程，并查看确定性的时间冲突与空闲时段事实；"
         "不做优先级选择、动态重规划、自动改期或自动创建日程。时间按 Asia/Shanghai 输入。")
-    repository = st.session_state.get(SCHEDULE_REPO_KEY)
-    if not isinstance(repository, MemoryScheduleRepository):
-        repository = MemoryScheduleRepository()
-        st.session_state[SCHEDULE_REPO_KEY] = repository
+    repository = get_schedule_repository()
     service = ScheduleService(repository)
     version = st.session_state.get(CREATE_VERSION_KEY, 0)
     if not isinstance(version, int) or isinstance(version, bool) or version < 0:
