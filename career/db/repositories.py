@@ -1,0 +1,71 @@
+"""A2 Repository 抽象接口：返回值一律是领域模型，不暴露数据库行。"""
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from datetime import datetime
+
+from career.db.models import (
+    Application,
+    ApplicationStatus,
+    JobFavorite,
+    StoredMaterial,
+)
+from career.materials.models import MaterialRecord
+
+
+class ApplicationRepository(ABC):
+    @abstractmethod
+    def create(self, application: Application) -> Application: ...
+
+    @abstractmethod
+    def get(self, application_id: str, *, user_id: str = "local") -> Application | None: ...
+
+    @abstractmethod
+    def list_by_user(
+        self,
+        *,
+        user_id: str = "local",
+        status: ApplicationStatus | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[Application]: ...
+
+    @abstractmethod
+    def update_status(
+        self,
+        application_id: str,
+        to_status: ApplicationStatus,
+        *,
+        reason: str = "",
+        occurred_at: datetime,
+    ) -> Application:
+        """原子更新状态并写事件；非法转换抛 ApplicationTransitionError。"""
+
+    @abstractmethod
+    def find_by_job(self, job_identity: str, *, user_id: str = "local") -> Application | None: ...
+
+
+class MaterialRepository(ABC):
+    @abstractmethod
+    def save(self, material: MaterialRecord, *, application_id: str) -> StoredMaterial:
+        """新建工作区（普通 MaterialRecord）或更新已有 StoredMaterial。"""
+
+    @abstractmethod
+    def get(self, material_id: str) -> StoredMaterial | None: ...
+
+    @abstractmethod
+    def list_by_application(self, application_id: str) -> list[StoredMaterial]: ...
+
+
+class FavoriteRepository(ABC):
+    @abstractmethod
+    def add(self, favorite: JobFavorite) -> JobFavorite: ...
+
+    @abstractmethod
+    def remove(self, job_identity: str, *, user_id: str = "local") -> bool: ...
+
+    @abstractmethod
+    def list_by_user(self, *, user_id: str = "local", limit: int = 50) -> list[JobFavorite]: ...
+
+
+__all__ = ["ApplicationRepository", "MaterialRepository", "FavoriteRepository"]

@@ -1,7 +1,7 @@
-# A2 设计方案：业务数据持久化（待负责人确认）
+# A2 设计方案：业务数据持久化（已获负责人批准）
 
-> 状态：**仅设计，尚未开始 A2 编码**。基线：`main @ c5d81c2`（PR #15 合并后）；分支：`feat/a2-persistence`。
-> 已完成环境核对（本机 MySQL 8.0.44、基线测试）；新增依赖与表结构须负责人确认后再实施。
+> 状态：负责人已于 2026-12-18 批准本设计与实施范围。基线：`main @ c5d81c2`（PR #15 合并后）；分支：`feat/a2-persistence`。
+> 实施结果与测试记录见 `docs/A-A2.md`；本文件保留设计依据与已批准的补充条件。
 
 ## 1. 已核对的现状
 
@@ -84,22 +84,24 @@
 - 合法转换：在**同一数据库事务**中先 `SELECT ... FOR UPDATE` 锁行，再校验、更新 `status/updated_at`、插入唯一一条 `ApplicationStatusEvent`；任何一步失败整体回滚。
 - 内存实现用一把共享的 `RLock` 完成同样的“检查→更新→追加事件”，返回深拷贝；非法/缺失场景同样不改变现有数据。
 - 不实现并发重试、死锁自动重试、版本 CAS 或外部投递；这些属于后续联调/负责人 L4-C 的并发审批议题。
+- 材料记录暂不引入乐观锁/版本 CAS：`save` 对同一 `material_id` 的并发更新采用最后写入生效，且 `save` 不得修改已有记录的 `application_id`。该限制留待后续联调处理。
 
-## 6. MySQL 表结构（建议稿，待批准）
+## 6. MySQL 表结构（已获批准并实施）
 
-四张表，`InnoDB`、`utf8mb4`、`utf8mb4_0900_ai_ci`（本机 MySQL 8.0.44；若验收环境为 5.7 需另行确认改为 `utf8mb4_unicode_ci`）。与契约 5.6 相比只做以下必要调整，均请确认：
+四张表，`InnoDB`、`utf8mb4`、`utf8mb4_0900_ai_ci`（本机 MySQL 8.0.44；若验收环境为 5.7 需另行确认兼容排序规则）。与契约 5.6 相比做以下必要调整，均已于 2026-12-18 获批：
 
 1. `materials` 改为“一条记录为一个材料工作区”：不再要求 `confirmed_at NOT NULL`，改为保存完整 `record_json`、可空的确认快照在 JSON 内，另存 `status` 与 `version`。这样草稿/已确认状态可在服务端持久化，`confirm` 可按 `material_id` 重新验证；不丢 A1 的 `facts`、`unsupported_claims`、`unsupported_statements`。
 2. `materials` 去掉 `(application_id, material_type, version)` 唯一键：允许多次独立生成同类型材料（各自 `material_id`），每次编辑令 `version` 递增。
 3. 事件索引补为 `(application_id, occurred_at, event_id)`；所有枚举列加 `CHECK` 约束；`status` 等派生列必须与内容一致，读取时校验。
 4. 不增加 `resume_snapshots` / `job_refs` 表：岗位以内嵌 `job_snapshot_json` 为准；简历版本只存 `resume_confirmed_at`，简历正文不在 A2 范围。
+5. 负责人补充要求：`application_id`、`user_id`、`job_source`、`job_source_job_id`、`material_id` 等身份键列使用 `utf8mb4_0900_bin`（区分大小写且 NO PAD），使唯一键/主键与 Python 字符串精确比较一致，避免 MySQL 默认 `utf8mb4_0900_ai_ci` 将大小写不同的岗位标识误判为同一岗位。
 
 ```sql
 CREATE TABLE IF NOT EXISTS applications (
-    application_id     CHAR(36)     NOT NULL,
-    user_id            VARCHAR(64)  NOT NULL DEFAULT 'local',
-    job_source         VARCHAR(64)  NOT NULL,
-    job_source_job_id  VARCHAR(255) NOT NULL,
+    application_id     CHAR(36)     COLLATE utf8mb4_0900_bin NOT NULL,
+    user_id            VARCHAR(64)  COLLATE utf8mb4_0900_bin NOT NULL DEFAULT 'local',
+    job_source         VARCHAR(64)  COLLATE utf8mb4_0900_bin NOT NULL,
+    job_source_job_id  VARCHAR(255) COLLATE utf8mb4_0900_bin NOT NULL,
     job_title          VARCHAR(255) NOT NULL,
     job_company        VARCHAR(255) NOT NULL,
     job_snapshot_json  JSON         NOT NULL,
@@ -118,7 +120,7 @@ CREATE TABLE IF NOT EXISTS applications (
 
 CREATE TABLE IF NOT EXISTS application_status_events (
     event_id       BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    application_id CHAR(36)     NOT NULL,
+    application_id CHAR(36)     COLLATE utf8mb4_0900_bin NOT NULL,
     from_status    VARCHAR(32)  NULL,
     to_status      VARCHAR(32)  NOT NULL,
     reason         VARCHAR(500) NOT NULL DEFAULT '',
@@ -131,8 +133,8 @@ CREATE TABLE IF NOT EXISTS application_status_events (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS materials (
-    material_id    CHAR(36)     NOT NULL,
-    application_id CHAR(36)     NOT NULL,
+    material_id    CHAR(36)     COLLATE utf8mb4_0900_bin NOT NULL,
+    application_id CHAR(36)     COLLATE utf8mb4_0900_bin NOT NULL,
     material_type  VARCHAR(32)  NOT NULL,
     version        INT UNSIGNED NOT NULL,
     status         VARCHAR(16)  NOT NULL,
@@ -147,9 +149,9 @@ CREATE TABLE IF NOT EXISTS materials (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS job_favorites (
-    user_id           VARCHAR(64)  NOT NULL DEFAULT 'local',
-    job_source        VARCHAR(64)  NOT NULL,
-    job_source_job_id VARCHAR(255) NOT NULL,
+    user_id           VARCHAR(64)  COLLATE utf8mb4_0900_bin NOT NULL DEFAULT 'local',
+    job_source        VARCHAR(64)  COLLATE utf8mb4_0900_bin NOT NULL,
+    job_source_job_id VARCHAR(255) COLLATE utf8mb4_0900_bin NOT NULL,
     job_snapshot_json JSON         NOT NULL,
     created_at        DATETIME(6)  NOT NULL,
     PRIMARY KEY (user_id, job_source, job_source_job_id),
@@ -157,11 +159,11 @@ CREATE TABLE IF NOT EXISTS job_favorites (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 ```
 
-`event_to` 不加 `draft`：事件只在离开 `draft` 或后续转换时产生。`materials.status` 取值 `draft/confirmed`，由服务端记录 `confirmed is not None` 派生，读取时校验；`version` 等于 A1 `MaterialRecord.revision`。
+`chk_event_to` 不加 `draft`：事件只在离开 `draft` 或后续转换时产生。`materials.status` 取值 `draft/confirmed`，由服务端记录 `confirmed is not None` 派生，读取时校验；`version` 等于 A1 `MaterialRecord.revision`。实际执行脚本是 `career/db/schema.sql`。
 
 ## 7. 依赖与连接方案
 
-**申请新增运行时依赖：`pymysql>=1.1,<2`**（仅此一个，不引入 SQLAlchemy、迁移框架或连接池库；获准时请负责人更新/授权更新 `pyproject.toml` 与 `uv.lock`）。
+**新增运行时依赖：`pymysql>=1.1,<2`**（获批并由负责人授权更新 `pyproject.toml` 与 `uv.lock`；仅此一个，不引入 SQLAlchemy、迁移框架或连接池库）。
 
 - `career/db/session.py`：`MySQLConfig`（`CAREERFLOW_MYSQL_HOST/PORT/USER/PASSWORD/DATABASE`，密码不出现在 repr/日志）+ `MySQLDatabase` 上下文事务；每次操作开独立连接，`autocommit=False`，显式 commit/rollback，关闭连接；连接失败/断连映射 `RepositoryUnavailableError`，其他数据库错误映射 `RepositoryError`。
 - 所有 SQL 使用 `%s` 参数；不拼接用户值。表名/列名为固定常量。
@@ -176,7 +178,7 @@ CREATE TABLE IF NOT EXISTS job_favorites (
 - **供 L4-C 接入的稳定事实**：`application_id` 稳定且全局唯一；`Application.status` 与工作流 `DRAFT_STATUS = 'draft'` 取值一致；`StoredMaterial.material_id` 稳定，`revision` 在每次草稿修改后单调 +1（确认本身不改 revision），可作为未来审批记录里的材料版本；状态转换的行锁 + 同事务事件为后续并发审批提供真实事务基础。
 - **不擅自承诺直接替换**：负责人现有 `ApplicationStore.get` 返回的是 `ApplicationState(application_id, status, material_version)`，而 A2 契约的 `ApplicationRepository.get` 返回完整 `Application`，且契约的 `Application` 没有 `material_version` / `material_id` 绑定字段。A2 不复制这套 view、不修改 `career/workflows/**`；L4-C 如需接入，应在负责人一侧加薄适配器或更新协议，明确“当前关联的材料版本”取自哪个 `material_id`（多种材料类型时 A2 不会猜）。本轮只交付上述底层事实，不提前实现 L4-C，也不改演示 CLI。
 
-## 9. 实施与测试计划（获批后）
+## 9. 实施与测试计划
 
 新增：`career/db/{__init__,errors,models,repositories,memory_repository,mysql_repository,session,service}.py`、`career/db/schema.sql`；`tests/test_db.py`（内存/服务/状态机/信任边界）、`tests/test_db_mysql.py`（真实 MySQL，默认跳过）；`docs/A-A2.md`（完成报告）。不修改公共文件、其他成员模块、既有测试。
 
@@ -187,9 +189,10 @@ CREATE TABLE IF NOT EXISTS job_favorites (
 4. 真实 MySQL：`schema.sql` 从空库成功执行；核心 CRUD 与唯一键；合法/非法/幂等状态转换与事件行数；事务回滚；材料草稿/确认持久化、跨新连接读取；一次“创建投递 → 保存材料 → 提交 → 面试”的代表性验收。
 5. 全量回归不少于基线 785 项，无失败；MySQL 测试默认跳过不计入通过；最终报告实际运行数与真实库结果。
 
-## 10. 请负责人确认
+## 10. 审批记录（2026-12-18 已确认）
 
-1. 第 6 节四表结构（特别是 `materials` 的从“仅确认快照”调整为“含草稿/确认状态的工作区 JSON”方案及去掉旧唯一键）。
-2. 新增 `pymysql>=1.1,<2` 依赖，并更新（或授权我更新）`pyproject.toml` 与 `uv.lock`。
-3. 契约补充：`StoredMaterial` 及 `MaterialRepository.get`、返回类型 `StoredMaterial`；`MaterialRecordService` 作为 A3 唯一材料写入口；`ApplicationNotFoundError` / `MaterialNotFoundError`；`FavoriteRepository.add` 幂等；以及第 4.1 节长度约束。除这些外不改契约字段与语义。
-4. 第 8 节边界：本轮不接 L4-C、不修改 `career/workflows/**`，由其后续通过薄适配器接入。
+1. 第 6 节四表结构（含 `materials` 工作区 JSON 方案与去掉旧唯一键）已获批。
+2. 新增 `pymysql>=1.1,<2` 已获批，并授权本次更新 `pyproject.toml` 与 `uv.lock`。
+3. 契约补充已获批：`StoredMaterial`、`MaterialRepository.get` 与 `StoredMaterial` 返回类型、`MaterialRecordService`、`ApplicationNotFoundError` / `MaterialNotFoundError`、`FavoriteRepository.add` 幂等，以及第 4.1 节长度约束。
+4. 第 8 节边界已获批：本轮不接 L4-C、不修改 `career/workflows/**`。
+5. 负责人补充条件：身份键列区分大小写以对齐 Python；已有材料不得经 `save` 重绑到其他投递记录；材料并发更新暂不引入复杂机制，仅记录限制。均已在实现落实。
