@@ -31,3 +31,11 @@ class PlanningRecruiterReplyRejectedError(PlanningWorkflowError):
 
 class PlanningNotResumableError(PlanningWorkflowError):
     """对不是"执行中断"的任务调用 ``resume_execution``（没有可恢复的执行）。"""
+
+
+class PlanningCheckpointAnomalyError(PlanningWorkflowError):
+    """业务登记记录已存在但 SQLite 检查点缺失/仍为旧等待状态，无法正常同步。"""
+
+
+class PlanningReplyAlreadyConsumedError(PlanningRecruiterReplyRejectedError):
+    """同一邮件事件已有回复消费记录（含待恢复记录），不能重复用于其他任务/方案。"""

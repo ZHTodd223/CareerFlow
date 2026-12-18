@@ -35,9 +35,10 @@ CAREERFLOW_MYSQL_DATABASE=careerflow
 ```
 
 - 默认 `CAREERFLOW_STORAGE_BACKEND=memory`：同一 Streamlit 浏览器会话（页面切换/普通重跑）或同一 FastAPI 应用内共享；**不同进程/不同 Streamlit 会话不共享，重启即丢**。
-- `mysql`：Streamlit 与 FastAPI 使用同一配置（环境变量优先于 `config.py` 读取的项目 `.env`）和同一套 A2 MySQL Repository/表结构。首次部署须先创建数据库并手工执行 `career/db/schema.sql`，再执行一次 `career/db/approval_schema.sql`（L4-C 正式模拟投递审批新增的两张表；脚本可重复执行且不清空数据，不修改 A2 表；MySQL 8.0+）。应用启动与页面重跑不会执行 DDL，也不会清空已有数据。连接或查询失败会明确报错（FastAPI 映射 503 `repository_unavailable`），不会悄悄降级到内存数据。
+- `mysql`：Streamlit 与 FastAPI 使用同一配置（环境变量优先于 `config.py` 读取的项目 `.env`）和同一套 A2 MySQL Repository/表结构。首次部署须先创建数据库并手工依次执行 `career/db/schema.sql`、`career/db/approval_schema.sql`（L4-C 两张审批表）、`career/db/planning_schema.sql`（L5-C 日程/规划任务/回复消费/登记记录等表）；脚本可重复执行且不清空数据，不修改已有表；MySQL 8.0+）。应用启动与页面重跑不会执行 DDL，也不会清空已有数据。连接或查询失败会明确报错（FastAPI 映射 503 `repository_unavailable`），不会悄悄降级到内存数据。
 - MySQL 只共享投递/材料/收藏业务记录，**不共享 `ToolSessionStore` 的可信简历/岗位上下文**；独立 FastAPI 进程没有可信上下文时，材料生成仍明确返回 409 `trusted_material_context_missing`。密码不要提交到仓库，仅放在未提交的 `.env` 或环境变量中。
 - L4-C 起，投递页的 `draft → submitted` 改为正式模拟投递审批：必须选择该投递下已人工确认的材料并显式批准，批准后仅由本地事务把状态改为 `submitted` 并写入模拟回执；不访问真实招聘平台、不发送邮件。普通 FastAPI 状态入口不能直接完成 draft→submitted（409 `application_approval_required`），其他合法状态推进保持原行为。已有业务回执时以回执为准——即使 SQLite 检查点落后、缺失或仍停留在旧审批等待状态，也不会重新审批或重复提交；无法正常同步的检查点会明确显示异常。详见 [L4-C 阶段说明](docs/P3-03-L4-C.md)。
+- L5-C 起，`CAREERFLOW_STORAGE_BACKEND=mysql` 时日程页、Agent 日程工具与日程规划工作流统一使用同一个 `MySQLScheduleRepository`（保留 UTC 时刻与原始时区表示，失败不降级）；规划任务、来源邮件关联、已核对回复消费记录与最终登记记录持久化到 MySQL，正式规划工作流使用 `planning:{task_id}` 的 SQLite 检查点，可在重启后从规划页已有任务列表继续。回复事件唯一约束防止重复消费；最终登记在日程写锁事务内重新检查冲突并幂等写入；邮件直接登记与规划创建/来源绑定共用 `schedule_write_locks` 行锁互斥（事务内先锁再检查）。`memory` 模式仍可离线使用，仅当前会话有效。详见 [L5-C 阶段说明](docs/P5-L5C.md)。
 - 详细装配结构、边界与验收结果见 [I2 阶段说明](docs/I2.md)。
 
 ## 启用向量能力

@@ -326,6 +326,15 @@ class PlanningRun(BaseModel):
         default=False,
         description="当前日程仓储中是否确实存在本次登记创建的日程记录（不是仅凭检查点状态推断）",
     )
+    registration_recorded: bool = Field(
+        default=False,
+        description="MySQL/业务登记记录是否存在；已登记事实优先于旧检查点",
+    )
+    checkpoint_error: str = Field(
+        default="",
+        description=("业务登记记录已存在但 SQLite 检查点缺失或仍停留在旧等待/待执行状态时的异常说明；"
+                     "业务结论仍以登记记录为准，不伪造检查点可恢复"),
+    )
 
     @property
     def awaiting_user(self) -> bool:
@@ -345,3 +354,81 @@ class PlanningRun(BaseModel):
                 return candidate
         return None
 
+
+class ReplyConsumptionStatus(StrEnum):
+    """人工核对的回复消费记录状态。pending 可受控重试；applied 已推进；manual_review 需人工核对。"""
+
+    PENDING = "pending"
+    APPLIED = "applied"
+    MANUAL_REVIEW = "manual_review"
+
+
+class PlanningTaskLink(BaseModel):
+    """来源邮件事件与规划任务的结构化关联（不通过 note 文本匹配）。"""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    account_id: str = Field(min_length=1)
+    mailbox: str = Field(min_length=1)
+    event_id: str = Field(min_length=1)
+    source_message_id: str = ""
+    event_index: int = 0
+    event_type: str = ""
+
+
+class PlanningTaskRecord(BaseModel):
+    """持久化任务及来源关联的读取视图。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    task: PlanningTask
+    link: PlanningTaskLink | None = None
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+
+
+class PlanningReplyConsumption(BaseModel):
+    """已人工核对的回复消费记录；operation_id 稳定，event 唯一键由仓储保证。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    operation_id: str = Field(min_length=1)
+    content_fingerprint: str = Field(min_length=1)
+    task_id: str = Field(min_length=1)
+    plan_version: int = Field(ge=1)
+    communication_id: str = Field(min_length=1)
+    source_account_id: str = Field(min_length=1)
+    source_mailbox: str = Field(min_length=1)
+    source_event_id: str = Field(min_length=1)
+    source_message_id: str = ""
+    reply_type: RecruiterReplyType
+    proposed_time: TimeRange | None = None
+    status: ReplyConsumptionStatus = ReplyConsumptionStatus.PENDING
+    result_stage: str = ""
+    result_plan_version: int | None = None
+    result_waiting_type: str = ""
+    result_outcome: str = ""
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+
+    @property
+    def confirmation_token(self) -> str:
+        return self.operation_id
+
+    @property
+    def event_key(self) -> tuple[str, str, str]:
+        return (self.source_account_id, self.source_mailbox, self.source_event_id)
+
+
+class PlanningRegistration(BaseModel):
+    """最终规划登记记录：任务、方案版本、登记时段与稳定日程 ID。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    task_id: str = Field(min_length=1)
+    schedule_item_id: str = Field(min_length=1)
+    plan_version: int = Field(ge=1)
+    registration_source: str = Field(min_length=1)
+    slot: RegistrationSlot
+    registered_at: AwareDatetime
+    created_at: AwareDatetime

@@ -46,6 +46,7 @@ from career.workflows.planning_state import (
     ConfirmationDecision,
     PlanningOutcome,
     PlanningTask,
+    PlanningRegistration,
     RecruiterReply,
     RecruiterReplyRequest,
     RecruiterReplyType,
@@ -234,6 +235,7 @@ class SchedulePlanningNodes:
         decision_service: ConflictDecisionService | None = None,
         clock: Callable[[], datetime] | None = None,
         max_replans: int = 3,
+        registrations=None,
     ) -> None:
         if type(max_replans) is not int or max_replans < 0:
             raise ValueError("max_replans 必须是非负整数")
@@ -243,6 +245,7 @@ class SchedulePlanningNodes:
         self._decision_service = decision_service or ConflictDecisionService(clock=clock)
         self._clock = clock or _utc_now
         self._max_replans = max_replans
+        self._registrations = registrations
 
     # ---- 1. 分析：调用 L5-A，决定进入哪个等待或转人工 -------------------------
 
@@ -684,6 +687,11 @@ class SchedulePlanningNodes:
         发现新冲突时禁止登记并标记 ``needs_replan``，由上层重新规划或转人工。
         """
         task_id = state["task_id"]
+        # 业务登记记录优先：已登记后即使用户修改/删除日程或检查点落后，也不再写日程。
+        if self._registrations is not None:
+            registration = self._registrations.get_registration(task_id)
+            if registration is not None:
+                return self._registered_from_registration(registration)
         if (
             state.get("registration_decision") != ConfirmationDecision.APPROVED.value
             or state.get("approved_plan_version") != state.get("plan_version")
@@ -764,9 +772,42 @@ class SchedulePlanningNodes:
             updated_at=now,
         )
 
+        atomic = getattr(self._schedules, "register_planned_schedule", None)
+        if callable(atomic) and self._registrations is not None:
+            try:
+                status, saved, reason = atomic(
+                    task_id=task_id,
+                    plan_version=state["plan_version"],
+                    registration_source=source,
+                    slot=slot.model_dump(mode="json"),
+                    desired=desired,
+                    buffer_minutes=task.buffer_minutes,
+                )
+            except ScheduleError as error:
+                return self._manual_registration(f"日程登记校验失败：{error}")
+            if status in ("registered", "registered_existing"):
+                if saved is not None:
+                    return self._registered(saved)
+                registration = self._registrations.get_registration(task_id)
+                if registration is not None:
+                    return self._registered_from_registration(registration)
+                return self._manual_registration("已登记记录缺少对应日程，转人工处理。")
+            if status == "conflict":
+                return {
+                    "waiting_type": "",
+                    "outcome": "",
+                    "needs_replan": True,
+                    "registration_decision": "",
+                    "approved_plan_version": 0,
+                    "replan_reason": "登记前重新检查发现新冲突，禁止按旧方案登记，需要重新规划。",
+                    "manual_reasons": [],
+                }
+            return self._manual_registration(reason or "最终登记未能完成，转人工处理。")
+
         existing = self._schedules.get(item_id)
         if existing is not None:
             if _same_schedule_content(existing, desired):
+                self._record_registration(task_id, state["plan_version"], source, slot, existing)
                 return self._registered(existing)
             return self._manual_registration(
                 f"稳定日程 ID {item_id} 已存在且内容不一致，拒绝覆盖，转人工处理。"
@@ -801,7 +842,22 @@ class SchedulePlanningNodes:
             )
         except ScheduleError as error:
             return self._manual_registration(f"日程登记校验失败：{error}")
+        self._record_registration(task_id, state["plan_version"], source, slot, saved)
         return self._registered(saved)
+
+    def _record_registration(self, task_id: str, plan_version: int, source: str, slot: RegistrationSlot, item: ScheduleItem) -> None:
+        if self._registrations is None:
+            return
+        registration = PlanningRegistration(
+            task_id=task_id,
+            schedule_item_id=item.item_id,
+            plan_version=plan_version,
+            registration_source=source,
+            slot=slot,
+            registered_at=item.created_at,
+            created_at=item.created_at,
+        )
+        self._registrations.record_registration(registration)
 
     @staticmethod
     def _registered(item: ScheduleItem) -> dict:
@@ -816,6 +872,18 @@ class SchedulePlanningNodes:
         }
 
     @staticmethod
+    def _registered_from_registration(registration: PlanningRegistration) -> dict:
+        return {
+            "waiting_type": "",
+            "outcome": PlanningOutcome.REGISTERED.value,
+            "needs_replan": False,
+            "registered_item_id": registration.schedule_item_id,
+            "registered_at": registration.registered_at.isoformat(),
+            "invalid_reason": "",
+            "manual_reasons": [],
+        }
+
+    @staticmethod
     def _manual_registration(reason: str) -> dict:
         return {
             "waiting_type": "",
@@ -825,4 +893,3 @@ class SchedulePlanningNodes:
             "approved_plan_version": 0,
             "manual_reasons": [reason],
         }
-

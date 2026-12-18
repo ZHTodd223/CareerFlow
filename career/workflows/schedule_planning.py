@@ -30,6 +30,7 @@ from pydantic import ValidationError
 from career.planning import ConflictDecisionService, DecisionOutcome, TargetSchedule
 from career.schedule.repository import ScheduleRepository
 from career.workflows.planning_errors import (
+    PlanningCheckpointAnomalyError,
     PlanningNotResumableError,
     PlanningNotStartedError,
     PlanningRecruiterReplyRejectedError,
@@ -44,6 +45,7 @@ from career.workflows.planning_state import (
     CommunicationConfirmationRequest,
     ConfirmationDecision,
     PlanningOutcome,
+    PlanningRegistration,
     PlanningRun,
     PlanningStage,
     RecruiterReply,
@@ -106,6 +108,7 @@ def _note_for(
     *,
     schedule_written: bool = False,
     registration_source: str = "",
+    registration_recorded: bool = False,
 ) -> str:
     """给人看的一句话，不把待确认、模拟沟通或检查点记录说成已写入。"""
     if stage is PlanningStage.NOT_STARTED:
@@ -132,6 +135,11 @@ def _note_for(
     if outcome is PlanningOutcome.REGISTERED:
         if schedule_written:
             return "已完成登记：目标时段通过最终校验并写入日程。"
+        if registration_recorded:
+            return (
+                "已存在规划登记记录，但当前日程仓储中未找到该日程（可能已被用户主动修改或删除）；"
+                "不会因旧检查点重新创建或覆盖。"
+            )
         return (
             "检查点记录为已登记，但当前日程仓储中未找到该日程；"
             "检查点持久化不等于业务数据持久化。"
@@ -163,14 +171,17 @@ class SchedulePlanningWorkflow:
         checkpointer=None,
         clock=None,
         max_replans: int = 3,
+        registrations=None,
     ) -> None:
         self._schedules = schedules
+        self._registrations = registrations
         self._nodes = SchedulePlanningNodes(
             tasks,
             schedules,
             decision_service=decision_service,
             clock=clock,
             max_replans=max_replans,
+            registrations=registrations,
         )
         self._graph = build_schedule_planning_graph(
             self._nodes, checkpointer=checkpointer
@@ -308,6 +319,8 @@ class SchedulePlanningWorkflow:
         """
         self._require_task_id(task_id)
         run = self.inspect(task_id)
+        if run.checkpoint_error:
+            raise PlanningCheckpointAnomalyError(run.checkpoint_error)
         if run.stage is PlanningStage.NOT_STARTED:
             raise PlanningNotStartedError(
                 f"任务 {task_id} 尚未启动，没有可恢复的执行中断。"
@@ -325,10 +338,67 @@ class SchedulePlanningWorkflow:
         """读取当前进度，不推进图；区分 interrupt 等待、执行中断与终态。"""
         snapshot = self._graph.get_state(self.thread_config(task_id))
         values = snapshot.values or {}
+        pending = tuple(snapshot.next or ())
+        registration = (
+            self._registrations.get_registration(task_id)
+            if self._registrations is not None
+            else None
+        )
+        if registration is not None:
+            checkpoint_error = _registration_checkpoint_error(
+                values, pending, snapshot.interrupts, registration
+            )
+            schedule_written = self._schedules.get(registration.schedule_item_id) is not None
+            raw_decision_outcome = values.get("decision_outcome", "")
+            raw_target = values.get("target")
+            raw_accepted = values.get("recruiter_accepted_slot")
+            raw_simulated = values.get("simulated_communication")
+            return PlanningRun(
+                task_id=task_id,
+                stage=PlanningStage.FINISHED,
+                plan_version=registration.plan_version,
+                replan_count=int(values.get("replan_count", 0)),
+                decision_outcome=(
+                    DecisionOutcome(raw_decision_outcome) if raw_decision_outcome else None
+                ),
+                target=TargetSchedule.model_validate(raw_target) if raw_target else None,
+                waiting_type=None,
+                outcome=PlanningOutcome.REGISTERED,
+                request=None,
+                candidates=[CandidateOption.model_validate(raw) for raw in values.get("candidates", [])],
+                conflict_details=list(values.get("conflict_details", [])),
+                manual_reasons=list(values.get("manual_reasons", [])),
+                selected_candidate_id=values.get("selected_candidate_id") or None,
+                recruiter_accepted_slot=(
+                    RegistrationSlot.model_validate(raw_accepted) if raw_accepted else None
+                ),
+                registration_slot=registration.slot,
+                registration_source=registration.registration_source,
+                simulated_communication=(
+                    SimulatedRescheduleCommunication.model_validate(raw_simulated)
+                    if raw_simulated
+                    else None
+                ),
+                registered_item_id=registration.schedule_item_id,
+                registered_at=registration.registered_at,
+                pending_nodes=pending,
+                invalid_reason="",
+                note=_note_for(
+                    PlanningStage.FINISHED,
+                    PlanningOutcome.REGISTERED,
+                    None,
+                    "",
+                    schedule_written=schedule_written,
+                    registration_source=registration.registration_source,
+                    registration_recorded=True,
+                ),
+                schedule_written=schedule_written,
+                registration_recorded=True,
+                checkpoint_error=checkpoint_error,
+            )
         if not values:
             return PlanningRun(task_id=task_id, stage=PlanningStage.NOT_STARTED)
 
-        pending = tuple(snapshot.next or ())
         request = None
         if snapshot.interrupts:
             request = _request_from_payload(snapshot.interrupts[0].value)
@@ -410,6 +480,7 @@ class SchedulePlanningWorkflow:
                 registration_source=registration_source,
             ),
             schedule_written=schedule_written,
+            registration_recorded=False,
         )
 
     # ---- 内部 ----------------------------------------------------------
@@ -454,3 +525,25 @@ class SchedulePlanningWorkflow:
         if type(plan_version) is not int or plan_version < 1:
             raise PlanningWorkflowError("plan_version 必须是正整数")
 
+
+def _registration_checkpoint_error(values: dict, pending: tuple[str, ...], interrupts, registration: PlanningRegistration) -> str:
+    """登记记录已存在时判断 SQLite 检查点能否正常同步；无异常返回空串。"""
+    if not values:
+        return (
+            "SQLite 检查点缺失：未找到该任务的 LangGraph 状态。"
+            "规划登记记录已存在，以业务登记记录为准；检查点无法同步。"
+        )
+    if interrupts or pending or values.get("waiting_type"):
+        return (
+            "SQLite 检查点仍停留在旧等待/待执行状态。"
+            "规划登记记录已存在，以业务登记记录为准；不会重新开启审批或重复写入日程。"
+        )
+    if (
+        values.get("outcome") != PlanningOutcome.REGISTERED.value
+        or values.get("registered_item_id") != registration.schedule_item_id
+    ):
+        return (
+            "SQLite 检查点未反映已登记记录（缺少一致的 registered 结果）。"
+            "规划登记记录已存在，以业务登记记录为准；检查点异常，无法同步。"
+        )
+    return ""

@@ -31,6 +31,7 @@ from career.mail_recognition_service import (
 from career.mail.settings import MailSettings
 from career.planning_page import (
     PLANNING_SELECTED_EVENT_KEY,
+    get_direct_schedule_source_for_event,
     get_planning_run_for_event,
     planning_page,
 )
@@ -119,7 +120,7 @@ def _event_field_display(event: JobMailEvent, field: str) -> str:
     return value or "未确定"
 
 
-def _build_schedule_draft(event: JobMailEvent, message: MailMessage) -> dict[str, str]:
+def _build_schedule_draft(event: JobMailEvent, message: MailMessage) -> dict[str, object]:
     """把事件字段转成日程页表单草稿；只写会话草稿，不创建或修改日程。"""
     kind = ScheduleKind.OTHER
     if event.event_type is MailEventType.INTERVIEW:
@@ -156,15 +157,35 @@ def _build_schedule_draft(event: JobMailEvent, message: MailMessage) -> dict[str
         "end": "",
         "location": event.location[:200],
         "note": "".join(note_parts)[:1000],
+        "source_mail_event": {
+            "account_id": event.mailbox.account_id,
+            "mailbox": event.mailbox.mailbox,
+            "event_id": event.event_id,
+            "source_message_id": event.source_message_id,
+        },
     }
 
 
 def _render_event_detail(event: JobMailEvent, message: MailMessage) -> None:
     status_label = EVENT_STATUS_LABELS[event.status]
-    planning_run = get_planning_run_for_event(event)
+    planning_error = None
+    direct_source = None
+    try:
+        planning_run = get_planning_run_for_event(event)
+    except Exception as exc:
+        planning_run = None
+        planning_error = str(exc)
+    if planning_error is None:
+        try:
+            direct_source = get_direct_schedule_source_for_event(event)
+        except Exception as exc:
+            planning_error = str(exc)
     planning_registered = (
         planning_run is not None and planning_run.outcome is PlanningOutcome.REGISTERED
     )
+    planning_exists = planning_run is not None
+    if planning_error:
+        st.error(f"无法读取该事件的规划/直接登记状态：{planning_error}")
     st.badge(status_label, color=EVENT_STATUS_COLORS.get(event.status, "gray"))
     st.caption(
         f"事件序号：{event.event_index} ｜ 事件 ID：{md(event.event_id)} ｜ "
@@ -217,13 +238,18 @@ def _render_event_detail(event: JobMailEvent, message: MailMessage) -> None:
         else:
             st.info(
                 f"该事件已有关联的日程规划任务（{planning_run.task_id}，方案版本 "
-                f"{planning_run.plan_version}）；再次进入不会重复创建任务。直接填入日程草稿"
-                "仍可能与该规划结果重复，请先核对规划任务状态。"
+                f"{planning_run.plan_version}）；再次进入不会重复创建任务。"
+                "该事件已进入规划，直接填入日程草稿已互斥禁用；请继续规划任务或人工处理。"
             )
+    elif direct_source is not None:
+        st.info(
+            f"该邮件事件已直接登记日程（日程 {direct_source.item_id}）；为避免重复登记，"
+            "已禁用直接填入草稿和进入日程规划。请到“日程”页管理已有日程。"
+        )
     if st.button(
         "填入日程草稿（需在日程页确认保存）",
         key=f"mail_event_draft_{event.event_id}",
-        disabled=planning_registered,
+        disabled=planning_exists or direct_source is not None or bool(planning_error),
     ):
         st.session_state[SCHEDULE_DRAFT_KEY] = _build_schedule_draft(event, message)
         st.info(
@@ -234,6 +260,7 @@ def _render_event_detail(event: JobMailEvent, message: MailMessage) -> None:
         if st.button(
             "进入日程规划（核对并创建规划任务）",
             key=f"mail_event_plan_{event.event_id}",
+            disabled=direct_source is not None or bool(planning_error),
         ):
             st.session_state[PLANNING_SELECTED_EVENT_KEY] = event.model_dump(mode="json")
             st.switch_page(planning_page())

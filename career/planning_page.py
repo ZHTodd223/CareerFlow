@@ -26,8 +26,12 @@ from career.mail.event_repository import SqliteMailEventRepository
 from career.mail.models import MailboxKey
 from career.mail.settings import MailSettings
 from career.planning import ConflictDecisionService, TargetSchedule
+from career.db.errors import RepositoryError
+from career.db.planning_repository import PlanningStore, build_planning_store
+from career.schedule.mail_models import ScheduleMailSource
 from career.schedule.models import ScheduleKind, TimeRange
 from career.schedule_page import get_schedule_repository
+from career.workflows.checkpoint import DEFAULT_CHECKPOINT_PATH, memory_checkpointer
 from career.workflows.planning_errors import (
     PlanningRecruiterReplyRejectedError,
     PlanningWaitingTypeMismatchError,
@@ -36,15 +40,19 @@ from career.workflows.planning_errors import (
 from career.workflows.planning_state import (
     ConfirmationDecision,
     PlanningOutcome,
+    PlanningReplyConsumption,
     PlanningRun,
     PlanningStage,
     PlanningTask,
+    PlanningTaskLink,
     RecruiterReply,
     RecruiterReplyType,
     RegistrationConfirmationRequest,
+    ReplyConsumptionStatus,
     WaitingType,
 )
-from career.workflows.planning_stores import MemoryPlanningTaskSource
+from career.workflows.planning_ids import planning_task_id_for_event as _planning_task_id_for_event
+from career.workflows.planning_service import PlanningWorkflowService, recover_confirmed_reply_with
 from career.workflows.schedule_planning import SchedulePlanningWorkflow
 
 BEIJING = ZoneInfo("Asia/Shanghai")
@@ -55,6 +63,8 @@ PLANNING_SELECTED_EVENT_KEY = "l5b3_planning_selected_event"
 PLANNING_RUNTIME_KEY = "l5b3_planning_runtime"
 PLANNING_TASK_LINKS_KEY = "l5b3_planning_task_links"
 PLANNING_REPLY_LINKS_KEY = "l5b3_planning_reply_links"
+PLANNING_STORE_KEY = "l5c_planning_store"
+PLANNING_CHECKPOINT_PATH = DEFAULT_CHECKPOINT_PATH
 
 EVENT_TYPE_LABELS = {
     MailEventType.INTERVIEW: "面试邀请",
@@ -81,9 +91,7 @@ def planning_task_id_for_event(event: JobMailEvent) -> str:
     """确定性任务 ID：包含邮箱范围（账户/文件夹）与来源事件 ID，用于防重复创建。"""
     if not isinstance(event, JobMailEvent):
         raise TypeError("event 必须是 JobMailEvent")
-    return (
-        f"mailplan:{event.mailbox.account_id}:{event.mailbox.mailbox}:{event.event_id}"
-    )
+    return _planning_task_id_for_event(event)
 
 
 def planning_page():
@@ -94,20 +102,28 @@ def planning_page():
 
 
 def _runtime():
-    """会话内稳定的任务表 + 工作流；它们必须与 I1 共享仓储是同一个实例。"""
+    """会话内稳定的业务仓储 + 工作流门面；memory 用内存检查点，mysql 用 SQLite。"""
     repository = get_schedule_repository()
+    store = get_planning_store()
     runtime = st.session_state.get(PLANNING_RUNTIME_KEY)
     if (
         isinstance(runtime, dict)
-        and isinstance(runtime.get("source"), MemoryPlanningTaskSource)
-        and isinstance(runtime.get("workflow"), SchedulePlanningWorkflow)
+        and runtime.get("source") is store
+        and "workflow" in runtime
         and runtime.get("repository") is repository
     ):
         return runtime
-    source = MemoryPlanningTaskSource()
-    workflow = SchedulePlanningWorkflow(source, repository)
+    if store.backend == "mysql":
+        workflow = PlanningWorkflowService(
+            store, repository, checkpoint_path=PLANNING_CHECKPOINT_PATH
+        )
+    else:
+        workflow = SchedulePlanningWorkflow(
+            store, repository, checkpointer=memory_checkpointer(), registrations=store
+        )
     runtime = {
-        "source": source,
+        "source": store,
+        "store": store,
         "workflow": workflow,
         "repository": repository,
     }
@@ -115,56 +131,79 @@ def _runtime():
     return runtime
 
 
-def get_planning_task_source() -> MemoryPlanningTaskSource:
+def get_planning_store() -> PlanningStore:
+    """当前会话唯一共享的规划业务仓储；memory/mysql 按 I2 配置装配，失败不降级。"""
+    store = st.session_state.get(PLANNING_STORE_KEY)
+    if isinstance(store, PlanningStore):
+        return store
+    store = build_planning_store()
+    st.session_state[PLANNING_STORE_KEY] = store
+    return store
+
+
+def get_planning_task_source() -> PlanningStore:
     return _runtime()["source"]
 
 
-def get_planning_workflow() -> SchedulePlanningWorkflow:
+def get_planning_workflow() -> SchedulePlanningWorkflow | PlanningWorkflowService:
     return _runtime()["workflow"]
 
 
 def get_planning_run_for_event(event: JobMailEvent) -> PlanningRun | None:
-    """只读查看某邮件事件已有关联任务进度；不会为未创建任务初始化 runtime。"""
-    runtime = st.session_state.get(PLANNING_RUNTIME_KEY)
-    if not isinstance(runtime, dict):
-        return None
-    source = runtime.get("source")
-    workflow = runtime.get("workflow")
-    if not isinstance(source, MemoryPlanningTaskSource) or not isinstance(
-        workflow, SchedulePlanningWorkflow
-    ):
-        return None
+    """只读查看某邮件事件已有关联任务进度（重启后从持久化任务表查找）。"""
     task_id = planning_task_id_for_event(event)
-    if source.get_task(task_id) is None:
+    store = get_planning_store()
+    if store.get_task(task_id) is None:
         return None
-    return workflow.inspect(task_id)
+    return get_planning_workflow().inspect(task_id)
+
+
+def get_direct_schedule_source_for_event(event: JobMailEvent) -> ScheduleMailSource | None:
+    """查询该邮件事件是否已有直接登记的日程来源关联（不通过 note 文本）。"""
+    return get_planning_store().get_direct_schedule_source(
+        event.mailbox.account_id, event.mailbox.mailbox, event.event_id
+    )
 
 
 def _task_link(task_id: str) -> dict | None:
     links = st.session_state.get(PLANNING_TASK_LINKS_KEY)
-    if not isinstance(links, dict):
+    if isinstance(links, dict):
+        link = links.get(task_id)
+        if isinstance(link, dict):
+            return dict(link)
+    stored = get_planning_store().get_task_link(task_id)
+    if stored is None:
         return None
-    link = links.get(task_id)
-    return dict(link) if isinstance(link, dict) else None
+    return _task_link_dict(task_id, stored)
+
+
+def _task_link_dict(task_id: str, link: PlanningTaskLink) -> dict:
+    return {
+        "task_id": task_id,
+        "account_id": link.account_id,
+        "mailbox": link.mailbox,
+        "event_id": link.event_id,
+        "source_message_id": link.source_message_id,
+        "event_index": link.event_index,
+        "event_type": link.event_type,
+    }
 
 
 def _ensure_task_link(event: JobMailEvent, task_id: str) -> None:
+    link = PlanningTaskLink(
+        account_id=event.mailbox.account_id,
+        mailbox=event.mailbox.mailbox,
+        event_id=event.event_id,
+        source_message_id=event.source_message_id,
+        event_index=event.event_index,
+        event_type=event.event_type.value,
+    )
+    get_planning_store().set_task_link(task_id, link)
     links = st.session_state.get(PLANNING_TASK_LINKS_KEY)
     if not isinstance(links, dict):
         links = {}
         st.session_state[PLANNING_TASK_LINKS_KEY] = links
-    links.setdefault(
-        task_id,
-        {
-            "task_id": task_id,
-            "account_id": event.mailbox.account_id,
-            "mailbox": event.mailbox.mailbox,
-            "event_id": event.event_id,
-            "source_message_id": event.source_message_id,
-            "event_index": event.event_index,
-            "event_type": event.event_type.value,
-        },
-    )
+    links.setdefault(task_id, _task_link_dict(task_id, link))
 
 
 def create_planning_task_from_event(
@@ -204,6 +243,12 @@ def create_planning_task_from_event(
             workflow.start(task_id)
         return task_id
 
+    if source.get_direct_schedule_source(
+        event.mailbox.account_id, event.mailbox.mailbox, event.event_id
+    ) is not None:
+        raise ValueError("该邮件事件已直接登记日程，不能同时进入规划；请人工处理")
+    if source.get_registration(task_id) is not None:
+        raise ValueError("该邮件事件已有规划登记记录，不能重新创建规划任务")
     task = PlanningTask(
         task_id=task_id,
         target=TargetSchedule(
@@ -214,7 +259,14 @@ def create_planning_task_from_event(
         candidate_windows=list(candidate_windows),
         buffer_minutes=buffer_minutes,
     )
-    source.add(task)
+    source.add_task(task, link=PlanningTaskLink(
+        account_id=event.mailbox.account_id,
+        mailbox=event.mailbox.mailbox,
+        event_id=event.event_id,
+        source_message_id=event.source_message_id,
+        event_index=event.event_index,
+        event_type=event.event_type.value,
+    ))
     _ensure_task_link(event, task_id)
     workflow.start(task_id)
     return task_id
@@ -269,19 +321,20 @@ def _reply_event_key(event: JobMailEvent) -> tuple[str, str, str]:
 
 
 def _consumed_reply_event_keys() -> set[tuple[str, str, str]]:
-    """已被成功关联为回复的邮件事件 key（仅当前浏览器会话内，PLANNING_REPLY_LINKS_KEY）。"""
+    """已被成功关联/消费的回复事件 key（持久化记录 + 旧会话审计镜像）。"""
     links = st.session_state.get(PLANNING_REPLY_LINKS_KEY)
-    if not isinstance(links, list):
-        return set()
     consumed: set[tuple[str, str, str]] = set()
-    for link in links:
-        if not isinstance(link, dict):
-            continue
-        account_id = link.get("mail_account_id")
-        mailbox = link.get("mailbox")
-        event_id = link.get("event_id")
-        if all(isinstance(value, str) and value for value in (account_id, mailbox, event_id)):
-            consumed.add((account_id, mailbox, event_id))
+    if isinstance(links, list):
+        for link in links:
+            if not isinstance(link, dict):
+                continue
+            account_id = link.get("mail_account_id")
+            mailbox = link.get("mailbox")
+            event_id = link.get("event_id")
+            if all(isinstance(value, str) and value for value in (account_id, mailbox, event_id)):
+                consumed.add((account_id, mailbox, event_id))
+    for record in get_planning_store().list_replies(limit=1000):
+        consumed.add(record.event_key)
     return consumed
 
 
@@ -391,6 +444,26 @@ def submit_recruiter_reply_from_event(
             "人工确认未绑定当前任务/方案版本/沟通记录与实际回复内容（事件、回复类型、新时段），"
             "旧确认已失效；请重新核对并确认。"
         )
+    now = datetime.now(timezone.utc)
+    store = get_planning_store()
+    consumption = PlanningReplyConsumption(
+        operation_id=confirmation_token,
+        content_fingerprint=confirmation_token,
+        task_id=task_id,
+        plan_version=plan_version,
+        communication_id=communication_id,
+        source_account_id=event.mailbox.account_id,
+        source_mailbox=event.mailbox.mailbox,
+        source_event_id=event.event_id,
+        source_message_id=event.source_message_id,
+        reply_type=reply_type,
+        proposed_time=proposed_time,
+        status=ReplyConsumptionStatus.PENDING,
+        created_at=now,
+        updated_at=now,
+    )
+    # 先写待处理消费记录（MySQL 唯一约束），再推进工作流；崩溃后可按记录受控恢复。
+    store.reserve_reply(consumption)
     reply = RecruiterReply(
         task_id=task_id,
         plan_version=plan_version,
@@ -399,6 +472,14 @@ def submit_recruiter_reply_from_event(
         proposed_time=proposed_time,
     )
     updated = workflow.submit_recruiter_reply(task_id, reply)
+    store.update_reply_result(
+        confirmation_token,
+        status=ReplyConsumptionStatus.APPLIED,
+        result_stage=updated.stage.value,
+        result_plan_version=updated.plan_version,
+        result_waiting_type=updated.waiting_type.value if updated.waiting_type else "",
+        result_outcome=updated.outcome.value if updated.outcome else "",
+    )
     _record_reply_link(
         event,
         task_id=task_id,
@@ -410,6 +491,51 @@ def submit_recruiter_reply_from_event(
         confirmation_token=confirmation_token,
     )
     return updated
+
+
+def recover_confirmed_reply(operation_id: str) -> PlanningRun:
+    """受控恢复已确认回复（页面入口委托给纯业务 helper）。"""
+    return recover_confirmed_reply_with(
+        get_planning_store(), get_planning_workflow(), operation_id
+    )
+
+
+def _render_pending_reply_records(workflow, task_id: str, run: PlanningRun) -> None:
+    """展示已持久化的待处理回复：匹配原等待点可恢复；不匹配则绝不再次投递。"""
+    try:
+        pending = get_planning_store().list_replies(
+            task_id=task_id, status=ReplyConsumptionStatus.PENDING
+        )
+    except RepositoryError as exc:
+        st.error(f"无法读取回复消费记录：{exc}")
+        return
+    if not pending:
+        return
+    st.warning("存在已持久化但尚未确认推进的已核对回复记录；不会自动重复投递。")
+    communication = run.simulated_communication
+    for record in pending:
+        st.caption(
+            f"回复记录 {record.operation_id[:12]}… ｜ 任务 {record.task_id} ｜ 方案 v{record.plan_version} ｜ "
+            f"communication={record.communication_id} ｜ {record.reply_type.value} ｜ 状态={record.status.value}"
+        )
+        matches = (
+            run.stage is PlanningStage.AWAITING_INPUT
+            and run.waiting_type is WaitingType.RECRUITER_REPLY
+            and run.plan_version == record.plan_version
+            and communication is not None
+            and communication.communication_id == record.communication_id
+        )
+        if matches:
+            if st.button(
+                "继续处理已确认回复（仅在原等待点匹配时）",
+                key=f"planning_recover_reply_{record.operation_id}",
+            ):
+                _call_workflow_action(recover_confirmed_reply, record.operation_id)
+        else:
+            st.warning(
+                "该回复记录与当前任务等待点/方案版本/沟通记录不匹配（工作流可能已推进）；"
+                "不会再次投递或用于新方案，请人工核对处理。"
+            )
 
 
 def _fmt_dt(value: datetime | None) -> str:
@@ -461,7 +587,7 @@ def _event_evidence(event: JobMailEvent) -> None:
 def _call_workflow_action(action, *args, **kwargs) -> None:
     try:
         action(*args, **kwargs)
-    except (PlanningWorkflowError, ValidationError, ValueError) as exc:
+    except (PlanningWorkflowError, ValidationError, ValueError, RepositoryError) as exc:
         st.error(f"未能推进工作流：{exc}")
     else:
         st.rerun()
@@ -580,6 +706,9 @@ def _render_decision_display(task_id: str, run: PlanningRun) -> None:
                 decision = ConflictDecisionService().plan(
                     task.to_request(snapshot, target=run.target)
                 )
+        except RepositoryError as exc:
+            st.error(f"无法读取当前日程快照：{exc}")
+            decision = None
         except Exception:
             decision = None
     if decision is not None:
@@ -631,7 +760,10 @@ def _load_reply_events(task_link: dict) -> tuple[list[JobMailEvent], str | None]
     except Exception:
         return [], "无法读取本地邮件事件，无法可靠关联回复；请人工处理，不自动推进。"
     origin_event_id = task_link.get("event_id")
-    consumed = _consumed_reply_event_keys()
+    try:
+        consumed = _consumed_reply_event_keys()
+    except RepositoryError:
+        return [], "无法读取回复消费记录，无法可靠关联回复；请人工处理，不自动推进。"
     return [
         event
         for event in events
@@ -660,6 +792,16 @@ def _render_reply_form(workflow, task_id: str, run: PlanningRun) -> None:
     link = _task_link(task_id)
     if link is None:
         st.warning("当前任务缺少来源邮件事件关联，无法可靠关联回复；请人工处理，不自动推进。")
+        return
+    try:
+        pending = get_planning_store().list_replies(
+            task_id=task_id, status=ReplyConsumptionStatus.PENDING
+        )
+    except RepositoryError as exc:
+        st.error(f"无法读取回复消费记录：{exc}")
+        return
+    if pending:
+        st.warning("存在已持久化的已核对回复记录，请先在上方受控恢复/人工核对，不能再选择新回复。")
         return
     events, load_error = _load_reply_events(link)
     if load_error:
@@ -820,7 +962,11 @@ def _render_workflow_actions(workflow, task_id: str, run: PlanningRun) -> None:
             st.write(
                 f"登记日程 ID：{run.registered_item_id or '未记录'} ｜ 实际写入共享仓储：{'是' if run.schedule_written else '否'}"
             )
-            if not run.schedule_written:
+            if run.registration_recorded:
+                st.caption("已存在持久化规划登记记录；不会因旧检查点重新创建或覆盖日程。")
+            if run.checkpoint_error:
+                st.warning(f"业务登记记录已存在（以登记记录为准），但 LangGraph 检查点异常：{run.checkpoint_error}")
+            if not run.schedule_written and not run.registration_recorded:
                 st.warning("检查点记录为已登记，但当前日程仓储中未找到该日程；不代表业务数据已持久化。")
         elif run.outcome is PlanningOutcome.MANUAL_REVIEW:
             st.warning(run.note)
@@ -914,11 +1060,15 @@ def _render_workflow_actions(workflow, task_id: str, run: PlanningRun) -> None:
         st.warning("当前等待类型没有对应的交互控件。")
 
 
-def _render_task_panel(task_id: str, event: JobMailEvent) -> None:
+def _render_task_panel(task_id: str, event: JobMailEvent | None = None) -> None:
     source = get_planning_task_source()
     workflow = get_planning_workflow()
     st.subheader("规划任务")
-    link = _task_link(task_id)
+    try:
+        link = _task_link(task_id)
+    except RepositoryError as exc:
+        st.error(f"无法读取规划任务来源关联：{exc}")
+        return
     if link:
         st.caption(
             f"来源邮箱：{link.get('account_id')}/{link.get('mailbox')} ｜ 来源事件 ID：{link.get('event_id')} ｜ "
@@ -926,11 +1076,16 @@ def _render_task_panel(task_id: str, event: JobMailEvent) -> None:
         )
     try:
         run = workflow.inspect(task_id)
-        if run.stage is PlanningStage.NOT_STARTED:
-            run = workflow.start(task_id)
     except Exception as exc:
         st.error(f"无法读取规划任务：{exc}")
         return
+    if run.stage is PlanningStage.NOT_STARTED:
+        st.warning("任务尚未启动；页面不会自动启动或重复推进已有工作流。")
+        if st.button("启动规划任务", key=f"planning_start_{task_id}"):
+            _call_workflow_action(workflow.start, task_id)
+        return
+    if run.checkpoint_error:
+        st.warning(f"业务登记记录已存在（以登记记录为准），但 LangGraph 检查点异常：{run.checkpoint_error}")
     if run.target is not None:
         st.write(
             f"当前方案版本：{run.plan_version} ｜ 重规划次数：{run.replan_count} ｜ "
@@ -953,19 +1108,42 @@ def _render_task_panel(task_id: str, event: JobMailEvent) -> None:
     if run.recruiter_accepted_slot is not None:
         slot = run.recruiter_accepted_slot
         st.caption(f"招聘方已接受时段（模拟回复）：{_fmt_dt(slot.start)} ~ {_fmt_dt(slot.end)}")
+    _render_pending_reply_records(workflow, task_id, run)
     _render_workflow_actions(workflow, task_id, run)
 
 
 def render_planning_page() -> None:
-    """L5-B3 最小日程规划页；与邮件页事件入口、日程页/Agent 共享同一会话仓储。"""
+    """L5-C 日程规划页；支持已有任务列表/重启恢复，与日程页/Agent 共享仓储。"""
     st.header(PLANNING_PAGE_TITLE)
     st.caption(
         "本页把用户在邮件页核对过的面试/笔试事件接入现有 SchedulePlanningWorkflow；"
-        "仅模拟沟通与人工确认，不发送真实邮件、不自动改期，登记使用与日程页/Agent 相同的会话内存仓储。"
+        "仅模拟沟通与人工确认，不发送真实邮件、不自动改期；登记使用与日程页/Agent 相同的共享仓储（memory 会话内，mysql 持久化）。"
     )
+    try:
+        records = get_planning_store().list_task_records(limit=50)
+    except (RepositoryError, ValueError) as exc:
+        st.error(f"无法读取规划任务：{exc}")
+        return
+    selected_task_id = None
+    if records:
+        labels = {record.task.task_id: f"{record.task.target.title} | {record.task.task_id}" for record in records}
+        selected_task_id = st.selectbox(
+            "选择已有规划任务（重启后也可从这里继续）",
+            options=list(labels),
+            index=None,
+            format_func=lambda value: labels.get(value, str(value)),
+            placeholder="选择一个已有规划任务",
+            key="planning_existing_task_selector",
+        )
+        if selected_task_id is not None:
+            _render_task_panel(selected_task_id)
+            return
     selected_raw = st.session_state.get(PLANNING_SELECTED_EVENT_KEY)
     if not isinstance(selected_raw, dict):
-        st.info("尚无选中的邮件事件。请在“邮件”页面的事件详情点击“进入日程规划”，先核对事件再创建任务。")
+        if records:
+            st.info("请从上方选择一个已有规划任务继续；或从“邮件”页面事件详情进入以创建新任务。")
+        else:
+            st.info("尚无选中的邮件事件。请在“邮件”页面的事件详情点击“进入日程规划”，先核对事件再创建任务。")
         return
     try:
         event = JobMailEvent.model_validate(selected_raw)
@@ -1014,15 +1192,19 @@ __all__ = [
     "PLANNING_PAGE_TITLE",
     "PLANNING_REPLY_LINKS_KEY",
     "PLANNING_RUNTIME_KEY",
+    "PLANNING_STORE_KEY",
     "PLANNING_SELECTED_EVENT_KEY",
     "PLANNING_TASK_LINKS_KEY",
     "create_planning_task_from_event",
     "reply_confirmation_fingerprint",
+    "get_direct_schedule_source_for_event",
     "get_planning_run_for_event",
+    "get_planning_store",
     "get_planning_task_source",
     "get_planning_workflow",
     "planning_page",
     "planning_task_id_for_event",
+    "recover_confirmed_reply",
     "render_planning_page",
     "submit_recruiter_reply_from_event",
 ]
