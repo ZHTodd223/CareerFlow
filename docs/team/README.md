@@ -171,7 +171,7 @@ uv run python -m unittest discover -s tests -v
 | L3-A | P2-05 Agent 工具（search_jobs / match_jobs / explain_job_match） | 负责人 | 已合并（PR #6） | — | 无（只用已实现的 L1/L2） |
 | L3-B1 | 日程只读工具（check_schedule_conflicts / find_free_slots） | 负责人 | 已合并（PR #14） | — | B3（已合并） |
 | L3-B2 | 材料草稿生成工具（generate_material） | 负责人 | 已合并（PR #18） | — | A1（已合并）、L3-A |
-| L3-B3 | 招聘邮件事件查询工具（list_mail_events） | 负责人 | 待审查 | — | B2（已合并） |
+| L3-B3 | 招聘邮件事件查询工具（list_mail_events） | 负责人 | 已合并（PR #21） | — | B2（已合并） |
 | L3-B4 | 其余工具（投递等） | 负责人 | 未开始 | — | A2、B2 |
 | I1 | 应用层集成：邮件/日程页面导航与共享日程仓储 | 负责人 | 已合并（PR #19） | — | B3、B4（已合并） |
 | L4-A | P3-01 审批图骨架（interrupt / Command / 内存检查点） | 负责人 | 已合并（PR #7） | — | L3-A |
@@ -179,7 +179,8 @@ uv run python -m unittest discover -s tests -v
 | L4-C | P3-03 MySQL 仓储、并发审批与事务一致性 | 负责人 | 未开始 | — | L4-B、A2 |
 | L5-A | P5 确定性冲突决策与候选方案 | 负责人 | 已合并（PR #10） | — | 无（只依赖已合并的 B3） |
 | L5-B1 | P5 日程规划工作流骨架与多阶段人工确认 | 负责人 | 已合并（PR #11） | — | L5-A（已合并） |
-| L5-B2 | P5 招聘方回复处理、动态重规划与受控日程登记 | 负责人 | 待审查 | — | L5-B1（已合并） |
+| L5-B2 | P5 招聘方回复处理、动态重规划与受控日程登记 | 负责人 | 已合并（PR #12） | — | L5-B1（已合并） |
+| L5-B3 | 招聘邮件事件与动态重规划工作流集成 | 负责人 | 待审查 | — | L5-B2、B2、I1（已合并） |
 | A1 | 个性化求职材料生成 | 组员 A | 已合并（PR #5） | 已通过（真实模型验收 2026-12-18） | 无 |
 | A2 | 业务数据持久化（Repository + MySQL） | 组员 A | 未开始 | — | 表结构待负责人确认 |
 | A3 | FastAPI 接口开发 | 组员 A | 未开始 | — | A2 的 Repository 接口 |

@@ -7,6 +7,7 @@ from agent.react_agent import ReactAgent
 from career.job_import_page import render_job_import_page
 from career.job_search_page import render_job_search_page
 from career.mail_page import render_mail_page
+from career.planning_page import planning_page
 from career.resume_page import render_resume_page
 from career.schedule import ScheduleService
 from career.schedule_page import get_schedule_repository, render_schedule_page
@@ -282,6 +283,7 @@ def build_app_pages():
         st.Page(render_resume_page, title="简历管理", icon=":material/description:"),
         st.Page(render_mail_page, title="邮件", icon=":material/mail:"),
         st.Page(render_schedule_page, title="日程", icon=":material/calendar_month:"),
+        planning_page(),
     ]
 
 

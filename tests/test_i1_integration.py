@@ -134,7 +134,7 @@ class I1IntegrationTests(unittest.TestCase):
         self.assertEqual(list(at.error), [])
         self.assertEqual(
             at.session_state["i1_titles"],
-            ["对话", "岗位搜索", "导入岗位", "简历管理", "邮件", "日程"],
+            ["对话", "岗位搜索", "导入岗位", "简历管理", "邮件", "日程", "日程规划"],
         )
         self.assertTrue(at.session_state["i1_repo_same"])
         repository = at.session_state[SCHEDULE_REPO_KEY]
