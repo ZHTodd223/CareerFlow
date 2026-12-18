@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 from langchain_core.tools import BaseTool
 
+from career.agent_tools.application_tools import make_list_applications_tool
 from career.agent_tools.job_tools import (
     make_explain_job_match_tool,
     make_match_jobs_tool,
@@ -33,6 +34,7 @@ from career.agent_tools.session_state import (
     DEFAULT_SESSION_STORE,
     ToolSessionStore,
 )
+from career.db.service import ApplicationService
 from career.jobs.service import JobService
 from career.matching.explanation_service import MatchExplanationService
 from career.matching.service import MatchingService
@@ -55,6 +57,7 @@ class CareerTools:
     explanation_service: MatchExplanationService
     schedule_service: ScheduleService | None = None
     material_service: MaterialService | None = None
+    application_service: ApplicationService | None = None
     mail_event_settings_loader: MailSettingsLoader | None = None
     mail_event_repository_factory: MailEventRepositoryFactory | None = None
 
@@ -67,16 +70,19 @@ def build_career_tools(
     explanation_service: MatchExplanationService | None = None,
     schedule_service: ScheduleService | None = None,
     material_service: MaterialService | None = None,
+    application_service: ApplicationService | None = None,
     mail_event_settings_loader: MailSettingsLoader | None = None,
     mail_event_repository_factory: MailEventRepositoryFactory | None = None,
 ) -> CareerTools:
-    """组装求职工具、日程只读工具、材料草稿与邮件事件只读工具。
+    """组装求职工具、日程只读工具、材料草稿、邮件事件与投递记录只读工具。
 
     所有依赖都可以注入；``JobService`` / ``MatchingService`` / ``MatchExplanationService`` /
     ``MaterialService`` 省略时按默认构造（``MaterialService`` 的模型调用是惰性的）。
     ``schedule_service`` **不会在省略时自动创建**：尚未接入当前用户实际使用的
     日程服务时保持 None，日程工具仍注册但调用返回 ``unavailable``，不会用空仓储
     冒充真实用户日程。
+    ``application_service`` 同样 **不会在省略时自动创建**：未注入时
+    ``list_applications`` 仍注册但调用返回 ``unavailable``，不会新建空库/伪造空记录。
     ``mail_event_settings_loader`` / ``mail_event_repository_factory`` 为邮件事件工具的
     可选测试注入点；默认使用与 B4 页面相同的 ``MailSettings`` 配置，每次调用临时打开并
     关闭 SQLite Repository，不在 Registry/工具中长期持有 Repository 实例。
@@ -104,6 +110,10 @@ def build_career_tools(
             settings_loader=mail_event_settings_loader,
             repository_factory=mail_event_repository_factory,
         ),
+        make_list_applications_tool(
+            application_service,
+            store=session_store,
+        ),
     )
     return CareerTools(
         tools=tools,
@@ -113,6 +123,7 @@ def build_career_tools(
         explanation_service=explanation,
         schedule_service=schedule_service,
         material_service=material,
+        application_service=application_service,
         mail_event_settings_loader=mail_event_settings_loader,
         mail_event_repository_factory=mail_event_repository_factory,
     )

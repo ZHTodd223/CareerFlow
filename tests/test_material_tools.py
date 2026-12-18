@@ -319,6 +319,7 @@ class GenerateMaterialToolTests(MaterialToolTestBase):
                 "find_free_slots",
                 "generate_material",
                 "list_mail_events",
+                "list_applications",
             ],
         )
 

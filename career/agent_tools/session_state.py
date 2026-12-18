@@ -33,6 +33,11 @@
 独立开关，只允许 ``list_mail_events`` 查询本地已识别招聘邮件事件摘要；它不复用
 B4 邮件页对单封邮件的识别授权，也不与简历/材料/日程授权互相替代。新建对话默认
 未授权；只由应用层在用户显式勾选后写入，工具与模型无法修改。
+
+**投递记录数据授权独立**：``application_consent_for_external_model`` 是当前对话的
+独立开关，只允许 ``list_applications`` 查询本地模拟投递记录摘要；它不复用简历、
+材料、日程或邮件事件授权。新建对话默认未授权；只由应用层在用户显式勾选后写入，
+工具与模型无法修改。
 """
 
 from collections import OrderedDict
@@ -69,6 +74,8 @@ class ToolSessionState:
         self._material_consent_resume_confirmed_at: datetime | None = None
         # 邮件事件数据授权独立于单封邮件识别授权与上述画像/日程授权。
         self._mail_event_consent_for_external_model: bool = False
+        # 投递记录数据授权独立于简历/材料/日程/邮件事件授权。
+        self._application_consent_for_external_model: bool = False
 
     # ---- 岗位 ----------------------------------------------------------
 
@@ -240,6 +247,29 @@ class ToolSessionState:
     def mail_event_consent_for_external_model(self, value: bool) -> None:
         """布尔写入口；只有严格 ``True`` 才授权。"""
         self._mail_event_consent_for_external_model = value is True
+
+    # ---- 投递记录数据授权（独立于简历/材料/日程/邮件事件授权） -----------
+
+    def grant_application_consent(self) -> None:
+        """允许当前对话的投递记录只读工具查询本地模拟投递摘要。
+
+        只由应用层在用户显式授权后调用；工具与模型无法修改该状态。
+        """
+        self._application_consent_for_external_model = True
+
+    def revoke_application_consent(self) -> None:
+        """撤销投递记录数据授权；不影响其它授权，也不追溯已发送的聊天历史。"""
+        self._application_consent_for_external_model = False
+
+    @property
+    def application_consent_for_external_model(self) -> bool:
+        """当前对话是否已明确授权 list_applications 使用本地投递记录摘要。"""
+        return self._application_consent_for_external_model is True
+
+    @application_consent_for_external_model.setter
+    def application_consent_for_external_model(self, value: bool) -> None:
+        """布尔写入口；只有严格 ``True`` 才授权。"""
+        self._application_consent_for_external_model = value is True
 
     # ---- 日程数据授权（独立于简历画像授权） ------------------------------
 

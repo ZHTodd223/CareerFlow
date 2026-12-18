@@ -5,6 +5,7 @@ import streamlit as st
 
 from agent.react_agent import ReactAgent
 from career.application_page import render_application_page
+from career.business_state import get_business_services
 from career.job_import_page import render_job_import_page
 from career.job_search_page import render_job_search_page
 from career.mail_page import render_mail_page
@@ -26,6 +27,8 @@ SCHEDULE_CONSENT_KEY_PREFIX = "schedule_consent"
 MAIL_EVENT_CONSENT_KEY_PREFIX = "mail_event_consent"
 # 材料生成授权独立于匹配/解释授权，并绑定"对话 + 简历确认时间"。
 MATERIAL_CONSENT_KEY_PREFIX = "material_consent"
+# 投递记录数据授权独立于简历/材料/日程/邮件事件授权；按对话隔离。
+APPLICATION_CONSENT_KEY_PREFIX = "application_consent"
 
 
 def _consent_key(session: str, confirmed_at) -> str:
@@ -54,6 +57,11 @@ def _material_consent_key(session: str, confirmed_at) -> str:
     return f"{MATERIAL_CONSENT_KEY_PREFIX}:{session}:{stamp}"
 
 
+def _application_consent_key(session: str) -> str:
+    """投递记录数据授权键：只按对话隔离，不复用其它授权。"""
+    return f"{APPLICATION_CONSENT_KEY_PREFIX}:{session}"
+
+
 def _sync_tool_context(agent: ReactAgent, session: str) -> None:
     """把应用层可信状态同步到当前对话的工具上下文。
 
@@ -71,6 +79,8 @@ def _sync_tool_context(agent: ReactAgent, session: str) -> None:
        授权，重新确认简历后旧材料授权失效并需要重新勾选。
     6. **独立的邮件事件数据授权**：按当前对话自己的邮件事件授权勾选同步；不复用邮件页
        单封邮件识别授权，也不受简历/日程/材料授权影响。
+    7. **独立的投递记录数据授权**：按当前对话自己的投递记录授权勾选同步；不复用
+       简历、材料、日程或邮件事件授权，也不受简历确认状态影响。
 
     这段代码每次脚本重跑都会执行，因此取消确认简历后工具会立刻看不到画像。
     """
@@ -87,6 +97,12 @@ def _sync_tool_context(agent: ReactAgent, session: str) -> None:
         state.grant_mail_event_consent()
     else:
         state.revoke_mail_event_consent()
+
+    # 投递记录数据授权独立于简历/材料/日程/邮件事件授权，按当前对话同步。
+    if st.session_state.get(_application_consent_key(session)) is True:
+        state.grant_application_consent()
+    else:
+        state.revoke_application_consent()
 
     record = st.session_state.get("resume_record")
     state.confirmed_resume = getattr(record, "confirmed", None)
@@ -214,6 +230,27 @@ def _render_tool_sidebar(agent: ReactAgent, session: str) -> None:
             "并作为模型上下文再次发送给模型；如需避免旧内容再次外发，请新建对话。"
         )
 
+        st.divider()
+        st.caption("投递记录工具授权")
+        st.checkbox(
+            "允许工具查询当前对话的投递记录摘要（将本地投递数据发送给外部模型）",
+            key=_application_consent_key(session),
+            help=(
+                "独立于简历、材料、日程与邮件事件授权。不勾选时 list_applications 返回 denied，"
+                "不查询投递业务服务。仅只读本地模拟投递记录摘要，不创建投递、不推进状态、不发送材料或邮件。"
+            ),
+        )
+        st.caption(
+            "投递记录授权只对当前对话有效，与简历、材料、日程、邮件事件授权互不替代。"
+        )
+        st.caption(
+            "submitted 等状态仅为本地业务记录，不代表已向招聘平台真实投递。"
+        )
+        st.caption(
+            "撤销投递记录授权只阻止后续查询。已经生成的聊天历史仍可能包含投递信息，"
+            "并作为模型上下文再次发送；如需避免旧内容再次外发，请新建对话。"
+        )
+
 
 def chat_page():
     """原有聊天页：会话选择只决定加载哪段历史。"""
@@ -245,10 +282,12 @@ def chat_page():
 
     try:
         if "agent" not in st.session_state:
-            # 只在当前浏览器会话首次使用时创建模型和工具；日程工具注入与页面共享的仓储。
+            # 只在当前浏览器会话首次使用时创建模型和工具；日程与投递工具注入与页面共享的服务/仓储。
+            business_services = get_business_services()
             st.session_state.agent = ReactAgent(
                 conversation=store,
                 schedule_service=ScheduleService(get_schedule_repository()),
+                application_service=business_services.applications,
             )
     except ValueError as exc:
         st.warning(str(exc))

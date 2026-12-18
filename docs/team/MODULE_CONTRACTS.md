@@ -1570,13 +1570,13 @@ class ScheduleService:
 
 ## 8. 契约六：Agent 工具调用结果
 
-**状态**：已实现（L3-A + L3-B1 + L3-B2 + L3-B3）。**归属**：负责人（`career/agent_tools/`）。
+**状态**：已实现（L3-A + L3-B1 + L3-B2 + L3-B3 + L3-B4）。**归属**：负责人（`career/agent_tools/`）。
 
 **L3-A 范围**：`search_jobs`、`match_jobs`、`explain_job_match` 三个求职工具。
 **L3-B1 增量**：`check_schedule_conflicts`、`find_free_slots` 两个只读日程工具（依赖 B3，已实现，见 §8.11）。
 **L3-B2 增量**：`generate_material` 材料草稿生成工具（依赖 A1，已实现，见 §8.12）。
 **L3-B3 增量**：`list_mail_events` 招聘邮件事件只读查询工具（依赖 B2，已实现，见 §8.13）。
-`list_applications`（依赖 A2）**尚未实现**，等对应模块合并后按同一范式增量加入。
+**L3-B4 增量**：`list_applications` 投递记录只读查询工具（依赖 A2/I2 共享 `ApplicationService`，已实现，见 §8.14）。
 
 ### 8.1 设计目标
 
@@ -1618,7 +1618,10 @@ class ToolResult(BaseModel):
 `job_not_found`、`no_session_context`、`invalid_argument`、`service_error`、
 `all_sources_failed`、`all_sources_unavailable`、`partial_source_failure`、
 `no_matching_jobs`、`explanation_failed`、`explanation_not_requested`、
-`schedule_service_unavailable`（L3-B1：未注入日程服务）。
+`schedule_service_unavailable`（L3-B1：未注入日程服务）、
+`mail_event_store_unavailable`（L3-B3：本地邮件事件存储不可用）、
+`application_service_unavailable`（L3-B4：未注入 ApplicationService）、
+`application_store_unavailable`（L3-B4：投递记录存储不可用）。
 
 **纪律**：原因码用于测试断言与后续工作流分支；中文文案只给人看，**不得**用来做逻辑判断。
 
@@ -1630,7 +1633,7 @@ class ToolResult(BaseModel):
 | `match_jobs` | `MatchingService` | **已实现** |
 | `explain_job_match` | `MatchExplanationService` | **已实现** |
 | `generate_material` | `MaterialService`（A1） | **已实现（L3-B2）**，只生成草稿 |
-| `list_applications` | `ApplicationRepository`（A2） | 待实现，依赖 A2 |
+| `list_applications` | `ApplicationService`（A2，经 I2 共享装配） | **已实现（L3-B4）**，只读；页面/Agent 共用 ApplicationService |
 | `check_schedule_conflicts` / `find_free_slots` | `ScheduleService`（B3） | **已实现（L3-B1）**，只读 |
 | `list_mail_events` | `MailEventRepository`（B2，SQLite 查询） | **已实现（L3-B3）**，只读；每次调用临时连接并关闭 |
 
@@ -1813,6 +1816,7 @@ search_jobs, match_jobs, explain_job_match,                 # 不依赖 Embeddin
 check_schedule_conflicts, find_free_slots,                  # L3-B1 只读日程工具，不依赖 Embedding
 generate_material,                                          # L3-B2 材料草稿生成，不依赖 Embedding
 list_mail_events,                                           # L3-B3 只读本地已识别邮件事件，不依赖 Embedding
+list_applications,                                          # L3-B4 只读本地模拟投递记录，不依赖 Embedding
 [rag_summarize, save_memory, recall_memory]                 # 仅 vectors_enabled 为真时追加
 ```
 
@@ -1954,6 +1958,38 @@ def build_career_tools(..., mail_event_settings_loader=None, mail_event_reposito
   （不是空结果）；无会话上下文 → `unavailable + no_session_context`；参数非法 → `failed + invalid_argument`。
 - **边界**：只调用 `list_events` 读取 B2 已落库事件；不调用 IMAP、不主动同步、不调用模型识别、
   不改邮件事件/日程、不发送邮件、不提前实现 L5-B3 动态重规划。
+
+### 8.14 L3-B4 投递记录只读查询工具（已实现）
+
+**位置**：`career/agent_tools/application_tools.py`，工厂函数形式；Registry / `build_tools` / `ReactAgent` / `app.py` 负责注入共享业务服务。
+
+```python
+def make_list_applications_tool(service: ApplicationService | None = None, *, store=...): ...
+build_career_tools(..., application_service: ApplicationService | None = None): ...
+```
+
+- **模型可见参数**：`status: str | None = None`、`limit: int = 20`、`offset: int = 0`；`runtime` 由框架注入，不在 schema 中。
+  模型不能提交 `user_id`、数据库配置、Repository、`session_id` 或任何授权参数。
+- **枚举与分页**：`status` 复用 `ApplicationStatus`（`draft` / `submitted` / `interviewing` / `offered` / `rejected` / `cancelled`，省略或空串不筛选）；
+  `limit` 必须是 1–50 的整数；`offset` 必须是非负整数；复用 `ApplicationService.list_by_user(user_id="local", status=..., limit=..., offset=...)`，
+  不重新实现过滤、排序或分页。用户范围固定为当前本机单用户 `local`。
+- **统一数据源**：`app.py` 聊天页首次创建 `ReactAgent` 时注入 `get_business_services().applications`，与 I2 的投递/材料页面共享同一会话业务服务实例；
+  MySQL 模式沿用该服务使用的 MySQL Repository；Agent 不新建 `MemoryDatabase`，不重复 SQL 查询。未注入 `application_service` 时工具仍注册但返回
+  `unavailable + application_service_unavailable`，不伪造空记录。
+- **独立授权**：`ToolSessionState.application_consent_for_external_model` 为当前对话独立布尔开关，默认 False；
+  `grant_application_consent()` / `revoke_application_consent()` 只由应用层调用，与简历/材料/日程/邮件事件授权互不复用，也不绑定简历版本。
+  应用层键 `application_consent:<session>`；`_sync_tool_context` 在简历 early-return 前独立同步；侧边栏新增「投递记录工具授权」复选框。
+  未授权时在调用 `ApplicationService` 之前返回 `denied + consent_required`，不读取也不返回投递数据；撤销只阻止后续查询，历史消息仍可能作为上下文外发（提示新建对话）。
+- **最小摘要**：每个 `applications[]` 项仅含 `application_id`、`job_identity`、`job_title`、`company`、`cities`、`status`、
+  `status_label`、`created_at`、`updated_at`。顶层含 `applications`、`returned_count`、`limit`、`offset`、`filters.status`、`record_scope="local_simulated"`；
+  不返回备注、`user_id`、`resume_confirmed_at`、简历/材料正文、完整 JD、链接、数据库信息或凭据；不提供总数。
+- **本地模拟语义**：`status_label` 复用页面中文含义（如 `submitted` → `已提交（本地模拟）`）；摘要固定说明这些是本地业务记录，
+  `submitted` 等不代表系统已向招聘平台真实投递；工具只读，不创建投递、不推进状态、不发送材料或邮件。
+- **ToolStatus**：有结果 → `ok`；查询成功但无匹配 → `empty`（不是故障，不代表没有投递）；未授权 → `denied + consent_required`；
+  无会话上下文 → `unavailable + no_session_context`；未注入服务 → `unavailable + application_service_unavailable`；
+  `RepositoryError`（含 `RepositoryUnavailableError`）→ `unavailable + application_store_unavailable`（不是 empty，不回退内存）；
+  参数非法 → `failed + invalid_argument`（不调用服务）；其它未知异常 → `failed + service_error`。
+- **系统提示词**：`prompts/system.txt` 写明查询能力、参数、独立授权、本地模拟状态语义、`empty`/`unavailable` 区分与只读边界；硬性要求第 13 条明确不得声称已创建投递、推进状态、发送材料、审批或真实投递。
 
 ---
 

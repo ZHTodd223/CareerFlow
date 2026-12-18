@@ -39,6 +39,8 @@ class ToolReason(StrEnum):
     SERVICE_ERROR = "service_error"
     SCHEDULE_SERVICE_UNAVAILABLE = "schedule_service_unavailable"
     MAIL_EVENT_STORE_UNAVAILABLE = "mail_event_store_unavailable"
+    APPLICATION_SERVICE_UNAVAILABLE = "application_service_unavailable"
+    APPLICATION_STORE_UNAVAILABLE = "application_store_unavailable"
     MATERIAL_INPUT_INVALID = "material_input_invalid"
     MATERIAL_GENERATION_FAILED = "material_generation_failed"
     ALL_SOURCES_FAILED = "all_sources_failed"
