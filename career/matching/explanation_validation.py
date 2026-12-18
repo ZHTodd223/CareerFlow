@@ -269,8 +269,8 @@ def _rebuilt_summary(
     """有内容被剔除时改用程序总结：模型原文可能继续引用已剔除的虚构结论。"""
     return (
         f"本次分析通过校验的匹配点 {len(points)} 条、技能差距 {len(gaps)} 条、"
-        f"准备建议 {len(advice)} 条；另有 {len(issues)} 处内容未通过事实依据校验，"
-        "已剔除或需人工核对。总结由程序按校验结果生成，未采用模型原始总结。"
+        f"准备建议 {len(advice)} 条；共 {len(issues)} 条校验或核对提示（详见 issues，"
+        "包括已剔除内容与总结重建说明）。总结由程序按校验结果生成，未采用模型原始总结。"
     )
 
 
@@ -300,8 +300,9 @@ def validate_analysis(
 
     summary = analysis.summary
     if issues:
-        summary = _rebuilt_summary(points, gaps, advice, issues)
         issues.append("模型总结可能引用被剔除的内容，已由程序重建")
+        # 先追加总结重建说明再生成摘要，保证摘要与返回的 issues 总条数一致。
+        summary = _rebuilt_summary(points, gaps, advice, issues)
 
     checked = analysis.model_copy(
         update={
