@@ -467,6 +467,152 @@ class MailEventServiceTests(unittest.TestCase):
             finally:
                 mail_repository.close()
 
+    def test_time_evidence_accepts_matching_date_time_and_timezone(self):
+        body = (
+            "青禾合成科技有限公司后端开发实习生面试时间为2026年12月18日 14:00（北京时间），"
+            "材料提交截止时间为2026年12月22日 23:59（北京时间）。"
+        )
+        interview = MailEventDraft(
+            event_type=MailEventType.INTERVIEW,
+            company="青禾合成科技有限公司",
+            position="后端开发实习生",
+            event_time="2026-12-18T14:00:00+08:00",
+            evidence={
+                "event_type": "面试",
+                "company": "青禾合成科技有限公司",
+                "position": "后端开发实习生",
+                "event_time": "2026年12月18日 14:00（北京时间）",
+            },
+        )
+        deadline = MailEventDraft(
+            event_type=MailEventType.DEADLINE,
+            company="青禾合成科技有限公司",
+            position="后端开发实习生",
+            deadline="2026-12-22T23:59:00+08:00",
+            evidence={
+                "event_type": "截止时间",
+                "company": "青禾合成科技有限公司",
+                "position": "后端开发实习生",
+                "deadline": "2026年12月22日 23:59（北京时间）",
+            },
+        )
+        fake = FakeMailEventModel(MailEventExtraction(events=[interview, deadline]))
+        events = MailEventService(model=fake, clock=lambda: CLOCK).extract(
+            make_message(body)
+        )
+        self.assertEqual(len(events), 2)
+        self.assertIs(events[0].status, MailEventStatus.EXTRACTED)
+        self.assertEqual(events[0].event_time, datetime(2026, 12, 18, 14, 0, tzinfo=BEIJING))
+        self.assertIn("event_time", events[0].evidence)
+        self.assertEqual(events[0].warnings, [])
+        self.assertIs(events[1].status, MailEventStatus.EXTRACTED)
+        self.assertEqual(events[1].deadline, datetime(2026, 12, 22, 23, 59, tzinfo=BEIJING))
+        self.assertIn("deadline", events[1].evidence)
+        self.assertEqual(events[1].warnings, [])
+
+    def test_time_evidence_clears_mismatched_datetime_and_marks_review(self):
+        interview_body = (
+            "青禾合成科技有限公司后端开发实习生面试时间为2026年12月18日 14:00（北京时间）。"
+        )
+        wrong_hour = interview_draft(
+            event_time="2026-12-18T15:30:00+08:00",
+            evidence={
+                "event_type": "面试",
+                "company": "青禾合成科技有限公司",
+                "position": "后端开发实习生",
+                "event_time": "2026年12月18日 14:00（北京时间）",
+            },
+            location="",
+        )
+        fake = FakeMailEventModel(MailEventExtraction(events=[wrong_hour]))
+        event = MailEventService(model=fake, clock=lambda: CLOCK).extract(
+            make_message(interview_body)
+        )[0]
+        self.assertIsNone(event.event_time)
+        self.assertNotIn("event_time", event.evidence)
+        self.assertIs(event.status, MailEventStatus.NEEDS_REVIEW)
+        self.assertTrue(any("时刻与模型结果不一致" in item for item in event.warnings))
+
+        deadline_body = (
+            "云杉合成数据有限公司数据分析实习生材料提交截止时间为"
+            "2026年12月22日 23:59（北京时间）。"
+        )
+        wrong_date = MailEventDraft(
+            event_type=MailEventType.DEADLINE,
+            company="云杉合成数据有限公司",
+            position="数据分析实习生",
+            deadline="2026-12-23T23:59:00+08:00",
+            evidence={
+                "event_type": "截止时间",
+                "company": "云杉合成数据有限公司",
+                "position": "数据分析实习生",
+                "deadline": "2026年12月22日 23:59（北京时间）",
+            },
+        )
+        fake = FakeMailEventModel(MailEventExtraction(events=[wrong_date]))
+        deadline_event = MailEventService(model=fake, clock=lambda: CLOCK).extract(
+            make_message(
+                deadline_body,
+                message_id="<synthetic-b2-wrong-deadline@example.invalid>",
+            )
+        )[0]
+        self.assertIsNone(deadline_event.deadline)
+        self.assertNotIn("deadline", deadline_event.evidence)
+        self.assertIs(deadline_event.status, MailEventStatus.NEEDS_REVIEW)
+        self.assertTrue(
+            any("日期与模型结果不一致" in item for item in deadline_event.warnings)
+        )
+
+    def test_time_evidence_clears_model_added_timezone_and_marks_review(self):
+        interview_body = (
+            "青禾合成科技有限公司后端开发实习生面试时间为2026年12月18日 14:00。"
+        )
+        added_timezone = interview_draft(
+            event_time="2026-12-18T14:00:00+08:00",
+            evidence={
+                "event_type": "面试",
+                "company": "青禾合成科技有限公司",
+                "position": "后端开发实习生",
+                "event_time": "2026年12月18日 14:00",
+            },
+            location="",
+        )
+        fake = FakeMailEventModel(MailEventExtraction(events=[added_timezone]))
+        event = MailEventService(model=fake, clock=lambda: CLOCK).extract(
+            make_message(interview_body)
+        )[0]
+        self.assertIsNone(event.event_time)
+        self.assertNotIn("event_time", event.evidence)
+        self.assertIs(event.status, MailEventStatus.NEEDS_REVIEW)
+        self.assertIn("邮件未写明时区，请确认", event.warnings)
+
+        deadline_body = (
+            "云杉合成数据有限公司数据分析实习生材料提交截止时间为2026年12月22日 23:59。"
+        )
+        added_deadline_timezone = MailEventDraft(
+            event_type=MailEventType.DEADLINE,
+            company="云杉合成数据有限公司",
+            position="数据分析实习生",
+            deadline="2026-12-22T23:59:00+08:00",
+            evidence={
+                "event_type": "截止时间",
+                "company": "云杉合成数据有限公司",
+                "position": "数据分析实习生",
+                "deadline": "2026年12月22日 23:59",
+            },
+        )
+        fake = FakeMailEventModel(MailEventExtraction(events=[added_deadline_timezone]))
+        deadline_event = MailEventService(model=fake, clock=lambda: CLOCK).extract(
+            make_message(
+                deadline_body,
+                message_id="<synthetic-b2-added-deadline-tz@example.invalid>",
+            )
+        )[0]
+        self.assertIsNone(deadline_event.deadline)
+        self.assertNotIn("deadline", deadline_event.evidence)
+        self.assertIs(deadline_event.status, MailEventStatus.NEEDS_REVIEW)
+        self.assertIn("邮件未写明时区，请确认", deadline_event.warnings)
+
     def test_prompt_isolates_untrusted_body_and_classify_requires_evidence(self):
         body = (
             "青禾合成科技有限公司后端开发实习生面试邀请："

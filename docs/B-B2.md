@@ -18,7 +18,7 @@
 | `tests/test_mail_events_live.py` | 新增 | 少量合成邮件的真实模型验收，默认跳过 |
 | `docs/B-B2.md` | 新增 | 本说明 |
 
-没有新增第三方依赖，继续使用已安装的 `pydantic`、`langchain-core`、`langchain-openai`、标准库 `sqlite3/json/uuid`。
+没有新增第三方依赖，继续使用已安装的 `pydantic`、`langchain-core`、`langchain-openai`、标准库 `sqlite3/json/uuid/re`。
 
 ## 2. 业务流程与边界
 
@@ -28,8 +28,9 @@
 2. 系统提示读取 `prompts/mail_event.txt`；用户消息只放一个 JSON 数据对象（主题、发件人、收件时间、纯文本正文）。正文中的“忽略规则/回复确认/点击链接”等只作为不可信字符串，不是系统操作指令。
 3. 通过 `get_chat_model()`（可注入替身）与 `with_structured_output(MailEventExtraction)` 一次调用抽取 0..N 个事件草稿；`event_time`/`deadline` 先按字符串接收，再由程序解析为带时区时间。
 4. 逐字段证据校验：非空字段（含 `event_type`、公司、岗位、地点、活动时间、截止时间）必须有 `evidence`，且证据是 `message.body_text` 的逐字子串；公司/岗位/地点还要求值逐字出现在对应证据中。
-5. 校验失败的字段清空并写入 `warnings`；时区未知/时间不明清空时间；缺公司、岗位或所需时间标记 `NEEDS_REVIEW`；所有已抽取内容字段失败时转为 `UNKNOWN + NEEDS_REVIEW`，事件不删除。模型返回空列表时也保留一个 `UNKNOWN + NEEDS_REVIEW` 事件交人工核对。
-6. 以一封邮件为一个原子批次写入事件仓储；`MailEventRepository` 按邮件整体幂等，事件唯一键为 `(account_id, mailbox, source_message_id, event_index, event_type)`，同一事件 `event_id` 复用。
+5. **时间字段一致性校验（整改补充）**：`event_time` / `deadline` 在逐字存在之外，还要与所给证据片段中的明确日期、时刻、时区偏移一致。只识别常见明确格式（如 `2026年12月18日 14:00（北京时间）`、`2026-12-18 14:00`、`2026-12-18T14:00:00+08:00`、`14时30分` 等数字日期与 24 小时时刻，以及北京时间/UTC/GMT 明确偏移）；不实现复杂自然语言时间解析。日期或时刻不一致、证据有时区但与模型偏移不一致、证据未写时区而模型擅自补偏移、或证据无法可靠识别出日期/时刻/时区时，清空该时间字段并标记 `NEEDS_REVIEW`，不作为已确认事实交给后续流程。
+6. 校验失败的字段清空并写入 `warnings`；时区未知/时间不明清空时间；缺公司、岗位或所需时间标记 `NEEDS_REVIEW`；所有已抽取内容字段失败时转为 `UNKNOWN + NEEDS_REVIEW`，事件不删除。模型返回空列表时也保留一个 `UNKNOWN + NEEDS_REVIEW` 事件交人工核对。
+7. 以一封邮件为一个原子批次写入事件仓储；`MailEventRepository` 按邮件整体幂等，事件唯一键为 `(account_id, mailbox, source_message_id, event_index, event_type)`，同一事件 `event_id` 复用。
 
 `classify(message)` 使用轻量结构化输出 `MailEventClassification`，只返回六类枚举之一；若分类证据不是正文逐字子串，回退 `UNKNOWN`。`extract_stored(mail_repository, mailbox=None)` 直接调用 B1 `MailRepository.list_messages` 读取已落库邮件，再逐个调用 `extract`，便于负责人联调 `list_mail_events` 时复用 B1 仓储接口。
 
@@ -60,7 +61,7 @@
 
 命令：`.venv\Scripts\python.exe -m unittest tests.test_mail_events -v`
 
-结果：**Ran 10 tests in 0.075s — OK**（10 通过、0 failure、0 error、0 skipped）。覆盖：
+初版结果：**Ran 10 tests in 0.075s — OK**（10 通过、0 failure、0 error、0 skipped）。覆盖：
 
 - 六类事件识别、`event_index` 多事件与同类型多事件、原始 `MailMessage` 关联及逐字证据；
 - 关键信息缺失不编造（岗位/时间为空并标记 `NEEDS_REVIEW`）、无效证据字段清空与 warning、时区未知清空时间并提示“邮件未写明时区，请确认”、全字段失败保留为 `UNKNOWN`；
@@ -69,6 +70,8 @@
 - 模型异常/非法结构化返回不落库、重试只生成一份；存储失败重试不产生重复；
 - 通过 B1 `SqliteMailRepository.list_messages` 读取已落库邮件并幂等抽取，原始邮件 `is_read` 不变；
 - 系统提示与正文 JSON 分离、正文伪指令不进入系统提示，`classify` 证据无效时回退 `UNKNOWN`。
+
+**本轮整改新增 3 项时间证据定向回归**（正确时间、错误时间、擅自补充时区，均覆盖 `event_time` 与 `deadline` 的对应场景）：仅执行这 3 项测试，结果 **Ran 3 tests in 0.003s — OK**。按本轮要求未重跑真实模型测试、B1 回归或全量测试。
 
 ### 5.2 真实模型验收（少量合成邮件）
 
@@ -97,8 +100,8 @@
 
 1. **不使用真实邮箱**：本阶段只用合成 `MailMessage` 与 B1 落库接口验证，不连接真实邮箱；B1 真实收件验收仍按原状态待后续凭据可用时补验，与本轮 B2 无关。
 2. **同一 `message_id` 视为不可变**：成功后重复处理复用首次事件，不覆盖原因书价值；契约提到的“邮件内容更新后重抽视为新版本并标记旧事件已被取代”未实现（`JobMailEvent` 当前没有版本/取代字段或状态，且本轮要求聚焦重复处理幂等与失败重试），属于后续约定项。
-3. **证据校验的能力边界**：逐字子串和“值出现在证据中”的校验只能拦住无原文依据或明显错配的字段，不能保证模型语义理解、时间换算、事件拆分一定正确；`EXTRACTED` 也不代表已由人核实，仍需人工核对环节。
-4. **时间保守留空**：只有日期没有明确时刻、只说“尽快/另行通知”、未写明时区或模糊表述一律保持 `None` 并进入待核对；不支持“只有日期”的全天截止表示，也不做时区推断。
+3. **证据校验的能力边界**：逐字子串、“值出现在证据中”及时间与证据的一致性校验只能拦住无原文依据、明显错配或擅自补时区的时间，不能保证模型语义理解、时间换算、事件拆分一定正确；`EXTRACTED` 也不代表已由人核实，仍需人工核对环节。
+4. **时间保守留空**：只有日期没有明确时刻、只说“尽快/另行通知”、未写明时区、模糊表述或超出常见明确数字日期/24 小时时刻格式的时间一律保持 `None` 并进入待核对；不支持“只有日期”的全天截止表示、12 小时制/中文数字等复杂时间表达，也不做时区推断。`event_time`/`deadline` 若与证据中的明确日期、时刻或时区不一致，会被清空并标记 `NEEDS_REVIEW`。
 5. **存储为本机单用户 SQLite**：`mail_events` 与 B1 邮件库默认同用 `.runtime/mail.db`（未加密本地文件），不应提交或分享；没有多用户、跨进程高并发压测、分页检索或迁移管理。
 6. **范围外明确未做**：未实现 B4 页面、Agent 决策、自动改期/自动建日程、邮件发送/回复/删除/标已读、`OFFER`/`REJECTION`、知识库或工作流编排。
 

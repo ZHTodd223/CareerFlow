@@ -4,8 +4,9 @@
 系统不执行正文中的任何指令，不发送、回复或删除邮件，也不自动创建日程。
 """
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
+import re
 from typing import TypeVar
 from uuid import uuid4
 
@@ -76,6 +77,129 @@ def _parse_time_field(raw: str | None, field_name: str) -> tuple[datetime | None
     return parsed, None
 
 
+_EVIDENCE_CN_DATE = re.compile(
+    r"(?<!\d)(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]"
+)
+_EVIDENCE_NUM_DATE = re.compile(r"(?<!\d)(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)")
+_EVIDENCE_COLON_TIME = re.compile(
+    r"(?<![+\-\d])(\d{1,2})[:：](\d{2})(?:[:：](\d{2}))?(?!\d)"
+)
+_EVIDENCE_CN_TIME = re.compile(
+    r"(?<!\d)(\d{1,2})\s*[时点]\s*(?:(\d{1,2})\s*分)?"
+)
+_EVIDENCE_BEIJING = re.compile(r"北京时间|东八区")
+_EVIDENCE_UTC_OFFSET = re.compile(
+    r"(?<![A-Za-z])(?:UTC|GMT)\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?",
+    re.IGNORECASE,
+)
+_EVIDENCE_UTC_ZERO = re.compile(
+    r"(?<![A-Za-z])(?:UTC|GMT)(?!\s*(?:[+-]|\d))", re.IGNORECASE
+)
+_EVIDENCE_ATTACHED_OFFSET = re.compile(
+    r"\d{1,2}[:：]\d{2}(?:[:：]\d{2})?\s*([+-])(\d{2}):?(\d{2})(?!\d)"
+)
+_EVIDENCE_ZULU = re.compile(r"(?<=\d)Z(?![A-Za-z])")
+
+
+def _timestamp_offset(
+    sign: str, hours_text: str, minutes_text: str | None
+) -> timedelta | None:
+    hours = int(hours_text)
+    minutes = int(minutes_text) if minutes_text else 0
+    if hours > 14 or minutes > 59:
+        return None
+    offset = timedelta(hours=hours, minutes=minutes)
+    return -offset if sign == "-" else offset
+
+
+def _extract_evidence_dates(text: str) -> set[date]:
+    dates: set[date] = set()
+    for year, month, day in _EVIDENCE_CN_DATE.findall(text):
+        try:
+            dates.add(date(int(year), int(month), int(day)))
+        except ValueError:
+            continue
+    for year, month, day in _EVIDENCE_NUM_DATE.findall(text):
+        try:
+            dates.add(date(int(year), int(month), int(day)))
+        except ValueError:
+            continue
+    return dates
+
+
+def _extract_evidence_times(text: str) -> set[tuple[int, int, int | None]]:
+    times: set[tuple[int, int, int | None]] = set()
+    for hour_text, minute_text, second_text in _EVIDENCE_COLON_TIME.findall(text):
+        hour = int(hour_text)
+        minute = int(minute_text)
+        second = int(second_text) if second_text else None
+        if hour <= 23 and minute <= 59 and (second is None or second <= 59):
+            times.add((hour, minute, second))
+    for hour_text, minute_text in _EVIDENCE_CN_TIME.findall(text):
+        hour = int(hour_text)
+        minute = int(minute_text) if minute_text else 0
+        if hour <= 23 and minute <= 59:
+            times.add((hour, minute, None))
+    return times
+
+
+def _extract_timezone_offsets(text: str) -> set[timedelta]:
+    offsets: set[timedelta] = set()
+    if _EVIDENCE_BEIJING.search(text):
+        offsets.add(timedelta(hours=8))
+    for sign, hours_text, minutes_text in _EVIDENCE_UTC_OFFSET.findall(text):
+        offset = _timestamp_offset(sign, hours_text, minutes_text)
+        if offset is not None:
+            offsets.add(offset)
+    if _EVIDENCE_UTC_ZERO.search(text):
+        offsets.add(timedelta(0))
+    for sign, hours_text, minutes_text in _EVIDENCE_ATTACHED_OFFSET.findall(text):
+        offset = _timestamp_offset(sign, hours_text, minutes_text)
+        if offset is not None:
+            offsets.add(offset)
+    if _EVIDENCE_ZULU.search(text):
+        offsets.add(timedelta(0))
+    return offsets
+
+
+def _time_evidence_warning(value: datetime, evidence: str) -> str | None:
+    """核对模型时间与所给原文片段中的日期、时刻、时区是否一致。
+
+    只识别常见的明确数字日期/时间与明确时区；无法核对时返回原因，由调用方
+    清空时间并标记待核对，避免把与原文不一致的时间当作已确认事实。
+    """
+    offsets = _extract_timezone_offsets(evidence)
+    if not offsets:
+        return "邮件未写明时区，请确认"
+    actual_offset = value.utcoffset()
+    if actual_offset is None:
+        return "邮件未写明时区，请确认"
+    if len(offsets) > 1:
+        return "时间证据包含多个不一致的时区，已清空，请人工核对"
+    if actual_offset not in offsets:
+        return "时间证据中的时区与模型结果不一致，已清空，请人工核对"
+    dates = _extract_evidence_dates(evidence)
+    times = _extract_evidence_times(evidence)
+    if not dates or not times:
+        return "时间证据无法可靠核对日期或时刻，已清空，请人工核对"
+    if value.date() not in dates:
+        return "时间证据中的日期与模型结果不一致，已清空，请人工核对"
+    if value.microsecond != 0:
+        return "时间证据中的时刻与模型结果不一致，已清空，请人工核对"
+    if value.second == 0:
+        time_matches = any(
+            hour == value.hour
+            and minute == value.minute
+            and second in (None, 0)
+            for hour, minute, second in times
+        )
+    else:
+        time_matches = (value.hour, value.minute, value.second) in times
+    if not time_matches:
+        return "时间证据中的时刻与模型结果不一致，已清空，请人工核对"
+    return None
+
+
 def _validate_evidence(event: JobMailEvent, body: str) -> JobMailEvent:
     """按正文逐字证据清洗字段；失败的字段清空并写明原因，事件本身保留。
 
@@ -127,7 +251,17 @@ def _validate_evidence(event: JobMailEvent, body: str) -> JobMailEvent:
             continue
         if not field_evidence or field_evidence not in body:
             setattr(updated, field_name, None)
+            updated.status = MailEventStatus.NEEDS_REVIEW
             warnings.append(f"{field_name} 缺少有效原文证据，已清空，请人工核对")
+            continue
+        consistency_warning = _time_evidence_warning(time_value, field_evidence)
+        if consistency_warning is not None:
+            setattr(updated, field_name, None)
+            updated.status = MailEventStatus.NEEDS_REVIEW
+            if consistency_warning == "邮件未写明时区，请确认":
+                warnings.append(consistency_warning)
+            else:
+                warnings.append(f"{field_name}：{consistency_warning}")
             continue
         validated_evidence[field_name] = field_evidence
 
