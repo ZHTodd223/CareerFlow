@@ -1,4 +1,13 @@
-"""B1 只读邮件接入的公共导出；B2 的事件识别不在本阶段。"""
+"""B1 只读邮件接入与 B2 招聘事件识别的公共导出。"""
+from career.mail.event_service import MailEventService
+from career.mail.events import (
+    JobMailEvent,
+    MailEventError,
+    MailEventExtractionError,
+    MailEventStatus,
+    MailEventStorageError,
+    MailEventType,
+)
 from career.mail.models import (
     MailAuthError,
     MailCursorError,
@@ -16,9 +25,16 @@ __all__ = [
     "MailMessage",
     "MailFetchResult",
     "MailSyncService",
+    "JobMailEvent",
+    "MailEventType",
+    "MailEventStatus",
+    "MailEventService",
     "MailError",
     "MailAuthError",
     "MailFetchError",
     "MailParseError",
     "MailCursorError",
+    "MailEventError",
+    "MailEventExtractionError",
+    "MailEventStorageError",
 ]
