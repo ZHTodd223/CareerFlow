@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
+from career.db.errors import RepositoryError
 from career.schedule import ScheduleItem, ScheduleService, TimeRange
 from career.schedule.models import (
     ConflictCheckResult,
@@ -19,7 +20,8 @@ from career.schedule.models import (
     ScheduleFlexibility,
     ScheduleKind,
 )
-from career.schedule.repository import MemoryScheduleRepository
+from career.schedule.mail_models import ScheduleMailSource
+from career.schedule.repository import ScheduleRepository, build_schedule_repository
 from career.ui import md
 
 BEIJING = ZoneInfo("Asia/Shanghai")
@@ -176,18 +178,20 @@ def _clear_query_results() -> None:
     st.session_state.pop(FREE_KEY, None)
 
 
-def get_schedule_repository() -> MemoryScheduleRepository:
-    """获取或初始化当前浏览器会话唯一共享的日程仓储（最小公共获取逻辑）。
+def get_schedule_repository() -> ScheduleRepository:
+    """获取或初始化当前会话唯一共享的日程仓储（统一入口）。
 
     所有应用层入口（B4 日程页、ReactAgent 注入的 ScheduleService、后续
     SchedulePlanningWorkflow 的 schedules 参数）都通过这里取同一个
     ``st.session_state[SCHEDULE_REPO_KEY]`` 实例；页面切换/聊天切换/普通重跑
-    不替换已有实例。仅当前浏览器会话内有效，进程重启或新会话不保留日程。
+    不替换已有实例。按 CAREERFLOW_STORAGE_BACKEND 装配 MemoryScheduleRepository 或
+    MySQLScheduleRepository；MySQL 失败直接抛出，不静默回退内存。
     """
     repository = st.session_state.get(SCHEDULE_REPO_KEY)
-    if not isinstance(repository, MemoryScheduleRepository):
-        repository = MemoryScheduleRepository()
-        st.session_state[SCHEDULE_REPO_KEY] = repository
+    if isinstance(repository, ScheduleRepository):
+        return repository
+    repository = build_schedule_repository()
+    st.session_state[SCHEDULE_REPO_KEY] = repository
     return repository
 
 
@@ -197,7 +201,11 @@ def render_schedule_page() -> None:
     st.caption(
         "管理当前会话的日程，并查看确定性的时间冲突与空闲时段事实；"
         "不做优先级选择、动态重规划、自动改期或自动创建日程。时间按 Asia/Shanghai 输入。")
-    repository = get_schedule_repository()
+    try:
+        repository = get_schedule_repository()
+    except (RepositoryError, ValueError) as exc:
+        st.error(f"无法初始化日程仓储：{exc}")
+        return
     service = ScheduleService(repository)
     version = st.session_state.get(CREATE_VERSION_KEY, 0)
     if not isinstance(version, int) or isinstance(version, bool) or version < 0:
@@ -271,8 +279,28 @@ def render_schedule_page() -> None:
                 created_at=now,
                 updated_at=now,
             )
-            service.create(new_item)
-        except (ScheduleError, ValueError) as exc:
+            draft = st.session_state.get(SCHEDULE_DRAFT_KEY)
+            source_raw = draft.get("source_mail_event") if isinstance(draft, dict) else None
+            if isinstance(source_raw, dict):
+                from career.planning_page import get_planning_store
+                from career.schedule.mail_service import create_mail_schedule
+
+                create_mail_schedule(
+                    repository,
+                    get_planning_store(),
+                    new_item,
+                    ScheduleMailSource(
+                        item_id=new_item.item_id,
+                        account_id=str(source_raw.get("account_id", "")),
+                        mailbox=str(source_raw.get("mailbox", "")),
+                        event_id=str(source_raw.get("event_id", "")),
+                        source_message_id=str(source_raw.get("source_message_id", "")),
+                        created_at=new_item.created_at,
+                    ),
+                )
+            else:
+                service.create(new_item)
+        except (ScheduleError, ValueError, RepositoryError) as exc:
             st.error(str(exc) or "日程输入无效，请检查日期、时间和字段。")
         except KeyError:
             st.error("日程已存在或无法保存，请刷新后重试。")
@@ -287,13 +315,13 @@ def render_schedule_page() -> None:
     st.subheader("日程列表")
     try:
         items = service.list_between(ALL_ITEMS_WINDOW)
-    except (ScheduleError, ValueError) as exc:
+    except (ScheduleError, ValueError, RepositoryError) as exc:
         st.error(f"读取日程失败：{exc}")
         items = []
     if not items:
         st.info("暂无日程。可手动添加，或在“邮件”页识别事件后填入日程草稿，再回到这里补全并确认保存。")
     else:
-        st.caption(f"当前会话共有 {len(items)} 条日程，按开始时间排序；仅保存在当前浏览器会话。")
+        st.caption(f"当前存储共有 {len(items)} 条日程，按开始时间排序；memory 仅会话内，mysql 持久化。")
     for item in items:
         with st.container(border=True):
             st.markdown(f"**{md(item.title)}**")
@@ -382,7 +410,7 @@ def render_schedule_page() -> None:
                             updated_at=_utc_now(),
                         )
                         service.update(updated_item)
-                    except (ScheduleError, ValueError) as exc:
+                    except (ScheduleError, ValueError, RepositoryError) as exc:
                         st.error(str(exc) or "日程修改无效，请检查日期、时间和字段。")
                     except KeyError:
                         st.error("日程已不存在，无法保存修改。")
@@ -393,13 +421,20 @@ def render_schedule_page() -> None:
             if st.button("删除日程", key=f"schedule_delete_{item.item_id}"):
                 try:
                     deleted = service.delete(item.item_id)
-                except (ScheduleError, ValueError) as exc:
+                except (ScheduleError, ValueError, RepositoryError) as exc:
                     st.error(str(exc) or "删除日程失败。")
                 else:
                     if deleted:
-                        _clear_query_results()
-                        st.session_state[NOTICE_KEY] = "已删除日程。"
-                        st.rerun()
+                        try:
+                            from career.planning_page import get_planning_store
+
+                            get_planning_store().remove_direct_schedule_source(item.item_id)
+                        except RepositoryError as exc:
+                            st.error(f"日程已删除，但清理邮件来源关联失败：{exc}")
+                        else:
+                            _clear_query_results()
+                            st.session_state[NOTICE_KEY] = "已删除日程。"
+                            st.rerun()
                     else:
                         st.error("日程不存在或已删除。")
 
@@ -439,7 +474,7 @@ def render_schedule_page() -> None:
             conflict_result = service.check_conflicts(
                 conflict_window, buffer_minutes=int(conflict_buffer)
             )
-        except (ScheduleError, ValueError) as exc:
+        except (ScheduleError, ValueError, RepositoryError) as exc:
             st.session_state.pop(CONFLICT_KEY, None)
             st.error(str(exc) or "冲突检测输入无效，请检查窗口与缓冲。")
         else:
@@ -489,7 +524,7 @@ def render_schedule_page() -> None:
                 min_minutes=int(free_min_minutes),
                 buffer_minutes=int(free_buffer),
             )
-        except (ScheduleError, ValueError) as exc:
+        except (ScheduleError, ValueError, RepositoryError) as exc:
             st.session_state.pop(FREE_KEY, None)
             st.error(str(exc) or "空闲查询输入无效，请检查窗口、时长与缓冲。")
         else:
