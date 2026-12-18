@@ -29,8 +29,14 @@ from career.mail_recognition_service import (
     MailRecognitionConsentRequired,
 )
 from career.mail.settings import MailSettings
+from career.planning_page import (
+    PLANNING_SELECTED_EVENT_KEY,
+    get_planning_run_for_event,
+    planning_page,
+)
 from career.schedule.models import ScheduleKind
 from career.ui import md
+from career.workflows.planning_state import PlanningOutcome
 from config import ROOT, settings as chat_settings
 
 SCHEDULE_DRAFT_KEY = "b4_schedule_draft"
@@ -155,6 +161,10 @@ def _build_schedule_draft(event: JobMailEvent, message: MailMessage) -> dict[str
 
 def _render_event_detail(event: JobMailEvent, message: MailMessage) -> None:
     status_label = EVENT_STATUS_LABELS[event.status]
+    planning_run = get_planning_run_for_event(event)
+    planning_registered = (
+        planning_run is not None and planning_run.outcome is PlanningOutcome.REGISTERED
+    )
     st.badge(status_label, color=EVENT_STATUS_COLORS.get(event.status, "gray"))
     st.caption(
         f"事件序号：{event.event_index} ｜ 事件 ID：{md(event.event_id)} ｜ "
@@ -197,15 +207,38 @@ def _render_event_detail(event: JobMailEvent, message: MailMessage) -> None:
         else:
             st.caption("无")
         st.caption("证据为邮件正文逐字片段；逐字存在不等于事实已被人工核实。")
+    if planning_run is not None:
+        if planning_registered:
+            st.warning(
+                f"该事件已由日程规划工作流登记为日程（任务 {planning_run.task_id}，"
+                f"日程 {planning_run.registered_item_id or '未记录'}）。为避免重复登记，"
+                "已禁用该事件的直接填入日程草稿；请前往“日程”页查看或管理已有日程。"
+            )
+        else:
+            st.info(
+                f"该事件已有关联的日程规划任务（{planning_run.task_id}，方案版本 "
+                f"{planning_run.plan_version}）；再次进入不会重复创建任务。直接填入日程草稿"
+                "仍可能与该规划结果重复，请先核对规划任务状态。"
+            )
     if st.button(
         "填入日程草稿（需在日程页确认保存）",
         key=f"mail_event_draft_{event.event_id}",
+        disabled=planning_registered,
     ):
         st.session_state[SCHEDULE_DRAFT_KEY] = _build_schedule_draft(event, message)
         st.info(
             "已填入日程草稿。请前往“日程”页核对并补全结束时间，再手动点击“添加日程”；"
             "模型识别结果不会直接创建或修改日程。"
         )
+    if event.event_type in (MailEventType.INTERVIEW, MailEventType.WRITTEN_TEST):
+        if st.button(
+            "进入日程规划（核对并创建规划任务）",
+            key=f"mail_event_plan_{event.event_id}",
+        ):
+            st.session_state[PLANNING_SELECTED_EVENT_KEY] = event.model_dump(mode="json")
+            st.switch_page(planning_page())
+    else:
+        st.caption("仅面试邀请/笔试通知可进入日程规划；其它事件类型保留原日程草稿入口。")
 
 
 def _render_mail_content(
