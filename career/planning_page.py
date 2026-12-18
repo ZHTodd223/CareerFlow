@@ -13,7 +13,9 @@
 自动等同于招聘方回复类型。
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
+import hashlib
+import json
 from zoneinfo import ZoneInfo
 
 import streamlit as st
@@ -218,7 +220,76 @@ def create_planning_task_from_event(
     return task_id
 
 
-def _record_reply_link(event, *, task_id, plan_version, communication_id, reply_type, proposed_time, updated):
+def _stable_digest(payload: dict) -> str:
+    material = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def reply_confirmation_fingerprint(
+    *,
+    task_id: str,
+    plan_version: int,
+    communication_id: str,
+    event: JobMailEvent,
+    reply_type: RecruiterReplyType | str,
+    proposed_time: TimeRange | None = None,
+) -> str:
+    """人工回复确认的内容指纹：任务/版本/沟通记录/邮件事件/回复类型/新具体时段。"""
+    if isinstance(reply_type, RecruiterReplyType):
+        reply_value = reply_type.value
+    else:
+        reply_value = str(reply_type)
+    proposed = None
+    if proposed_time is not None:
+        if not isinstance(proposed_time, TimeRange):
+            raise ValueError("proposed_time 必须是 TimeRange 或 None")
+        proposed = {
+            "start": proposed_time.start.astimezone(timezone.utc).isoformat(),
+            "end": proposed_time.end.astimezone(timezone.utc).isoformat(),
+        }
+    payload = {
+        "task_id": task_id,
+        "plan_version": plan_version,
+        "communication_id": communication_id,
+        "mail_account_id": event.mailbox.account_id,
+        "mailbox": event.mailbox.mailbox,
+        "event_id": event.event_id,
+        "source_message_id": event.source_message_id,
+        "event_type": event.event_type.value,
+        "reply_type": reply_value,
+        "proposed_time": proposed,
+    }
+    return _stable_digest(payload)
+
+
+def _reply_event_key(event: JobMailEvent) -> tuple[str, str, str]:
+    return (event.mailbox.account_id, event.mailbox.mailbox, event.event_id)
+
+
+def _consumed_reply_event_keys() -> set[tuple[str, str, str]]:
+    """已被成功关联为回复的邮件事件 key（仅当前浏览器会话内，PLANNING_REPLY_LINKS_KEY）。"""
+    links = st.session_state.get(PLANNING_REPLY_LINKS_KEY)
+    if not isinstance(links, list):
+        return set()
+    consumed: set[tuple[str, str, str]] = set()
+    for link in links:
+        if not isinstance(link, dict):
+            continue
+        account_id = link.get("mail_account_id")
+        mailbox = link.get("mailbox")
+        event_id = link.get("event_id")
+        if all(isinstance(value, str) and value for value in (account_id, mailbox, event_id)):
+            consumed.add((account_id, mailbox, event_id))
+    return consumed
+
+
+def _reply_event_consumed(event: JobMailEvent) -> bool:
+    return _reply_event_key(event) in _consumed_reply_event_keys()
+
+
+def _record_reply_link(event, *, task_id, plan_version, communication_id, reply_type, proposed_time, updated, confirmation_token):
     links = st.session_state.get(PLANNING_REPLY_LINKS_KEY)
     if not isinstance(links, list):
         links = []
@@ -234,6 +305,7 @@ def _record_reply_link(event, *, task_id, plan_version, communication_id, reply_
             "source_message_id": event.source_message_id,
             "event_type": event.event_type.value,
             "reply_type": reply_type.value,
+            "confirmation_token": confirmation_token,
             "proposed_time": (
                 proposed_time.model_dump(mode="json") if proposed_time is not None else None
             ),
@@ -254,6 +326,7 @@ def submit_recruiter_reply_from_event(
     reply_type: RecruiterReplyType,
     proposed_time: TimeRange | None = None,
     confirmed: bool = False,
+    confirmation_token: str | None = None,
 ) -> PlanningRun:
     """人工核对邮件事件关系后的招聘方模拟回复入口；所有绑定校验后调用既有门面。"""
     if not isinstance(event, JobMailEvent):
@@ -267,6 +340,10 @@ def submit_recruiter_reply_from_event(
             raise ValueError("回复类型必须是 accept / reject / propose_new_time") from None
     if not isinstance(reply_type, RecruiterReplyType):
         raise ValueError("回复类型必须是 RecruiterReplyType")
+    if _reply_event_consumed(event):
+        raise PlanningRecruiterReplyRejectedError(
+            "该邮件事件已被成功关联为招聘方回复（会话内已消费），不能重复用于当前轮次或其他规划任务。"
+        )
     task_link = _task_link(task_id)
     if task_link is None:
         raise PlanningRecruiterReplyRejectedError(
@@ -301,6 +378,19 @@ def submit_recruiter_reply_from_event(
         raise PlanningRecruiterReplyRejectedError(
             "回复绑定的任务版本或模拟沟通记录与当前任务不一致；已拒绝且未推进。"
         )
+    expected_token = reply_confirmation_fingerprint(
+        task_id=task_id,
+        plan_version=plan_version,
+        communication_id=communication_id,
+        event=event,
+        reply_type=reply_type,
+        proposed_time=proposed_time,
+    )
+    if not isinstance(confirmation_token, str) or confirmation_token != expected_token:
+        raise ValueError(
+            "人工确认未绑定当前任务/方案版本/沟通记录与实际回复内容（事件、回复类型、新时段），"
+            "旧确认已失效；请重新核对并确认。"
+        )
     reply = RecruiterReply(
         task_id=task_id,
         plan_version=plan_version,
@@ -317,6 +407,7 @@ def submit_recruiter_reply_from_event(
         reply_type=reply_type,
         proposed_time=proposed_time,
         updated=updated,
+        confirmation_token=confirmation_token,
     )
     return updated
 
@@ -540,7 +631,12 @@ def _load_reply_events(task_link: dict) -> tuple[list[JobMailEvent], str | None]
     except Exception:
         return [], "无法读取本地邮件事件，无法可靠关联回复；请人工处理，不自动推进。"
     origin_event_id = task_link.get("event_id")
-    return [event for event in events if event.event_id != origin_event_id], None
+    consumed = _consumed_reply_event_keys()
+    return [
+        event
+        for event in events
+        if event.event_id != origin_event_id and _reply_event_key(event) not in consumed
+    ], None
 
 
 def _reply_event_label(event: JobMailEvent) -> str:
@@ -609,7 +705,9 @@ def _render_reply_form(workflow, task_id: str, run: PlanningRun) -> None:
         placeholder="请根据你的实际邮件阅读选择，不由 B2 事件类型推断",
         key=f"planning_reply_type_{task_id}_{run.plan_version}",
     )
+    psd = pst = ped = pet = ""
     proposed_time = None
+    proposed_fields_valid = True
     if reply_type_value == RecruiterReplyType.PROPOSE_NEW_TIME.value:
         st.markdown("**人工填写招聘方提出的新具体时段**")
         cols = st.columns(4)
@@ -629,11 +727,58 @@ def _render_reply_form(workflow, task_id: str, run: PlanningRun) -> None:
             "提议新时段结束时间（HH:MM）", value="",
             key=f"planning_proposed_end_time_{task_id}_{run.plan_version}",
         )
+        try:
+            proposed_time = TimeRange(
+                start=_local_datetime(psd, pst, "提议新时段开始时间"),
+                end=_local_datetime(ped, pet, "提议新时段结束时间"),
+            )
+        except (ValueError, ValidationError):
+            proposed_fields_valid = False
+            proposed_time = None
+
+    # 确认指纹：任务/方案版本/communication_id/所选邮件事件/回复类型/实际新时段。
+    # 任一项改变都换 checkbox key，旧勾选不沿用，必须重新人工确认。
+    confirmation_token = None
+    if reply_type_value is not None and (
+        reply_type_value != RecruiterReplyType.PROPOSE_NEW_TIME.value
+        or proposed_fields_valid
+    ):
+        confirmation_token = reply_confirmation_fingerprint(
+            task_id=task_id,
+            plan_version=run.plan_version,
+            communication_id=communication.communication_id,
+            event=selected_event,
+            reply_type=RecruiterReplyType(reply_type_value),
+            proposed_time=proposed_time,
+        )
+        confirmation_key_suffix = confirmation_token
+    else:
+        confirmation_key_suffix = _stable_digest(
+            {
+                "task_id": task_id,
+                "plan_version": run.plan_version,
+                "communication_id": communication.communication_id,
+                "mail_account_id": selected_event.mailbox.account_id,
+                "mailbox": selected_event.mailbox.mailbox,
+                "event_id": selected_event.event_id,
+                "reply_type": reply_type_value,
+                "proposed_fields": (
+                    [psd, pst, ped, pet]
+                    if reply_type_value == RecruiterReplyType.PROPOSE_NEW_TIME.value
+                    else None
+                ),
+            }
+        )
     confirm = st.checkbox(
         "我已核对：所选邮件事件是当前任务/模拟沟通的真实回复关系，回复类型与具体时间来自我的实际阅读，不是系统自动推断或自动关联",
-        key=f"planning_reply_confirm_{task_id}_{run.plan_version}",
+        key=f"planning_reply_confirm_{confirmation_key_suffix}",
     )
-    disabled = not confirm or reply_type_value is None
+    st.caption("修改所选邮件事件、回复类型或提议新时段后，旧确认会失效，必须重新核对并勾选确认。")
+    disabled = (
+        not confirm
+        or reply_type_value is None
+        or (reply_type_value == RecruiterReplyType.PROPOSE_NEW_TIME.value and not proposed_fields_valid)
+    )
     if st.button(
         "提交已核对的招聘方回复",
         key=f"planning_submit_reply_{task_id}_{run.plan_version}",
@@ -642,12 +787,10 @@ def _render_reply_form(workflow, task_id: str, run: PlanningRun) -> None:
         if not confirm or reply_type_value is None:
             st.error("必须选择回复类型并勾选人工关联确认。")
             return
+        if reply_type_value == RecruiterReplyType.PROPOSE_NEW_TIME.value and proposed_time is None:
+            st.error("提议新时段必须填写有效的具体开始/结束时间。")
+            return
         try:
-            if reply_type_value == RecruiterReplyType.PROPOSE_NEW_TIME.value:
-                proposed_time = TimeRange(
-                    start=_local_datetime(psd, pst, "提议新时段开始时间"),
-                    end=_local_datetime(ped, pet, "提议新时段结束时间"),
-                )
             submit_recruiter_reply_from_event(
                 selected_event,
                 task_id=task_id,
@@ -656,6 +799,7 @@ def _render_reply_form(workflow, task_id: str, run: PlanningRun) -> None:
                 reply_type=RecruiterReplyType(reply_type_value),
                 proposed_time=proposed_time,
                 confirmed=True,
+                confirmation_token=confirmation_token,
             )
         except (PlanningWorkflowError, ValidationError, ValueError) as exc:
             st.error(f"未提交或未推进招聘方回复：{exc}")
@@ -873,6 +1017,7 @@ __all__ = [
     "PLANNING_SELECTED_EVENT_KEY",
     "PLANNING_TASK_LINKS_KEY",
     "create_planning_task_from_event",
+    "reply_confirmation_fingerprint",
     "get_planning_run_for_event",
     "get_planning_task_source",
     "get_planning_workflow",

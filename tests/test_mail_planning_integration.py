@@ -614,6 +614,189 @@ class MailPlanningIntegrationTests(unittest.TestCase):
         self.assertIsNone(repository.get(f"planning-schedule:{task_id}"))
         self.assertEqual(len(repository.list_all()), 1)
 
+    def test_6_consumed_reply_event_cannot_be_reused_for_next_round(self):
+        event = make_event(event_time=dt(2026, 12, 18, 14, 0))
+        repository = MemoryScheduleRepository()
+        ScheduleService(repository).create(
+            make_schedule(
+                "existing-class", "既有必修课程（不可移动）",
+                dt(2026, 12, 18, 14, 30), dt(2026, 12, 18, 16, 0),
+                kind=ScheduleKind.COURSE,
+            )
+        )
+        reply_event = make_event(
+            event_id="mail-event-reply-consumed",
+            event_type=MailEventType.RESCHEDULE,
+            status=MailEventStatus.EXTRACTED,
+            event_time=dt(2026, 12, 19, 9, 0),
+            warnings=[],
+            source_message_id="<synthetic-reply-consumed@example.invalid>",
+        )
+        self.seed_reply_event(reply_event)
+        settings = FakeMailSettings(self.db_path, configured=True)
+        runner = (
+            "import streamlit as st\n"
+            "from datetime import datetime, timedelta, timezone\n"
+            "from career.mail import JobMailEvent\n"
+            "from career.planning_page import (\n"
+            "    create_planning_task_from_event, get_planning_workflow, planning_task_id_for_event,\n"
+            "    submit_recruiter_reply_from_event, reply_confirmation_fingerprint, _load_reply_events, _task_link,\n"
+            ")\n"
+            "from career.schedule.models import TimeRange\n"
+            "from career.workflows.planning_state import ConfirmationDecision, RecruiterReplyType\n"
+            "from career.workflows.planning_errors import PlanningRecruiterReplyRejectedError\n"
+            "Beijing = timezone(timedelta(hours=8))\n"
+            "event = JobMailEvent.model_validate(st.session_state['test_event'])\n"
+            "reply = JobMailEvent.model_validate(st.session_state['test_reply_event'])\n"
+            "kwargs = dict(title='消费回归任务', target_start=datetime(2026,12,18,14,0,tzinfo=Beijing), target_end=datetime(2026,12,18,15,0,tzinfo=Beijing), candidate_windows=[TimeRange(start=datetime(2026,12,19,9,0,tzinfo=Beijing), end=datetime(2026,12,19,12,0,tzinfo=Beijing)), TimeRange(start=datetime(2026,12,20,9,0,tzinfo=Beijing), end=datetime(2026,12,20,12,0,tzinfo=Beijing))])\n"
+            "task_id = create_planning_task_from_event(event, confirmed=True, **kwargs)\n"
+            "workflow = get_planning_workflow()\n"
+            "run = workflow.inspect(task_id)\n"
+            "first_candidate = run.candidates[0].candidate_id\n"
+            "run = workflow.choose_candidate(task_id, plan_version=run.plan_version, candidate_id=first_candidate)\n"
+            "run = workflow.decide_communication(task_id, plan_version=run.plan_version, decision=ConfirmationDecision.APPROVED)\n"
+            "sim = run.simulated_communication\n"
+            "token = reply_confirmation_fingerprint(task_id=task_id, plan_version=run.plan_version, communication_id=sim.communication_id, event=reply, reply_type=RecruiterReplyType.REJECT, proposed_time=None)\n"
+            "after_first = submit_recruiter_reply_from_event(reply, task_id=task_id, plan_version=run.plan_version, communication_id=sim.communication_id, reply_type=RecruiterReplyType.REJECT, confirmed=True, confirmation_token=token)\n"
+            "st.session_state['test_after_first_stage'] = after_first.stage.value\n"
+            "st.session_state['test_after_first_plan_version'] = after_first.plan_version\n"
+            "st.session_state['test_reply_link_count_after_first'] = len(st.session_state.get('l5b3_planning_reply_links', []))\n"
+            "next_run = workflow.inspect(task_id)\n"
+            "second_candidate = next_run.candidates[0].candidate_id\n"
+            "next_run = workflow.choose_candidate(task_id, plan_version=next_run.plan_version, candidate_id=second_candidate)\n"
+            "next_run = workflow.decide_communication(task_id, plan_version=next_run.plan_version, decision=ConfirmationDecision.APPROVED)\n"
+            "comm2 = next_run.simulated_communication.communication_id\n"
+            "st.session_state['test_comm2'] = comm2\n"
+            "loaded, load_error = _load_reply_events(_task_link(task_id))\n"
+            "st.session_state['test_loaded_ids'] = [e.event_id for e in loaded]\n"
+            "st.session_state['test_load_error'] = load_error\n"
+            "token2 = reply_confirmation_fingerprint(task_id=task_id, plan_version=next_run.plan_version, communication_id=comm2, event=reply, reply_type=RecruiterReplyType.ACCEPT, proposed_time=None)\n"
+            "errors = []\n"
+            "try:\n"
+            "    submit_recruiter_reply_from_event(reply, task_id=task_id, plan_version=next_run.plan_version, communication_id=comm2, reply_type=RecruiterReplyType.ACCEPT, confirmed=True, confirmation_token=token2)\n"
+            "except PlanningRecruiterReplyRejectedError as exc:\n"
+            "    errors.append((type(exc).__name__, str(exc)))\n"
+            "else:\n"
+            "    errors.append(('NO_ERROR', ''))\n"
+            "st.session_state['test_errors_consumed'] = errors\n"
+            "st.session_state['test_after_consumed_attempt'] = workflow.inspect(task_id)\n"
+            "st.session_state['test_reply_link_count_after_second'] = len(st.session_state.get('l5b3_planning_reply_links', []))\n"
+        )
+        at = AppTest.from_string(runner, default_timeout=30)
+        at.session_state[SCHEDULE_REPO_KEY] = repository
+        at.session_state["test_event"] = event.model_dump(mode="json")
+        at.session_state["test_reply_event"] = reply_event.model_dump(mode="json")
+        with patch("career.planning_page.MailSettings", side_effect=lambda: settings):
+            at.run()
+        self.assertEqual(list(at.exception), [], str([x.value for x in at.exception]))
+        self.assertEqual(at.session_state["test_after_first_stage"], "awaiting_input")
+        self.assertEqual(at.session_state["test_after_first_plan_version"], 2)
+        self.assertEqual(at.session_state["test_reply_link_count_after_first"], 1)
+        self.assertEqual(at.session_state["test_loaded_ids"], [])  # 页面过滤已消费旧回复事件
+        self.assertIsNone(at.session_state["test_load_error"])
+        errors = at.session_state["test_errors_consumed"]
+        self.assertEqual([item[0] for item in errors], ["PlanningRecruiterReplyRejectedError"])
+        self.assertIn("已消费", errors[0][1])
+        after = at.session_state["test_after_consumed_attempt"]
+        self.assertEqual(after.stage.value, "awaiting_input")
+        self.assertEqual(after.waiting_type.value, "recruiter_reply")
+        self.assertEqual(after.plan_version, 2)
+        self.assertEqual(after.simulated_communication.communication_id, at.session_state["test_comm2"])
+        self.assertEqual(at.session_state["test_reply_link_count_after_second"], 1)
+        self.assertIsNone(repository.get(f"planning-schedule:{planning_task_id_for_event(event)}"))
+        self.assertEqual(len(repository.list_all()), 1)
+
+    def test_7_reply_confirmation_invalidated_when_content_changes(self):
+        event = make_event(event_time=dt(2026, 12, 18, 14, 0))
+        at, repository, workflow, task_id, waiting = self.advance_conflict_task_to_waiting_reply(event)
+        reply_a = make_event(
+            event_id="mail-event-reply-a",
+            event_type=MailEventType.RESCHEDULE,
+            status=MailEventStatus.EXTRACTED,
+            event_time=dt(2026, 12, 19, 9, 0),
+            warnings=[],
+            source_message_id="<synthetic-reply-a@example.invalid>",
+        )
+        reply_b = make_event(
+            event_id="mail-event-reply-b",
+            event_type=MailEventType.CANCELLATION,
+            status=MailEventStatus.EXTRACTED,
+            event_time=dt(2026, 12, 20, 9, 0),
+            warnings=[],
+            source_message_id="<synthetic-reply-b@example.invalid>",
+        )
+        self.seed_reply_event(reply_a)
+        self.seed_reply_event(reply_b)
+        settings = FakeMailSettings(self.db_path, configured=True)
+        confirm_text = "我已核对：所选邮件事件"
+        submit_label = "提交已核对的招聘方回复"
+        with patch("career.planning_page.MailSettings", side_effect=lambda: settings):
+            at.run()
+            selectbox(at, "选择招聘方回复的邮件事件").set_value(reply_a.event_id).run(timeout=30)
+            selectbox(at, "人工确认的招聘方回复类型").set_value("accept").run(timeout=30)
+            checkbox_containing(at, confirm_text).check().run(timeout=30)
+            self.assertTrue(checkbox_containing(at, confirm_text).value)
+            self.assertFalse(button(at, submit_label).disabled)
+
+            # 修改回复类型 → 旧确认失效、提交禁用
+            selectbox(at, "人工确认的招聘方回复类型").set_value("reject").run(timeout=30)
+            self.assertFalse(checkbox_containing(at, confirm_text).value)
+            self.assertTrue(button(at, submit_label).disabled)
+
+            # 重新确认后修改所选邮件事件 → 旧确认再次失效
+            selectbox(at, "人工确认的招聘方回复类型").set_value("accept").run(timeout=30)
+            checkbox_containing(at, confirm_text).check().run(timeout=30)
+            self.assertFalse(button(at, submit_label).disabled)
+            selectbox(at, "选择招聘方回复的邮件事件").set_value(reply_b.event_id).run(timeout=30)
+            self.assertFalse(checkbox_containing(at, confirm_text).value)
+            self.assertTrue(button(at, submit_label).disabled)
+
+            # 重新确认提议新时段后修改新开始时间 → 旧确认再次失效
+            selectbox(at, "人工确认的招聘方回复类型").set_value("propose_new_time").run(timeout=30)
+            field(at, "提议新时段开始日期（YYYY-MM-DD）").set_value("2026-12-21")
+            field(at, "提议新时段开始时间（HH:MM）").set_value("09:00")
+            field(at, "提议新时段结束日期（YYYY-MM-DD）").set_value("2026-12-21")
+            field(at, "提议新时段结束时间（HH:MM）").set_value("10:00")
+            at.run(timeout=30)
+            checkbox_containing(at, confirm_text).check().run(timeout=30)
+            self.assertTrue(checkbox_containing(at, confirm_text).value)
+            self.assertFalse(button(at, submit_label).disabled)
+            field(at, "提议新时段开始时间（HH:MM）").set_value("10:30")
+            at.run(timeout=30)
+            self.assertFalse(checkbox_containing(at, confirm_text).value)
+            self.assertTrue(button(at, submit_label).disabled)
+
+        current = workflow.inspect(task_id)
+        self.assertEqual(current.stage.value, "awaiting_input")
+        self.assertEqual(current.waiting_type.value, "recruiter_reply")
+        self.assertEqual(current.plan_version, waiting.plan_version)
+        self.assertEqual(current.simulated_communication.communication_id, waiting.simulated_communication.communication_id)
+        self.assertEqual(
+            at.session_state.filtered_state.get(PLANNING_REPLY_LINKS_KEY, []), []
+        )
+        self.assertIsNone(repository.get(f"planning-schedule:{task_id}"))
+
+        # 内容指纹对任务/版本/沟通记录/事件/回复类型/新时段都不同。
+        from career.planning_page import reply_confirmation_fingerprint
+        base = dict(
+            task_id=task_id, plan_version=waiting.plan_version,
+            communication_id=waiting.simulated_communication.communication_id,
+        )
+        token_accept_a = reply_confirmation_fingerprint(event=reply_a, reply_type="accept", **base)
+        token_reject_a = reply_confirmation_fingerprint(event=reply_a, reply_type="reject", **base)
+        token_accept_b = reply_confirmation_fingerprint(event=reply_b, reply_type="accept", **base)
+        self.assertNotEqual(token_accept_a, token_reject_a)
+        self.assertNotEqual(token_accept_a, token_accept_b)
+        self.assertNotEqual(
+            reply_confirmation_fingerprint(event=reply_a, reply_type="accept", proposed_time=None, **base),
+            reply_confirmation_fingerprint(
+                event=reply_a,
+                reply_type="accept",
+                proposed_time=TimeRange(start=dt(2026, 12, 21, 9, 0), end=dt(2026, 12, 21, 10, 0)),
+                **base,
+            ),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
