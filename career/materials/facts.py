@@ -51,15 +51,21 @@ QUANTIFY_PATTERN = re.compile(
     r"|\b\d+\s*\+"
 )
 AWARD_SIGNAL_PATTERN = re.compile(r"获奖|奖项|荣誉|证书|认证|专利|论文|资格")
-# 硬性个人事实信号：出现在普通文案中也必须核验；出现时不享受非事实豁免。
+# 明显的个人事实断言信号：普通文案（text 块）中出现这些信号时，必须核验或提示；
+# 不含这些信号的过渡语、问候语、求职意向、岗位要求转述直接放行。
 PERSONAL_CLAIM_PATTERN = re.compile(
-    r"我叫|名字?是|本人|今年\s*\d+\s*岁|\d+\s*岁|年龄"
-    r"|曾在|任职|就职|任职于|曾获得|获得过|曾获|荣获"
-    r"|工作\s*\d+\s*年|任职\s*\d+\s*年|实习\s*\d+|工作经验|实习经历|工作经历"
-    r"|曾经|曾负责|曾参与|曾任|曾担任|毕业于|就读于|主修"
+    r"我叫|我的?名字|本人|今年\s*\d+\s*岁|\d+\s*岁|年龄"
+    r"|曾在|曾任职|曾任|曾担任|曾负责|曾参与|曾获得|获得过|曾获|荣获"
+    r"|工作\s*\d+\s*(?:年|个月)|任职\s*\d+\s*(?:年|个月)|实习\s*\d+"
+    r"|工作经历|实习经历|项目经历|项目经验|开发经验|商业经验|工作经验"
+    r"|毕业于|就读于|主修"
+    r"|掌握|熟悉|精通|擅长|熟练|参与过"
 )
-NON_FACT_SUBJECT_PATTERN = re.compile(
-    r"^(?:建议|可能的问题|请谈谈|为什么|如何|面试官|考察|建议你|你可以|建议您|您可以|值得|需要|应当|应该)"
+# 过渡/转折句开头：用于“下面是我…”“这段经历…”“在…方面…”“除了…”“为了…”等
+# 引出下文的文案；若句中含具体数字（年限、年龄等）则不再按过渡语放行。
+TRANSITION_PREFIX_PATTERN = re.compile(
+    r"^(?:在|关于|围绕|为了|除了|下面|接下来|以下|此外|同时|另外|首先|其次|最后|这段|这些|该|"
+    r"我的意向|我关注|我了解|我注意|[^，,。；;]{0,6}方面)"
 )
 
 CLAIM_SIGNAL_PATTERN = re.compile(
@@ -68,15 +74,6 @@ CLAIM_SIGNAL_PATTERN = re.compile(
     r"提升|降低|减少|增长|节省|优化|覆盖|服务|处理|累计|达到|贡献|获奖|奖项|荣誉|证书|认证|专利|论文|"
     r"就读|毕业|学历|本科|硕士|博士|大学|学院|专业|年级|"
     r"我叫|名字|本人|岁|年龄|曾"
-)
-# 普通文案中出现这些硬性个人事实信号才判为未声明的事实断言；
-# 普通连接语中的“技能、项目、实习、开发”等关键词不在此列。
-TEXT_CLAIM_PATTERN = re.compile(
-    r"我叫|名字?是|本人|年龄|\d+\s*岁|今年\s*\d+\s*岁"
-    r"|曾在|任职|就职|曾获得|获得过|曾获|荣获|曾经|曾负责|曾参与|曾任|曾担任"
-    r"|工作\s*\d+\s*(?:年|个月)|实习\s*\d+|工作经验|实习经历|工作经历|项目经验|开发经验|商业经验"
-    r"|毕业于|就读于|主修|掌握|熟悉|精通|擅长|熟练|具备.{0,6}(?:技能|能力)"
-    r"|参与过.{0,30}(?:项目|公司|企业)"
 )
 COMPOUND_CLAUSE_SPLITTER = re.compile(r"[，,；;]|(?:并且|而且|同时|以及|并|且)")
 def _strip_bullet(line: str) -> str:
@@ -358,32 +355,26 @@ def _statement_matches_path(
     return False
 
 
-def _is_clear_non_fact(statement: str) -> bool:
-    stripped = statement.strip()
-    if not stripped:
-        return True
-    if PLACEHOLDER_PATTERN.match(stripped):
-        return True
-    if re.match(
-        r"^(?:尊敬的|您好|你好|亲爱的|此致|敬礼|顺祝|祝好|谢谢|感谢|期待|邮件主题|主题|口头版|文字版)",
-        stripped,
-    ):
-        return True
-    if NON_FACT_SUBJECT_PATTERN.search(stripped):
-        return True
-    if re.search(r"对.{0,20}岗位(?:很|非常)?感兴趣|希望(?:能)?加入|期待(?:能)?加入", stripped):
-        return True
-    return False
-
-
 def _is_protected_non_fact_sentence(statement: str, material_type: MaterialType) -> bool:
-    """允许的非事实文案：整句属于问候/建议/问题/求职意向等，且不含硬性个人事实信号。"""
+    """普通文案（text 块）是否可不作为个人事实断言处理。
+
+    简化规则：
+    1. 以冒号结尾的引出句（如“在技术技能方面，我掌握的内容包括：”）放行；
+    2. 以过渡/转折词开头且不含具体数字的文案（如“下面是我在…方面的情况”
+       “这段经历让我熟悉了…”“除了技能学习，我也参与过项目实践”）放行；
+    3. 其余文案只在含有明显个人事实断言（我叫/年龄/曾在某公司任职/工作 N 年/
+       掌握某技能/参与过某项目等，见 PERSONAL_CLAIM_PATTERN）时拦截。
+
+    该豁免只用于 text 块；fact 块仍按证据与路径校验。
+    """
     stripped = statement.strip()
     if not stripped:
         return True
-    if PERSONAL_CLAIM_PATTERN.search(stripped):
-        return False
-    return _is_clear_non_fact(stripped)
+    if stripped.endswith(("：", ":")):
+        return True
+    if TRANSITION_PREFIX_PATTERN.match(stripped) and not re.search(r"\d", stripped):
+        return True
+    return PERSONAL_CLAIM_PATTERN.search(stripped) is None
 
 
 def _validate_statement_for_field(
@@ -411,10 +402,6 @@ def _validate_statement_for_field(
     if not _statement_matches_path(statement, resume_field, resume, ""):
         return True, False
     return False, True
-
-
-def _contains_claim_signal(statement: str) -> bool:
-    return bool(CLAIM_SIGNAL_PATTERN.search(statement))
 
 
 def _split_sentences(text: str) -> list[str]:
@@ -477,7 +464,8 @@ def validate_generated_facts(
     ]
     declared_text = "\n".join(declared_statements)
 
-    # 普通文案中出现未声明到 fact 块的硬性个人事实断言 → 无依据。
+    # 普通文案中出现未声明到 fact 块的明显个人事实断言 → 无依据；
+    # 连接语、岗位兴趣、求职意向、转述岗位要求等过渡文案直接放行。
     for block in raw_blocks:
         text = str(block.get("text", "") or "")
         for part in _split_sentences(text):
@@ -486,8 +474,7 @@ def validate_generated_facts(
                 continue
             if _is_protected_non_fact_sentence(clean, material_type):
                 continue
-            if TEXT_CLAIM_PATTERN.search(clean):
-                unsupported.append(MaterialFact(statement=clean, resume_field="", evidence=""))
+            unsupported.append(MaterialFact(statement=clean, resume_field="", evidence=""))
 
     for block in raw_blocks:
         text = str(block.get("text", "") or "")
@@ -692,8 +679,6 @@ def revalidate_after_edit(
             if not any(fact.is_placeholder and fact.statement == segment for fact in new_facts):
                 new_facts.append(MaterialFact(statement=segment, is_placeholder=True))
             continue
-        if re.match(r"^(?:尊敬的|您好|你好|亲爱的|此致|敬礼|顺祝|祝好|谢谢|感谢|期待|邮件主题|主题|口头版|文字版)", segment):
-            continue
         if _is_protected_non_fact_sentence(segment, material_type):
             continue
         bound = _changed_fragment_is_supported(segment, resume)
@@ -766,7 +751,6 @@ def revalidate_after_edit(
 __all__ = [
     "MAX_MATERIAL_CONTENT_CHARS",
     "PLACEHOLDER_PATTERN",
-    "TEXT_CLAIM_PATTERN",
     "find_modified_fragments",
     "render_generation_content",
     "revalidate_after_edit",

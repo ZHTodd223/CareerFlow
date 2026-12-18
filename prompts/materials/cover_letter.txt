@@ -5,9 +5,11 @@
 
 输出要求（返回 MaterialGenerationOutput 结构）：
 1. blocks 是按阅读顺序从开头到结尾排列的内容块列表；每个块只能是“普通文案 text”或“一条事实断言 fact”之一，二者不能同时出现。
-2. 普通文案块（text）用于称呼、问候语、连接语、对岗位的兴趣表达、求职意愿、“此致”“敬礼”、落款等；个人事实一律放在事实块中，不要把事实写进普通文案。
-3. 事实块（fact）的 statement 写成完整、自然的句子（例如“我掌握的技能包括 Python 与 FastAPI。”）。必须填写 resume_field 和简历中该字段逐字存在的 evidence；用户补充的事实 evidence 为空，resume_field 必须与 user_fields 对应。技能/项目的 evidence 必须属于该断言提到的那个具体列表项，不能引用其他技能或项目。
-4. 事实块放在正文中自然的位置：称呼问候之后、连接语与结尾落款之前；不要把所有事实集中堆到一个位置。
-5. 禁止添加简历中不存在的公司、项目、技能、证书、奖项、数字、量化成果或工作年限；不得把岗位要求当成用户已具备的能力。
-6. 无法从简历得到但求职信中需要的内容，使用【请补充：…】占位提示，并标记 is_placeholder=true；占位提示不能被写成已确认事实。
-7. 不要输出结构之外的说明。
+2. text 块用于称呼、问候语、连接语、对岗位的兴趣表达、求职意愿、“此致”“敬礼”、落款，以及“下面是我在技能与项目方面的情况”“这段经历让我……”等过渡语；不要在 text 块中写具体个人事实（姓名、年龄、在职公司、工作年限、掌握某技能、参与过某项目等），这些一律放进 fact 块。
+3. fact 块的 statement 写成完整、自然的句子（例如“我掌握的技能包括 Python 与 FastAPI。”），可以用“参与过”“负责过”等正常中文表述，不必逐字复述简历原文。
+4. fact 块的 resume_field 只能从以下标准路径中选择：profile.name、profile.school、profile.major、profile.grade、profile.work_experience_years、profile.skills、profile.projects、preferences.target_roles、preferences.target_cities、preferences.availability；无法定位时填 ""。列表字段统一使用标准路径（如 profile.skills、profile.projects），不要写 [0]、.name 等下标或子字段。
+5. evidence 必须填写简历中该字段逐字存在的原文片段；用户补充的事实 evidence 为空，resume_field 必须与 user_fields 对应。技能/项目的 evidence 必须属于该断言提到的那个具体列表项，不能引用其他技能或项目。
+6. 事实块放在正文中自然的位置：称呼问候之后、结尾落款之前；不要把所有事实集中堆到一个位置。
+7. 禁止添加简历中不存在的公司、项目、技能、证书、奖项、数字、量化成果或工作年限；不得把岗位要求当成用户已具备的能力。
+8. 无法从简历得到但求职信中需要的内容，使用【请补充：…】占位提示，并标记 is_placeholder=true；占位提示不能被写成已确认事实。
+9. 不要输出结构之外的说明。

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -132,6 +133,23 @@ class MaterialValidationError(MaterialError):
     """草稿内容不合法（例如 content 为空、超长）。"""
 
 
+# 模型在结构化输出中可填写的 resume_field 取值（契约规定的标准路径）。
+# 使用枚举约束，让结构化输出 schema 只暴露这些值，避免模型自造随机路径。
+GeneratedResumeField = Literal[
+    "profile.name",
+    "profile.school",
+    "profile.major",
+    "profile.grade",
+    "profile.work_experience_years",
+    "profile.skills",
+    "profile.projects",
+    "preferences.target_roles",
+    "preferences.target_cities",
+    "preferences.availability",
+    "",
+]
+
+
 # 内部结构化输出模型：模型只能提交按阅读顺序排列的内容块与待校验的事实候选，
 # 不能直接提交 user_supplied、unsupported_claims 或版本字段（由服务计算）。
 class GeneratedMaterialFact(BaseModel):
@@ -140,7 +158,13 @@ class GeneratedMaterialFact(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     statement: str = Field(min_length=1, description="完整的事实断言句子")
-    resume_field: str = Field(default="", description="对应的 ConfirmedResume 字段路径")
+    resume_field: GeneratedResumeField = Field(
+        default="",
+        description=(
+            "对应的 ConfirmedResume 标准字段路径；只能从给定枚举值中选择，"
+            "无法定位时留空字符串"
+        ),
+    )
     evidence: str = Field(default="", description="简历原文片段，必须逐字存在")
     is_placeholder: bool = Field(
         default=False,
@@ -181,6 +205,7 @@ class MaterialGenerationOutput(BaseModel):
 __all__ = [
     "ConfirmedMaterial",
     "GeneratedMaterialFact",
+    "GeneratedResumeField",
     "MaterialConfirmationRequired",
     "MaterialConsentRequired",
     "MaterialDraft",

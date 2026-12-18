@@ -1082,49 +1082,20 @@ class ReviewRegressionTests(unittest.TestCase):
         )
         self.assertEqual(record.draft.unsupported_claims, [])
 
-    def test_indexed_project_path_validates_specific_item(self):
-        _, record = generate(
-            blocks=[
-                {
-                    "statement": "我参与过校园二手交易平台项目，使用 FastAPI 开发后端接口。",
-                    "resume_field": "profile.projects[0]",
-                    "evidence": "项目：校园二手交易平台，使用 FastAPI 开发后端接口。",
-                }
-            ],
-            material_type=MaterialType.COVER_LETTER,
+    def test_structured_output_restricts_resume_field_to_standard_paths(self):
+        allowed = GeneratedMaterialFact(
+            statement="我参与过校园二手交易平台项目。",
+            resume_field="profile.projects",
+            evidence="项目：校园二手交易平台，使用 FastAPI 开发后端接口。",
         )
-        self.assertEqual(record.draft.unsupported_claims, [])
-        self.assertTrue(record.draft.facts)
-        self.assertEqual(record.draft.facts[0].resume_field, "profile.projects[0]")
-
-    def test_indexed_project_path_rejects_wrong_index_evidence(self):
-        _, record = generate(
-            blocks=[
-                {
-                    "statement": "我参与过校园二手交易平台项目。",
-                    "resume_field": "profile.projects[1]",
-                    "evidence": "项目：校园二手交易平台，使用 FastAPI 开发后端接口。",
-                }
-            ],
-            material_type=MaterialType.COVER_LETTER,
-        )
-        self.assertTrue(record.draft.unsupported_claims)
-
-    def test_indexed_skill_path_validates_specific_item(self):
-        resume = make_resume()
-        _, record = generate(
-            blocks=[
-                {
-                    "statement": "我掌握 FastAPI。",
-                    "resume_field": "profile.skills[1]",
-                    "evidence": "技能：FastAPI",
-                }
-            ],
-            resume=resume,
-            material_type=MaterialType.COVER_LETTER,
-        )
-        self.assertEqual(record.draft.unsupported_claims, [])
-        self.assertTrue(record.draft.facts)
+        self.assertEqual(allowed.resume_field, "profile.projects")
+        for invalid in ("profile.projects[0]", "profile.skills[0].name", "profile.unknown"):
+            with self.subTest(resume_field=invalid), self.assertRaises(ValidationError):
+                GeneratedMaterialFact(
+                    statement="我掌握 Python。",
+                    resume_field=invalid,
+                    evidence="技能：Python",
+                )
 
     def test_normal_chinese_project_phrasing_accepted(self):
         _, record = generate(
@@ -1160,5 +1131,68 @@ class ReviewRegressionTests(unittest.TestCase):
             material_type=MaterialType.SELF_INTRO,
         )
         self.assertTrue(any("80%" in item.statement for item in record.draft.unsupported_claims))
+
+
+class LiveFailureSampleTests(unittest.TestCase):
+    """PR #5 真实模型验收失败样本（deepseek-flash 输出）的回归验证。"""
+
+    TRANSITION_TEXTS = [
+        "下面是我在技能与项目方面的一些简要情况。",
+        "这些技能与岗位要求的 Python 和 Web 框架方向相契合，也让我对后端接口开发有一定的基础。",
+        "这段经历让我体会到接口设计与数据处理在后端工作中的重要性。",
+        "我的意向城市是杭州，愿意在实习期间投入时间学习并完成各项任务。",
+        "该岗位重视 Python 基础以及对 Web 框架的了解，我希望能有机会进入真实业务场景。",
+        "项目经历方面，我曾参与一个贴近实际业务场景的实践：",
+        "这段经历让我熟悉了从接口设计到数据处理的开发流程，也让我更期待在真实业务系统中继续锻炼。",
+        "我关注到贵公司正在招聘后端开发实习生，岗位参与合成业务系统的后端开发，并希望应聘者熟悉 Python、了解 Web 框架。",
+        "在技术技能方面，我掌握的内容包括：",
+        "除了技能学习，我也参与过项目实践。",
+        "在项目实践中，",
+        "在技术技能方面，",
+        "为了把所学用于实践，我参与过一个具体项目。",
+        "围绕后端开发这一方向，我在日常学习中注重打好技术基础，并已掌握以下技能。",
+    ]
+
+    def test_live_transition_texts_not_flagged(self):
+        for text in self.TRANSITION_TEXTS:
+            with self.subTest(text=text):
+                _, record = generate(
+                    blocks=[{"text": text}],
+                    material_type=MaterialType.COVER_LETTER,
+                )
+                self.assertEqual(record.draft.unsupported_claims, [])
+
+    def test_live_project_statements_with_guo_and_standard_path_accepted(self):
+        evidence = "项目：校园二手交易平台，使用 FastAPI 开发后端接口。"
+        for statement in (
+            "在校园二手交易平台项目中，我使用 FastAPI 开发后端接口。",
+            "我参与过校园二手交易平台，使用 FastAPI 开发后端接口。",
+            "我参与过校园二手交易平台项目，使用 FastAPI 开发后端接口。",
+        ):
+            with self.subTest(statement=statement):
+                _, record = generate(
+                    blocks=[
+                        {
+                            "statement": statement,
+                            "resume_field": "profile.projects",
+                            "evidence": evidence,
+                        }
+                    ],
+                    material_type=MaterialType.COVER_LETTER,
+                )
+                self.assertEqual(record.draft.unsupported_claims, [])
+                self.assertTrue(record.draft.facts)
+
+    def test_obvious_false_claims_in_text_still_flagged(self):
+        for text in ("您好，我曾在某公司任职三年。", "我叫王小明，今年24岁。"):
+            with self.subTest(text=text):
+                _, record = generate(
+                    parts=[text],
+                    facts=[],
+                    material_type=MaterialType.COVER_LETTER,
+                )
+                self.assertTrue(record.draft.unsupported_claims)
+
+
 if __name__ == "__main__":
     unittest.main()

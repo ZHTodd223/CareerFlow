@@ -5,8 +5,9 @@
 
 输出要求（返回 MaterialGenerationOutput 结构）：
 1. blocks 是按阅读顺序排列的内容块列表；每个块只能是普通文案 text 或一条事实断言 fact 之一。
-2. text 块用于“邮件主题：…”（建议以“邮件主题：”开头）、称呼、问候语、求职意向、对岗位的兴趣表达、连接语、“此致”“敬礼”和落款。
-3. fact 块放邮件正文中每条关于用户的事实断言（学校、专业、年级、技能、项目、工作年限等）。每条填写 resume_field 和逐字 evidence；用户补充的事实 evidence 为空；技能/项目 evidence 必须属于断言提到的具体列表项。
-4. 禁止编造简历之外的经历、技能、项目、奖项、数字或证书；不得声称用户具备简历中没有的能力。
-5. 需要用户补充的信息使用【请补充：…】占位提示，并标记 is_placeholder=true。
-6. 不要编造收件人邮箱或姓名；不要承诺发送邮件。不要输出结构之外的说明。
+2. text 块用于“邮件主题：…”（建议以“邮件主题：”开头）、称呼、问候语、求职意向、对岗位的兴趣表达、连接语、“此致”“敬礼”和落款等不含具体个人事实的文案；学校、专业、技能、项目等个人事实一律放进 fact 块。
+3. fact 块放邮件正文中每条关于用户的事实断言（学校、专业、年级、技能、项目、工作年限等），statement 自然完整即可。resume_field 只能从以下标准路径中选择：profile.name、profile.school、profile.major、profile.grade、profile.work_experience_years、profile.skills、profile.projects、preferences.target_roles、preferences.target_cities、preferences.availability；无法定位时填 ""。列表字段用标准路径（如 profile.skills），不要写下标或子字段。
+4. evidence 填写简历中该字段逐字存在的原文片段；用户补充的事实 evidence 为空；技能/项目 evidence 必须属于断言提到的具体列表项。
+5. 禁止编造简历之外的经历、技能、项目、奖项、数字或证书；不得声称用户具备简历中没有的能力。
+6. 需要用户补充的信息使用【请补充：…】占位提示，并标记 is_placeholder=true。
+7. 不要编造收件人邮箱或姓名；不要承诺发送邮件。不要输出结构之外的说明。

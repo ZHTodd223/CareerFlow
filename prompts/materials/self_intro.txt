@@ -6,8 +6,9 @@
 输出要求（返回 MaterialGenerationOutput 结构）：
 1. blocks 是按阅读顺序排列的内容块列表；每个块只能是普通文案 text 或一条事实断言 fact 之一。
 2. 先放“口头版（约 1 分钟）”标题（text 块），紧接着放口头版需要的事实断言块与普通文案块，构成完整口头版；再放“文字版”标题（text 块），紧接着放文字版需要的事实断言块与普通文案块，构成完整文字版；最后可放结尾普通文案。
-3. fact 块放两个版本中每条关于用户的事实断言（姓名、学校、专业、年级、技能、项目、工作年限等），每条填写 resume_field 和逐字 evidence；用户补充的事实 evidence 为空；技能/项目 evidence 必须属于断言提到的具体列表项。两个版本可以各自完整陈述同一事实，也可以各自只陈述该版本需要的事实。
-4. text 块用于“口头版（约 1 分钟）”“文字版”标题、两版之间的连接语和结尾语。
-5. 禁止添加简历中不存在的公司、项目、技能、证书、奖项、数字、量化成果或工作年限；不得把岗位要求当作已具备的经历。
-6. 无法从简历得到的信息使用【请补充：…】占位提示，并标记 is_placeholder=true。
-7. 不要输出结构之外的说明。
+3. fact 块放两个版本中每条关于用户的事实断言（姓名、学校、专业、年级、技能、项目、工作年限等），statement 自然完整即可；两个版本可以各自完整陈述同一事实，也可以各自只陈述该版本需要的事实。resume_field 只能从以下标准路径中选择：profile.name、profile.school、profile.major、profile.grade、profile.work_experience_years、profile.skills、profile.projects、preferences.target_roles、preferences.target_cities、preferences.availability；无法定位时填 ""。列表字段用标准路径（如 profile.skills），不要写下标或子字段。
+4. evidence 填写简历中该字段逐字存在的原文片段；用户补充的事实 evidence 为空；技能/项目 evidence 必须属于断言提到的具体列表项。
+5. text 块用于“口头版（约 1 分钟）”“文字版”标题、两版之间的连接语和结尾语，以及“下面介绍一下我的情况”等过渡语；不要在 text 块中写具体个人事实。
+6. 禁止添加简历中不存在的公司、项目、技能、证书、奖项、数字、量化成果或工作年限；不得把岗位要求当作已具备的经历。
+7. 无法从简历得到的信息使用【请补充：…】占位提示，并标记 is_placeholder=true。
+8. 不要输出结构之外的说明。
