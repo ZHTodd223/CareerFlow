@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Path
+
+from career.api.deps import get_material_service
+from career.api.errors import ERROR_RESPONSES
+from career.api.schemas import (
+    MaterialConfirmRequest,
+    MaterialGenerateRequest,
+    MaterialResponse,
+)
+from career.db.errors import MaterialNotFoundError
+from career.db.service import MaterialRecordService
+
+router = APIRouter(
+    prefix="/api/materials",
+    tags=["求职材料"],
+    responses=ERROR_RESPONSES,
+)
+MaterialId = Annotated[str, Path(min_length=1, max_length=36)]
+
+
+@router.post(
+    "/generate",
+    response_model=MaterialResponse,
+    status_code=201,
+    summary="生成材料草稿（须显式授权，不确认、不投递）",
+)
+def generate_material(
+    payload: MaterialGenerateRequest,
+    service: MaterialRecordService = Depends(get_material_service),
+) -> MaterialResponse:
+    return service.generate(
+        payload.application_id,
+        payload.resume,
+        payload.job,
+        payload.material_type,
+        consented=payload.consented,
+    )
+
+
+@router.get("/{material_id}", response_model=MaterialResponse, summary="查询服务端材料记录")
+def get_material(
+    material_id: MaterialId,
+    service: MaterialRecordService = Depends(get_material_service),
+) -> MaterialResponse:
+    material = service.get(material_id)
+    if material is None:
+        raise MaterialNotFoundError(f"材料记录不存在：{material_id}")
+    return material
+
+
+@router.post(
+    "/{material_id}/confirm",
+    response_model=MaterialResponse,
+    summary="确认服务端草稿并生成快照（须显式确认；不接受客户端完整材料对象）",
+)
+def confirm_material(
+    material_id: MaterialId,
+    payload: MaterialConfirmRequest,
+    service: MaterialRecordService = Depends(get_material_service),
+) -> MaterialResponse:
+    return service.confirm(material_id, acknowledged=payload.acknowledged)

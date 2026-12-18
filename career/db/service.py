@@ -83,6 +83,23 @@ class ApplicationService:
             occurred_at=self._clock(),
         )
 
+    def get(self, application_id: str, *, user_id: str = "local") -> Application | None:
+        """A3 读取单条投递；不存在返回 None（路由映射 404）。"""
+        return self._repository.get(application_id, user_id=user_id)
+
+    def list_by_user(
+        self,
+        *,
+        user_id: str = "local",
+        status: ApplicationStatus | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[Application]:
+        """A3 列表查询；过滤、分页与排序由 Repository 定义。"""
+        return self._repository.list_by_user(
+            user_id=user_id, status=status, limit=limit, offset=offset
+        )
+
 
 class MaterialRecordService:
     """服务端材料记录管理；A3 的材料生成/编辑/确认只通过本服务操作。"""
