@@ -3,7 +3,6 @@
 显式标成 Memory：它只是 ``PlanningTaskSource`` 的一个进程内实现，不是持久化
 仓储。任务读写在边界做深拷贝，避免调用方修改影响工作流读到的任务。
 """
-from career.workflows.planning_nodes import PlanningTaskSource
 from career.workflows.planning_state import PlanningTask
 
 
