@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -544,6 +545,99 @@ class MySQLPlanningPersistenceTests(unittest.TestCase):
                 account_id="primary", mailbox="INBOX", event_id="evt-mysql-direct"
             ),
         )
+
+    def test_mysql_concurrent_mail_entry_uses_shared_schedule_write_lock(self):
+        """同一邮件事件同时直接登记/规划绑定：两独立连接只允许一方成功。"""
+        config = self.mysql_config
+
+        def race(*, suffix: str, precreate_task: bool) -> dict[str, str]:
+            event_id = f"l5c-lock-race-event-{suffix}"
+            item_id = f"l5c-lock-race-item-{suffix}"
+            task_id = f"mailplan:primary:INBOX:{event_id}"
+            barrier = threading.Barrier(2)
+            results: dict[str, str] = {}
+            errors: list[BaseException] = []
+
+            def direct() -> None:
+                repo = MySQLScheduleRepository(MySQLDatabase(config))
+                store = MySQLPlanningStore(MySQLDatabase(config))
+                source = ScheduleMailSource(
+                    item_id=item_id,
+                    account_id="primary",
+                    mailbox="INBOX",
+                    event_id=event_id,
+                    created_at=datetime.now(timezone.utc),
+                )
+                item = make_item(item_id, "并发直接登记", dt(20, 9), dt(20, 10))
+                try:
+                    barrier.wait(timeout=10)
+                    create_mail_schedule(repo, store, item, source)
+                except (MailScheduleConflictError, ValueError) as exc:
+                    results["direct"] = type(exc).__name__
+                except BaseException as exc:  # noqa: BLE001 - 线程内失败要回传给断言
+                    errors.append(exc)
+                else:
+                    results["direct"] = "ok"
+
+            def plan() -> None:
+                store = MySQLPlanningStore(MySQLDatabase(config))
+                task = make_task(
+                    task_id,
+                    target_start=dt(20, 9),
+                    target_end=dt(20, 10),
+                    windows=[span(20, 9, 12)],
+                )
+                link = PlanningTaskLink(
+                    account_id="primary", mailbox="INBOX", event_id=event_id
+                )
+                try:
+                    if precreate_task:
+                        store.add_task(task)
+                    barrier.wait(timeout=10)
+                    if precreate_task:
+                        store.set_task_link(task_id, link)
+                    else:
+                        store.add_task(task, link=link)
+                except (MailScheduleConflictError, ValueError) as exc:
+                    results["plan"] = type(exc).__name__
+                except BaseException as exc:  # noqa: BLE001
+                    errors.append(exc)
+                else:
+                    results["plan"] = "ok"
+
+            threads = [threading.Thread(target=direct), threading.Thread(target=plan)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=30)
+            self.assertFalse(any(thread.is_alive() for thread in threads), results)
+            self.assertEqual(errors, [], results)
+            self.assertEqual(
+                sorted(value == "ok" for value in results.values()), [False, True], results
+            )
+            self.assertEqual(set(results), {"direct", "plan"}, results)
+            verify_store = MySQLPlanningStore(MySQLDatabase(config))
+            verify_repo = MySQLScheduleRepository(MySQLDatabase(config))
+            direct_source = verify_store.get_direct_schedule_source(
+                "primary", "INBOX", event_id
+            )
+            link = verify_store.get_task_link(task_id)
+            if results["direct"] == "ok":
+                self.assertIsNotNone(direct_source)
+                self.assertIsNotNone(verify_repo.get(item_id))
+                self.assertIsNone(link)
+            else:
+                self.assertEqual(results["plan"], "ok")
+                self.assertIsNone(direct_source)
+                self.assertIsNone(verify_repo.get(item_id))
+                self.assertIsNotNone(link)
+                self.assertEqual(link.event_id, event_id)
+            return results
+
+        for index in range(3):
+            self.assertEqual(set(race(suffix=f"add-{index}", precreate_task=False)), {"direct", "plan"})
+        for index in range(2):
+            self.assertEqual(set(race(suffix=f"link-{index}", precreate_task=True)), {"direct", "plan"})
 
     def test_mysql_planning_cross_process_restart_and_checkpoint_priority(self):
         task_id = "mailplan:primary:INBOX:l5c-origin-event"

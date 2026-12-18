@@ -14,6 +14,7 @@ import threading
 import pymysql
 
 from career.db.errors import RepositoryError
+from career.db.schedule_lock import acquire_schedule_write_lock
 from career.db.session import MySQLDatabase
 from career.schedule.mail_models import MailScheduleConflictError, ScheduleMailSource
 from career.workflows.planning_errors import PlanningReplyAlreadyConsumedError
@@ -413,6 +414,8 @@ class MySQLPlanningStore(PlanningStore):
         link = PlanningTaskLink.model_validate(link) if link is not None else None
         now = _utc_now()
         with self._db.transaction() as cursor:
+            # 与 MySQLScheduleRepository 的所有日程写入口共用同一把行锁；先锁再检查互斥。
+            acquire_schedule_write_lock(cursor)
             if link is not None:
                 event_key = (link.account_id, link.mailbox, link.event_id)
                 cursor.execute("SELECT item_id FROM schedule_mail_sources WHERE source_account_id = %s AND source_mailbox = %s AND source_event_id = %s", event_key)
@@ -461,6 +464,7 @@ class MySQLPlanningStore(PlanningStore):
         event_key = (link.account_id, link.mailbox, link.event_id)
         now = _utc_now()
         with self._db.transaction() as cursor:
+            acquire_schedule_write_lock(cursor)
             cursor.execute(f"SELECT {_TASK_COLUMNS} FROM planning_tasks WHERE task_id = %s FOR UPDATE", (task_id,))
             row = cursor.fetchone()
             if row is None:
@@ -580,6 +584,7 @@ class MySQLPlanningStore(PlanningStore):
         event_key = (source.account_id, source.mailbox, source.event_id)
         task_id = planning_task_id_for_parts(*event_key)
         with self._db.transaction() as cursor:
+            acquire_schedule_write_lock(cursor)
             cursor.execute("SELECT task_id FROM planning_tasks WHERE source_account_id = %s AND source_mailbox = %s AND source_event_id = %s", event_key)
             if cursor.fetchone() is not None:
                 raise MailScheduleConflictError("该邮件事件已有规划任务，不能直接登记")
@@ -614,6 +619,7 @@ class MySQLPlanningStore(PlanningStore):
 
     def remove_direct_schedule_source(self, item_id: str) -> bool:
         with self._db.transaction() as cursor:
+            acquire_schedule_write_lock(cursor)
             cursor.execute("DELETE FROM schedule_mail_sources WHERE item_id = %s", (item_id,))
             return cursor.rowcount > 0
 

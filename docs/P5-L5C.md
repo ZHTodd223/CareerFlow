@@ -59,7 +59,7 @@ Streamlit 规划页 / mail_page
 
 - 实现现有 `ScheduleRepository` 的 `create / update / delete / get / list_all`，返回 `ScheduleItem`，保留重复 ID 抛 `ScheduleConflictError`、更新不存在抛 `KeyError` 等契约。
 - `schedules` 表以 `DATETIME(6)` 保存 UTC 时刻，并保存 `start_tz`/`end_tz` 的原始时区表示（IANA key 或固定偏移）；读取时恢复原表示，因此 `ScheduleItem` 往返与 B3 的“同一时区规则”校验保持兼容。
-- 所有写操作在同一事务中先锁 `schedule_write_locks` 单例行（`create/update/delete/create_mail_schedule/register_planned_schedule` 都遵守）；读操作不加写锁。
+- 所有写操作在同一事务中先锁 `schedule_write_locks` 单例行（`create/update/delete/create_mail_schedule/register_planned_schedule` 都遵守）；读操作不加写锁。`career/db/schedule_lock.py` 的 `acquire_schedule_write_lock(cursor)` 是唯一锁实现，MySQL 规划仓储的邮件来源绑定写入口（`add_task`、`set_task_link`、`record_direct_schedule`、`remove_direct_schedule_source`）也在各自事务中先调用它，再执行互斥检查和业务写入，保持同一加锁顺序。
 - 空闲计算/冲突检测仍调用 B3 原有纯函数与 `ScheduleService`，没有修改算法。
 - `get_schedule_repository()` 仅判断 `isinstance(repository, ScheduleRepository)` 并复用同一实例；`app.py` 的 Agent 注入、日程页、规划运行时均通过该入口。
 
@@ -98,7 +98,7 @@ Streamlit 规划页 / mail_page
 
 - 邮件页“填入日程草稿”在草稿中携带结构化 `source_mail_event`（账户/文件夹/事件 ID/message ID）；日程页确认添加时调用 `career.schedule.mail_service.create_mail_schedule`。
 - 业务写入层（非仅 UI）检查：该事件已有规划任务/规划登记记录则拒绝直接登记；已有直接登记来源则拒绝重复直接登记；MySQL 中同一事务写日程与 `schedule_mail_sources`；内存实现同样先检查后写并在失败时尽力撤销日程。
-- 反向：`create_planning_task_from_event` / `MemoryPlanningStore.add_task` / `MySQLPlanningStore.add_task` 检查该事件是否已有直接登记来源，有则拒绝创建规划任务。
+- 反向：`create_planning_task_from_event` / `MemoryPlanningStore.add_task` / `MySQLPlanningStore.add_task` 检查该事件是否已有直接登记来源，有则拒绝创建规划任务。MySQL 的 `add_task`/`set_task_link` 先取得与 `create_mail_schedule` 相同的 `schedule_write_locks` 行锁，避免双方在各自检查后才写入、同时占用同一事件。
 - 页面同时禁用冲突入口并说明原因。
 - 手动删除直接登记的日程会删除来源关联（MySQL FK CASCADE；内存页显式清理），之后事件可重新进入；**规划登记记录不随日程删除**，所以规划已登记事件不会因旧检查点被重新创建。
 
@@ -119,9 +119,9 @@ Streamlit 规划页 / mail_page
 3. `test_reply_consumption_recovery_and_mismatch_requires_manual_review`：pending 消费记录可受控恢复并标 `applied`；工作流已推进而记录仍 pending 时标 `manual_review`、不再次投递、不改变当前等待点。
 4. `test_planning_page_lists_existing_tasks_without_selected_event`：无选中邮件事件时规划页可从已有任务列表找到任务，选中不会自动启动/推进，只显示显式启动按钮。
 
-执行：`tests.test_l5c_planning.MemoryL5CPersistenceTests -v` → **Ran 4 tests in 5.362s / OK**。
+执行：`tests.test_l5c_planning.MemoryL5CPersistenceTests -v` → **Ran 4 tests in 4.336s / OK**。
 
-### 8.2 真实 MySQL 测试（`tests.test_l5c_planning.MySQLPlanningPersistenceTests`，4 项）
+### 8.2 真实 MySQL 测试（`tests.test_l5c_planning.MySQLPlanningPersistenceTests`，5 项）
 
 环境：本机 MySQL Server **8.0.44** 用户态隔离实例，`127.0.0.1:33306`，专用 `_test` 库 `careerflow_l4c_test` 与临时账号（验收后停服/清理）；只重建 L5-C 表（`planning_schema.sql`）；合成数据，无真实模型/邮箱。
 
@@ -129,28 +129,29 @@ Streamlit 规划页 / mail_page
 2. `test_mysql_planning_cross_process_restart_and_checkpoint_priority`：**实际启动两个新的 Python 进程**（`tests/fixtures/l5c_mysql_worker.py`）：进程 A 从任务/邮件关联创建任务、候选选择、模拟沟通确认到等待招聘方回复；进程 A 退出后，进程 B 仅凭 MySQL 任务/检查点继续接受回复、最终确认并登记；之后检查点缺失仍以登记记录报 `REGISTERED`，删除日程后不重建。
 3. `test_mysql_reply_consumption_unique_and_replan_blocks_old_plan`：同一回复事件幂等返回同一记录；不同方案版本/其他任务再次 reserve 均被事件唯一约束拒绝；等待期新增冲突后最终确认进入重规划、不登记旧方案、旧回复不能再消费。
 4. `test_mysql_registration_transaction_rollback_checkpoint_priority_and_manual_delete`：在 `_insert_registration` 注入失败（日程已插入后）→ 事务回滚，日程/登记记录均为空；重试恢复只登记一次；检查点缺失仍报已登记；手动删除日程不重建。
+5. `test_mysql_concurrent_mail_entry_uses_shared_schedule_write_lock`（PR #27 审查整改新增）：两个线程各自使用独立 `MySQLDatabase` 连接/事务，对同一邮件事件并发执行直接登记（`create_mail_schedule`）与规划创建（`add_task`/`set_task_link`）；覆盖 `add_task` 3 轮、`set_task_link` 2 轮，每轮都只允许一方成功，且最终数据库只存在直接来源或规划任务来源之一。
 
-执行：`tests.test_l5c_planning.MySQLPlanningPersistenceTests -v` → **Ran 4 tests in 25.198s / OK**。
+执行：`tests.test_l5c_planning.MySQLPlanningPersistenceTests -v` → **Ran 5 tests in 22.262s / OK**。
 
-与既有真实 MySQL 测试合并执行：`tests.test_db_mysql tests.test_i2_integration.I2MySQLIntegrationTests tests.test_l4c_approval.FormalApprovalMySQLTests tests.test_l5c_planning.MySQLPlanningPersistenceTests` → **Ran 15 tests in 74.128s / OK**（A2 7 + I2 1 + L4-C 3 + L5-C 4）。
+上一版合并执行（审查整改前，供参考）：`tests.test_db_mysql tests.test_i2_integration.I2MySQLIntegrationTests tests.test_l4c_approval.FormalApprovalMySQLTests tests.test_l5c_planning.MySQLPlanningPersistenceTests` → Ran 15 tests in 74.128s / OK。审查整改后按范围要求未重复全部真实 MySQL 测试，只重跑 L5-C 真实 MySQL 5 项。
 
 ### 8.3 全量默认回归
 
-`.venv\Scripts\python.exe -m unittest discover -s tests` → **Ran 866 tests in 84.617s / OK (skipped=24)**。
+`.venv\Scripts\python.exe -m unittest discover -s tests` → **Ran 867 tests in 53.458s / OK (skipped=25)**。
 
-`skipped=24` = 15 项真实 MySQL（A2 7 + I2 1 + L4-C 3 + L5-C 4，默认未设置 `RUN_MYSQL_TESTS`）+ 9 项既有真实模型/外部服务开关项；跳过项不计为通过。基线（`main @ c221e0a`）858 项；本轮新增 8 项（4 默认内存 + 4 真实 MySQL）。
+`skipped=25` = 16 项真实 MySQL（A2 7 + I2 1 + L4-C 3 + L5-C 5，默认未设置 `RUN_MYSQL_TESTS`）+ 9 项既有真实模型/外部服务开关项；跳过项不计为通过。基线（`main @ c221e0a`）858 项；本轮新增 9 项（4 默认内存 + 5 真实 MySQL，含 PR #27 审查整改新增 1 项真实 MySQL 并发回归）。
 
 ### 8.4 验证范围说明
 
 - 跨进程验证：本轮有**顺序的独立 Python 进程**重启恢复证据（进程 A 退出后进程 B 继续），不是多个进程同时审批/登记。
-- 并发：最终登记采用 MySQL 单行锁事务；本轮没有新增多线程/多进程并发压力测试，也未声称完成真正跨进程并发压测。L4-C 阶段同进程多线程的验证结论不外推到 L5-C。
+- 并发：最终登记及邮件来源绑定采用 MySQL `schedule_write_locks` 单行锁事务。PR #27 审查整改新增**同进程两线程 + 两个独立 MySQLDatabase 连接**的真实 MySQL 并发回归（直接登记 vs 规划 `add_task`/`set_task_link`，只允许一方成功）；仍**未做多个操作系统进程同时执行的跨进程并发压力测试**，不把顺序重启恢复或同进程并发结论外推为跨进程并发验证。
 - 未调用真实模型；未使用真实邮箱数据；未连接招聘平台。
 
 ## 9. 已知限制
 
 - MySQL 需先手工执行 `schema.sql`、`approval_schema.sql`、`planning_schema.sql`；应用不自动建表/迁移/清空。
 - `memory` 模式的任务、回复、登记与日程仅在当前进程/会话；重启后不保留（这是离线演示模式，不宣称持久化）。
-- 实际跨进程并发（多进程同时操作同一任务/日程）未做压力验证；同进程 SQLite 通过 `PlanningWorkflowService` 每次打开/关闭连接并加进程内任务 RLock，MySQL 写入口用单行锁串行。
+- 实际跨进程并发（多进程同时操作同一任务/日程）未做压力验证；同进程 SQLite 通过 `PlanningWorkflowService` 每次打开/关闭连接并加进程内任务 RLock，MySQL 写入口（含规划邮件来源绑定）用 `schedule_write_locks` 单行锁串行。
 - 仅本地模拟沟通/登记；不发送真实邮件、不自动改期、不自动消费真实邮箱，不新增 Agent 写入工具。
 - 旧规划任务无删除/重新打开 UI；手动从数据库删除任务/记录不在本轮 UI 支持范围。直接邮件日程的手动删除通过页面完成并清理来源关联。
 - 规划页对已有任务只做最小列表/选择与显式启动；不新增完整任务管理、分页、搜索或历史归档。
@@ -158,6 +159,15 @@ Streamlit 规划页 / mail_page
 
 ## 10. 主要文件
 
-- 新增：`career/db/planning_repository.py`、`career/db/planning_schema.sql`、`career/schedule/mysql_repository.py`、`career/schedule/mail_models.py`、`career/schedule/mail_service.py`、`career/workflows/planning_service.py`、`career/workflows/planning_ids.py`、`tests/test_l5c_planning.py`、`tests/fixtures/l5c_mysql_worker.py`。
+- 新增：`career/db/planning_repository.py`、`career/db/planning_schema.sql`、`career/db/schedule_lock.py`、`career/schedule/mysql_repository.py`、`career/schedule/mail_models.py`、`career/schedule/mail_service.py`、`career/workflows/planning_service.py`、`career/workflows/planning_ids.py`、`tests/test_l5c_planning.py`、`tests/fixtures/l5c_mysql_worker.py`。
 - 修改：`career/schedule/repository.py`、`career/schedule_page.py`、`career/planning_page.py`、`career/mail_page.py`、`career/workflows/planning_state.py`、`career/workflows/planning_errors.py`、`career/workflows/planning_nodes.py`、`career/workflows/schedule_planning.py`、`README.md`、`docs/team/MODULE_CONTRACTS.md`、`docs/team/README.md`。
 - 未修改：A2 四表结构、L4-C 审批表/事务逻辑、L5-A 决策、B3 冲突/空闲算法、Agent 工具；未跟踪的 `study_tool_loop.py` 保持不动。
+
+## 11. PR #27 审查整改（共享 MySQL 邮件来源写锁）
+
+- 审查问题：`MySQLScheduleRepository.create_mail_schedule()` 已使用 `schedule_write_locks`，但 `MySQLPlanningStore.add_task()`/`set_task_link()` 在检查邮件来源互斥时未取得同一行锁，直接登记与规划创建并发可能同时通过检查并各自写入。
+- 修复：新增小型公共辅助模块 `career/db/schedule_lock.py`，提供 `acquire_schedule_write_lock(cursor)`（锁名仍为 `schedules`，复用现有 `schedule_write_locks` 表，不新增表结构）；`MySQLScheduleRepository` 与 `MySQLPlanningStore` 共用它，避免循环依赖。
+- 加锁入口：`MySQLPlanningStore.add_task`（进入事务后先锁，再检查直接来源/已有任务/登记记录并写任务）、`set_task_link`（先锁，再检查并绑定来源）、`record_direct_schedule`、`remove_direct_schedule_source` 均先取得同一行锁；`create_mail_schedule`、最终登记、普通日程 CRUD 保持同一加锁顺序（单行锁，事务结束释放）。
+- 新增真实 MySQL 并发回归：`test_mysql_concurrent_mail_entry_uses_shared_schedule_write_lock`，两个线程各自独立数据库连接/事务，对同一事件并发直接登记与规划绑定（`add_task` 与 `set_task_link` 两种路径），每轮只允许一方成功；验证数据库最终只存在直接来源或规划来源之一。
+- 未修改状态机、B3 时间算法、数据库表结构、无关功能；未新增依赖。
+- 复验：L5-C 默认内存 4 tests 4.336s OK；L5-C 真实 MySQL 5 tests 22.262s OK；全量默认 867 tests 53.458s OK (skipped=25)。

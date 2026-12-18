@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import pymysql
 
 from career.db.errors import RepositoryError
+from career.db.schedule_lock import acquire_schedule_write_lock
 from career.db.session import MySQLDatabase
 from career.schedule.conflict import detect_conflicts
 from career.schedule.mail_models import MailScheduleConflictError, ScheduleMailSource
@@ -101,13 +102,6 @@ def _same_schedule_content(existing: ScheduleItem, desired: ScheduleItem) -> boo
     )
 
 
-def _lock_schedules(cursor) -> None:
-    cursor.execute("INSERT IGNORE INTO schedule_write_locks (lock_name) VALUES (%s)", ("schedules",))
-    cursor.execute("SELECT lock_name FROM schedule_write_locks WHERE lock_name = %s FOR UPDATE", ("schedules",))
-    if cursor.fetchone() is None:
-        raise RepositoryError("无法获取日程写入锁")
-
-
 def _insert_schedule(cursor, item: ScheduleItem) -> None:
     cursor.execute(
         "INSERT INTO schedules (item_id, title, kind, flexibility, start_at, end_at, start_tz, end_tz, location, note, linked_application_id, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
@@ -131,7 +125,7 @@ class MySQLScheduleRepository(ScheduleRepository):
             raise TypeError("item 必须是 ScheduleItem")
         item = ScheduleItem.model_validate(item.model_dump())
         with self._db.transaction() as cursor:
-            _lock_schedules(cursor)
+            acquire_schedule_write_lock(cursor)
             try:
                 _insert_schedule(cursor, item)
             except pymysql.err.IntegrityError as exc:
@@ -143,7 +137,7 @@ class MySQLScheduleRepository(ScheduleRepository):
             raise TypeError("item 必须是 ScheduleItem")
         item = ScheduleItem.model_validate(item.model_dump())
         with self._db.transaction() as cursor:
-            _lock_schedules(cursor)
+            acquire_schedule_write_lock(cursor)
             cursor.execute("SELECT item_id FROM schedules WHERE item_id = %s FOR UPDATE", (item.item_id,))
             if cursor.fetchone() is None:
                 raise KeyError(f"日程不存在：{item.item_id}")
@@ -155,7 +149,7 @@ class MySQLScheduleRepository(ScheduleRepository):
 
     def delete(self, item_id: str) -> bool:
         with self._db.transaction() as cursor:
-            _lock_schedules(cursor)
+            acquire_schedule_write_lock(cursor)
             cursor.execute("DELETE FROM schedules WHERE item_id = %s", (item_id,))
             return cursor.rowcount > 0
 
@@ -189,7 +183,7 @@ class MySQLScheduleRepository(ScheduleRepository):
             raise TypeError("desired 必须是 ScheduleItem")
         desired = ScheduleItem.model_validate(desired.model_dump())
         with self._db.transaction() as cursor:
-            _lock_schedules(cursor)
+            acquire_schedule_write_lock(cursor)
             cursor.execute("SELECT schedule_item_id FROM planning_registrations WHERE task_id = %s FOR UPDATE", (task_id,))
             registered = cursor.fetchone()
             if registered is not None:
@@ -238,7 +232,7 @@ class MySQLScheduleRepository(ScheduleRepository):
         event_key = (source.account_id, source.mailbox, source.event_id)
         task_id = planning_task_id_for_parts(*event_key)
         with self._db.transaction() as cursor:
-            _lock_schedules(cursor)
+            acquire_schedule_write_lock(cursor)
             cursor.execute("SELECT task_id FROM planning_tasks WHERE source_account_id = %s AND source_mailbox = %s AND source_event_id = %s", event_key)
             if cursor.fetchone() is not None:
                 raise MailScheduleConflictError("该邮件事件已有规划任务，不能直接登记")
