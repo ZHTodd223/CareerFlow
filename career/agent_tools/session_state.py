@@ -28,6 +28,11 @@
 调用 ``generate_material``，记录的是当前已确认画像的 ``confirmed_at``；复用现有
 ``consent_for_external_model`` 的绑定思路但不共享其授权字段。用户重新确认简历后
 旧材料授权自动失效；新建对话默认未授权。只由应用层显式写入，工具与模型无法修改。
+
+**邮件事件数据授权独立**：``mail_event_consent_for_external_model`` 是当前对话的
+独立开关，只允许 ``list_mail_events`` 查询本地已识别招聘邮件事件摘要；它不复用
+B4 邮件页对单封邮件的识别授权，也不与简历/材料/日程授权互相替代。新建对话默认
+未授权；只由应用层在用户显式勾选后写入，工具与模型无法修改。
 """
 
 from collections import OrderedDict
@@ -62,6 +67,8 @@ class ToolSessionState:
         self._schedule_consent_for_external_model: bool = False
         # 材料生成授权：记录被允许生成材料的已确认画像版本（confirmed_at）。
         self._material_consent_resume_confirmed_at: datetime | None = None
+        # 邮件事件数据授权独立于单封邮件识别授权与上述画像/日程授权。
+        self._mail_event_consent_for_external_model: bool = False
 
     # ---- 岗位 ----------------------------------------------------------
 
@@ -209,6 +216,30 @@ class ToolSessionState:
             self.grant_material_consent()
         else:
             self.revoke_material_consent()
+
+    # ---- 邮件事件数据授权（独立于单封邮件识别授权） ------------------------
+
+    def grant_mail_event_consent(self) -> None:
+        """允许当前对话的邮件事件只读工具使用本地已识别事件摘要。
+
+        只由应用层在用户显式授权后调用；工具与模型无法修改该状态。
+        此授权与邮件页的单封邮件识别授权互不复用。
+        """
+        self._mail_event_consent_for_external_model = True
+
+    def revoke_mail_event_consent(self) -> None:
+        """撤销邮件事件数据授权；不影响其它授权，也不追溯已发送的聊天历史。"""
+        self._mail_event_consent_for_external_model = False
+
+    @property
+    def mail_event_consent_for_external_model(self) -> bool:
+        """当前对话是否已明确授权 list_mail_events 使用邮件事件数据。"""
+        return self._mail_event_consent_for_external_model is True
+
+    @mail_event_consent_for_external_model.setter
+    def mail_event_consent_for_external_model(self, value: bool) -> None:
+        """布尔写入口；只有严格 ``True`` 才授权。"""
+        self._mail_event_consent_for_external_model = value is True
 
     # ---- 日程数据授权（独立于简历画像授权） ------------------------------
 

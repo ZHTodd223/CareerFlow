@@ -19,6 +19,8 @@ from memory.conversation import Conversation
 CONSENT_KEY_PREFIX = "chat_consent"
 # 日程数据授权独立于简历画像授权：按对话隔离，不绑定简历版本，也不读取简历授权。
 SCHEDULE_CONSENT_KEY_PREFIX = "schedule_consent"
+# 邮件事件数据授权独立于 B4 邮件页对单封邮件的识别授权；按对话隔离。
+MAIL_EVENT_CONSENT_KEY_PREFIX = "mail_event_consent"
 # 材料生成授权独立于匹配/解释授权，并绑定"对话 + 简历确认时间"。
 MATERIAL_CONSENT_KEY_PREFIX = "material_consent"
 
@@ -36,6 +38,11 @@ def _consent_key(session: str, confirmed_at) -> str:
 def _schedule_consent_key(session: str) -> str:
     """日程数据授权键：只按对话隔离，不绑定简历版本。"""
     return f"{SCHEDULE_CONSENT_KEY_PREFIX}:{session}"
+
+
+def _mail_event_consent_key(session: str) -> str:
+    """邮件事件数据授权键：只按对话隔离，不复用单封邮件识别授权。"""
+    return f"{MAIL_EVENT_CONSENT_KEY_PREFIX}:{session}"
 
 
 def _material_consent_key(session: str, confirmed_at) -> str:
@@ -59,6 +66,8 @@ def _sync_tool_context(agent: ReactAgent, session: str) -> None:
        也不受简历确认/重新确认影响。
     5. **独立的材料生成授权**：按"当前对话 + 当前简历确认时间"同步；不读取匹配/解释
        授权，重新确认简历后旧材料授权失效并需要重新勾选。
+    6. **独立的邮件事件数据授权**：按当前对话自己的邮件事件授权勾选同步；不复用邮件页
+       单封邮件识别授权，也不受简历/日程/材料授权影响。
 
     这段代码每次脚本重跑都会执行，因此取消确认简历后工具会立刻看不到画像。
     """
@@ -69,6 +78,12 @@ def _sync_tool_context(agent: ReactAgent, session: str) -> None:
         state.grant_schedule_consent()
     else:
         state.revoke_schedule_consent()
+
+    # 邮件事件数据授权独立于单封邮件识别授权、简历授权、日程授权与材料授权。
+    if st.session_state.get(_mail_event_consent_key(session)) is True:
+        state.grant_mail_event_consent()
+    else:
+        state.revoke_mail_event_consent()
 
     record = st.session_state.get("resume_record")
     state.confirmed_resume = getattr(record, "confirmed", None)
@@ -171,6 +186,28 @@ def _render_tool_sidebar(agent: ReactAgent, session: str) -> None:
         )
         st.caption(
             "撤销日程授权只阻止后续工具读取日程。已经生成的聊天历史仍可能包含日程信息，"
+            "并作为模型上下文再次发送给模型；如需避免旧内容再次外发，请新建对话。"
+        )
+
+        st.divider()
+        st.caption("邮件事件工具授权")
+        st.checkbox(
+            "允许工具查询招聘邮件事件摘要（将本地已识别的招聘事件发送给外部模型）",
+            key=_mail_event_consent_key(session),
+            help=(
+                "独立于邮件页对单封邮件的识别授权。不勾选时 list_mail_events 返回 denied，"
+                "不打开或读取事件数据库。仅查询本地已识别事件摘要，不同步邮箱、不触发识别。"
+            ),
+        )
+        st.caption(
+            "邮件事件授权只对当前对话有效，与邮件页单封邮件识别授权、日程授权、简历授权互不替代。"
+        )
+        st.caption(
+            "工具只读已识别事件摘要（不含完整邮件正文、地址或凭据）；本阶段不修改邮件或日程、"
+            "不发送邮件，不自动登记或改期。"
+        )
+        st.caption(
+            "撤销邮件事件授权只阻止后续工具读取。已经生成的聊天历史仍可能包含邮件事件信息，"
             "并作为模型上下文再次发送给模型；如需避免旧内容再次外发，请新建对话。"
         )
 

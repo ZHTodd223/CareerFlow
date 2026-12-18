@@ -1570,12 +1570,13 @@ class ScheduleService:
 
 ## 8. 契约六：Agent 工具调用结果
 
-**状态**：已实现（L3-A + L3-B1 + L3-B2）。**归属**：负责人（`career/agent_tools/`）。
+**状态**：已实现（L3-A + L3-B1 + L3-B2 + L3-B3）。**归属**：负责人（`career/agent_tools/`）。
 
 **L3-A 范围**：`search_jobs`、`match_jobs`、`explain_job_match` 三个求职工具。
 **L3-B1 增量**：`check_schedule_conflicts`、`find_free_slots` 两个只读日程工具（依赖 B3，已实现，见 §8.11）。
 **L3-B2 增量**：`generate_material` 材料草稿生成工具（依赖 A1，已实现，见 §8.12）。
-`list_applications`（依赖 A2）、`list_mail_events`（依赖 B2）**尚未实现**，等对应模块合并后按同一范式增量加入。
+**L3-B3 增量**：`list_mail_events` 招聘邮件事件只读查询工具（依赖 B2，已实现，见 §8.13）。
+`list_applications`（依赖 A2）**尚未实现**，等对应模块合并后按同一范式增量加入。
 
 ### 8.1 设计目标
 
@@ -1631,7 +1632,7 @@ class ToolResult(BaseModel):
 | `generate_material` | `MaterialService`（A1） | **已实现（L3-B2）**，只生成草稿 |
 | `list_applications` | `ApplicationRepository`（A2） | 待实现，依赖 A2 |
 | `check_schedule_conflicts` / `find_free_slots` | `ScheduleService`（B3） | **已实现（L3-B1）**，只读 |
-| `list_mail_events` | `MailEventService`（B2） | 待实现，依赖 B2 |
+| `list_mail_events` | `MailEventRepository`（B2，SQLite 查询） | **已实现（L3-B3）**，只读；每次调用临时连接并关闭 |
 
 **不实现**：`send_email`、`apply_job`、`reschedule_event`、`delete_mail`。这些涉及外部副作用，
 当前阶段不做。L3-A 的三个工具**全部只读**，没有任何外部写操作。
@@ -1811,6 +1812,7 @@ class ToolSessionStore:          # 按 session_id 分发
 search_jobs, match_jobs, explain_job_match,                 # 不依赖 Embedding
 check_schedule_conflicts, find_free_slots,                  # L3-B1 只读日程工具，不依赖 Embedding
 generate_material,                                          # L3-B2 材料草稿生成，不依赖 Embedding
+list_mail_events,                                           # L3-B3 只读本地已识别邮件事件，不依赖 Embedding
 [rag_summarize, save_memory, recall_memory]                 # 仅 vectors_enabled 为真时追加
 ```
 
@@ -1915,6 +1917,43 @@ def build_career_tools(..., material_service: MaterialService | None = None): ..
   参数非法 → `failed + invalid_argument`；生成/校验异常 → `failed + material_generation_failed`（其它服务异常 `service_error`）。
 - **系统提示与 UI**：`prompts/system.txt` 写明仅用户明确要求时调用、独立授权、只生成草稿、完整陈述
   `unsupported_claims`/`placeholder_hints`、不得声称已确认/已发送/已投递；聊天页最小授权框由 `_sync_tool_context` 独立同步。
+
+### 8.13 L3-B3 招聘邮件事件查询工具（已实现）
+
+**位置**：`career/agent_tools/mail_tools.py`，工厂函数形式；Registry / `build_tools` / `ReactAgent` 负责注入。
+
+```python
+def make_list_mail_events_tool(*, store=..., settings_loader=None, repository_factory=None): ...
+def build_career_tools(..., mail_event_settings_loader=None, mail_event_repository_factory=None): ...
+```
+
+- **模型可见参数**：`event_type: str | None`、`status: str | None`、`limit: int = 20`；`runtime` 由框架注入，
+  不在 schema 中。模型不能提交数据库路径、邮箱账号、凭据、mailbox/source_message_id 或会话 ID。
+- **筛选**：`event_type` 只支持 B2 六种 `interview` / `written_test` / `deadline` / `reschedule` /
+  `cancellation` / `unknown`；`status` 只支持 `extracted` / `needs_review` / `linked`；省略表示不筛选。
+  `limit` 为 1–50（默认 20）。复用 `MailEventRepository.list_events(mailbox=...)`，在工具层按类型/状态
+  过滤并对结果做稳定顺序截取；返回 `total_matched` / `returned_count` / `truncated` / `filters`。
+- **可信数据源与范围**：只使用应用配置 `MailSettings()` 的 `database_path` / `mail_account_id` /
+  `mail_mailbox`，与 B4 邮件页同一 SQLite 配置和邮箱范围；不接受模型指定路径/账号/凭据。默认
+  `repository_factory(settings)=SqliteMailEventRepository(settings.database_path)`。每次调用临时打开
+  一个 Repository，在 `finally` 中关闭；Registry/工具/Agent 不长期持有 Repository 或已关闭实例。
+  邮件页每次渲染也关闭自己的 Repository；B2 `SqliteMailEventRepository.__init__` 初始化异常分支补充
+  最小连接 close 清理，避免损坏数据库导致文件句柄泄漏（不改变识别/查询语义）。
+- **独立授权**：`ToolSessionState.mail_event_consent_for_external_model` 为当前对话独立开关，默认 False；
+  `grant_mail_event_consent()` / `revoke_mail_event_consent()` 只由应用层调用，与 B4 邮件页“单封邮件识别授权”
+  （per-message checkbox）、简历/材料/日程授权互不复用。未授权返回 `denied + consent_required`，不读取
+  MailSettings、不打开数据库。应用层键 `mail_event_consent:<session>`；撤销只阻止后续读取，
+  已产生聊天历史仍可能包含事件信息并作为模型上下文再次发送（提示新建对话），不追溯清理。
+- **最小事件摘要**：每个事件只返回 `event_id`、`event_type`、`company`、`position`、`event_time`、
+  `deadline`、`status`、`status_label`、`needs_review`、`warnings`。不返回完整正文、evidence、发件人/
+  联系方式、mailbox、source_message_id、location、提取时间或凭据。`NEEDS_REVIEW` 返回
+  `needs_review=true`、`status_label="待人工核对"`，摘要明确不能当作已确认的招聘事实；没有 warning 时
+  至少加“待人工核对”提示。
+- **ToolStatus**：有结果 → `ok`；查询成功但无匹配（含所有筛选后为空）→ `empty`（不是故障、不代表邮箱无邮件）；
+  未授权 → `denied + consent_required`；配置无效/数据库打不开或读取失败 → `unavailable + mail_event_store_unavailable`
+  （不是空结果）；无会话上下文 → `unavailable + no_session_context`；参数非法 → `failed + invalid_argument`。
+- **边界**：只调用 `list_events` 读取 B2 已落库事件；不调用 IMAP、不主动同步、不调用模型识别、
+  不改邮件事件/日程、不发送邮件、不提前实现 L5-B3 动态重规划。
 
 ---
 

@@ -180,6 +180,14 @@ class SqliteMailEventRepository(MailEventRepository):
                 """
             )
         except sqlite3.Error as exc:
+            # 初始化中途失败时不能把已打开的连接留给 GC（Windows 上会锁住文件，
+            # 也让查询工具无法真正保证连接生命周期）；仅清理资源后按原错误抛出。
+            connection = getattr(self, "_connection", None)
+            if connection is not None:
+                try:
+                    connection.close()
+                except sqlite3.Error:
+                    pass
             raise MailEventStorageError("无法初始化招聘邮件事件存储") from exc
 
     def close(self) -> None:

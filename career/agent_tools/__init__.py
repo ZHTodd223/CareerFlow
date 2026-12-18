@@ -7,11 +7,13 @@
 - ``job_tools.py``    ``search_jobs`` / ``match_jobs`` / ``explain_job_match``
 - ``material_tools.py`` ``generate_material``（只生成材料草稿；独立授权）
 - ``schedule_tools.py`` ``check_schedule_conflicts`` / ``find_free_slots``（只读日程工具）
-- ``registry.py``     统一注册入口，把服务实例绑定到工具
+- ``mail_tools.py``    ``list_mail_events``（只读本地已识别邮件事件；独立授权；每次调用临时打开/关闭 SQLite）
+- ``registry.py``     统一注册入口，把服务实例/测试工厂绑定到工具
 
-本包只依赖已实现的 ``career/jobs``、``career/matching`` 与 ``career/schedule``，
-不依赖 Embedding、RAG、Streamlit 或数据库；后续 A/B 模块的工具在各自依赖完成后
-按同一范式增量加入。
+本包依赖已实现的 ``career/jobs``、``career/matching``、``career/schedule``、
+``career/materials`` 与 ``career/mail`` 的只读访问；不依赖 Embedding、RAG 或 Streamlit。
+邮件事件工具只读本地 SQLite（与 B4 页面同一配置），不在 Agent 中长期持有 Repository；
+后续 A/B 模块的工具在各自依赖完成后按同一范式增量加入。
 """
 from career.agent_tools.job_tools import (
     DEFAULT_TOOL_LIMIT,
@@ -20,6 +22,11 @@ from career.agent_tools.job_tools import (
     make_explain_job_match_tool,
     make_match_jobs_tool,
     make_search_jobs_tool,
+)
+from career.agent_tools.mail_tools import (
+    DEFAULT_MAIL_EVENT_LIMIT,
+    MAX_MAIL_EVENT_LIMIT,
+    make_list_mail_events_tool,
 )
 from career.agent_tools.material_tools import make_generate_material_tool
 from career.agent_tools.models import ToolReason, ToolResult, ToolStatus
@@ -42,11 +49,13 @@ from career.agent_tools.session_state import (
 __all__ = [
     "CareerTools",
     "DEFAULT_FREE_SLOT_LIMIT",
+    "DEFAULT_MAIL_EVENT_LIMIT",
     "DEFAULT_SESSION_STORE",
     "DEFAULT_SLOT_DURATION_MINUTES",
     "DEFAULT_TOOL_LIMIT",
     "MAX_CONFLICT_RESULTS",
     "MAX_FREE_SLOT_LIMIT",
+    "MAX_MAIL_EVENT_LIMIT",
     "MAX_SESSION_JOBS",
     "MAX_TOOL_LIMIT",
     "SESSION_CONFIG_KEY",
@@ -60,6 +69,7 @@ __all__ = [
     "make_explain_job_match_tool",
     "make_find_free_slots_tool",
     "make_generate_material_tool",
+    "make_list_mail_events_tool",
     "make_match_jobs_tool",
     "make_search_jobs_tool",
 ]
