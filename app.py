@@ -6,7 +6,10 @@ import streamlit as st
 from agent.react_agent import ReactAgent
 from career.job_import_page import render_job_import_page
 from career.job_search_page import render_job_search_page
+from career.mail_page import render_mail_page
 from career.resume_page import render_resume_page
+from career.schedule import ScheduleService
+from career.schedule_page import get_schedule_repository, render_schedule_page
 from config import settings
 from memory.conversation import Conversation
 
@@ -202,8 +205,11 @@ def chat_page():
 
     try:
         if "agent" not in st.session_state:
-            # 只在当前浏览器会话首次使用时创建模型和工具。
-            st.session_state.agent = ReactAgent(conversation=store)
+            # 只在当前浏览器会话首次使用时创建模型和工具；日程工具注入与页面共享的仓储。
+            st.session_state.agent = ReactAgent(
+                conversation=store,
+                schedule_service=ScheduleService(get_schedule_repository()),
+            )
     except ValueError as exc:
         st.warning(str(exc))
         st.stop()
@@ -230,11 +236,20 @@ def chat_page():
             st.rerun()
 
 
+def build_app_pages():
+    """应用导航页清单：保留原有页面并接入 B4 邮件、日程页面。"""
+    return [
+        st.Page(chat_page, title="对话", icon=":material/chat:", default=True),
+        st.Page(render_job_search_page, title="岗位搜索", icon=":material/search:"),
+        st.Page(render_job_import_page, title="导入岗位", icon=":material/edit_note:"),
+        st.Page(render_resume_page, title="简历管理", icon=":material/description:"),
+        st.Page(render_mail_page, title="邮件", icon=":material/mail:"),
+        st.Page(render_schedule_page, title="日程", icon=":material/calendar_month:"),
+    ]
+
+
 st.set_page_config(page_title="职序 · CareerFlow", page_icon=":material/work:", layout="wide")
-pages = [
-    st.Page(chat_page, title="对话", icon=":material/chat:", default=True),
-    st.Page(render_job_search_page, title="岗位搜索", icon=":material/search:"),
-    st.Page(render_job_import_page, title="导入岗位", icon=":material/edit_note:"),
-    st.Page(render_resume_page, title="简历管理", icon=":material/description:"),
-]
-st.navigation(pages).run()
+# 应用顶层先初始化/取得当前浏览器会话唯一共享的日程仓储；后续页面切换、
+# 聊天切换与 Streamlit 普通重跑都复用同一实例，ReactAgent 与页面共享它。
+get_schedule_repository()
+st.navigation(build_app_pages()).run()
