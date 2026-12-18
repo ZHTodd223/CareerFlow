@@ -1,6 +1,6 @@
 # A2 实现说明：业务数据持久化
 
-基线：`main @ c5d81c2`；分支：`feat/a2-persistence`。设计与表结构已于 2026-12-18 获负责人批准（见 [A-A2-design.md](A-A2-design.md)）。本任务只交付 A2，不进入 A3，不修改工作流。
+开工基线：`main @ c5d81c2`；最终已合入最新 `origin/main @ a4284bc`（合并提交 `943bb7d`）；分支：`feat/a2-persistence`。设计与表结构已于 2026-12-18 获负责人批准（见 [A-A2-design.md](A-A2-design.md)）。本任务只交付 A2，不进入 A3，不修改工作流。
 
 ## 1. 交付范围
 
@@ -80,11 +80,11 @@ favorites = MySQLFavoriteRepository(database)
 
 - 内存/服务模块：`uv run python -m unittest tests.test_db -v` → **Ran 8 tests / OK**。覆盖 CRUD、唯一键大小写区分、状态机/幂等/非法转换、应用服务快照、收藏幂等、材料保存/外键/改绑拒绝、可信记录生命周期与篡改副本不能清空服务端未解决断言。
 - 真实 MySQL 模块：`RUN_MYSQL_TESTS=1` + 专用环境变量 → **Ran 7 tests / OK**（本机实测 7.675s，MySQL `8.0.44`）。覆盖空库执行 schema、四表存在、投递/收藏/材料 CRUD、唯一键大小写、状态事件行数、幂等、非法转换不变、事件写入失败事务回滚、材料改绑拒绝、确认门、全新连接/实例重读以及代表性业务验收。
-- 最终全量回归（MySQL 开关未开）：`uv run python -m unittest discover -s tests` → **Ran 800 tests in 28.640s / OK (skipped=16)**。基线为 785 项 OK (skipped=9)；新增 8 项内存测试通过，新增 7 项真实 MySQL 测试按开关跳过（`RUN_MYSQL_TESTS` 默认未设置，故跳过数 9→16）；跳过的测试不计为通过。
+- 最终全量回归（合入最新 `origin/main @ a4284bc` 后，开启真实 MySQL）：设置 `RUN_MYSQL_TESTS=1` 与专用 `CAREERFLOW_MYSQL_*` 后执行 `uv run python -m unittest discover -s tests -v` → **Ran 804 tests in 30.575s / OK (skipped=9)**。开工基线为 785 项 OK (skipped=9)；最新 main 带来 4 项，本任务新增 15 项（8 项内存/服务 + 7 项真实 MySQL）最终全部实际执行。`skipped=9` 为既有的真实模型/外部服务开关项；真实 MySQL 7 项本次未跳过，跳过的既有项不计为通过。
 
 ## 5. 真实 MySQL 验收结果
 
-环境：本机 Windows 安装的 MySQL Server **8.0.44**；为隔离验收以用户态实例监听 `127.0.0.1:33306`，使用专用 `careerflow_a2_test` 库和仅访问该测试库的临时账号（验收后清理），未使用真实简历、真实岗位或真实投递。测试前从空库/干净四表重新执行 `career/db/schema.sql`。
+环境：本机 Windows 安装的 MySQL Server **8.0.44**；为隔离验收以用户态实例监听 `127.0.0.1:33306`，使用专用 `careerflow_a2_test` 库和仅访问该测试库的临时账号（验收后清理），未使用真实简历、真实岗位或真实投递。测试前从空库/干净四表重新执行 `career/db/schema.sql`。`RUN_MYSQL_TESTS=1` 时上述 7 项真实 MySQL 测试也包含在全量 804 项中一起通过。
 
 结果：`tests.test_db_mysql` 7 项全部通过，无跳过。代表性业务链路 `test_business_acceptance_create_material_confirm_submit_interview` 使用合成数据实际跑通：
 1. `ApplicationService.create` 写入投递草稿；
