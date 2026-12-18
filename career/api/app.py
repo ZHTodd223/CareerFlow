@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from career.api.deps import ApiServices, build_services
 from career.api.errors import register_exception_handlers
 from career.api.routers import applications, favorites, health, materials
+from career.api.trusted_inputs import ToolSessionMaterialContextProvider, TrustedMaterialContextProvider
 
 DESCRIPTION = (
     "CareerFlow 本地后端 API。投递记录仅做本地模拟，不执行真实投递；"
@@ -24,6 +25,7 @@ def create_app(
     *,
     services: ApiServices | None = None,
     storage_backend: str | None = None,
+    trusted_material_provider: TrustedMaterialContextProvider | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="CareerFlow API",
@@ -32,6 +34,11 @@ def create_app(
         openapi_tags=TAGS_METADATA,
     )
     app.state.services = services if services is not None else build_services(storage_backend=storage_backend)
+    app.state.trusted_material_provider = (
+        trusted_material_provider
+        if trusted_material_provider is not None
+        else ToolSessionMaterialContextProvider()
+    )
     register_exception_handlers(app)
     app.include_router(health.router)
     app.include_router(materials.router)

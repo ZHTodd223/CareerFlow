@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path
 
-from career.api.deps import get_material_service
+from career.api.deps import get_material_service, get_trusted_material_context
 from career.api.errors import ERROR_RESPONSES
 from career.api.schemas import (
     MaterialConfirmRequest,
@@ -13,6 +13,7 @@ from career.api.schemas import (
 )
 from career.db.errors import MaterialNotFoundError
 from career.db.service import MaterialRecordService
+from career.api.trusted_inputs import TrustedMaterialContext
 
 router = APIRouter(
     prefix="/api/materials",
@@ -30,12 +31,13 @@ MaterialId = Annotated[str, Path(min_length=1, max_length=36)]
 )
 def generate_material(
     payload: MaterialGenerateRequest,
+    context: TrustedMaterialContext = Depends(get_trusted_material_context),
     service: MaterialRecordService = Depends(get_material_service),
 ) -> MaterialResponse:
     return service.generate(
         payload.application_id,
-        payload.resume,
-        payload.job,
+        context.resume,
+        context.job,
         payload.material_type,
         consented=payload.consented,
     )

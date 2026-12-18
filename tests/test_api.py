@@ -11,9 +11,11 @@ from unittest import TestCase
 
 from fastapi.testclient import TestClient
 
+from career.agent_tools.session_state import ToolSessionStore
 from career.api.app import create_app
 from career.api.deps import ApiServices
 from career.api.services import FavoriteService
+from career.api.trusted_inputs import ToolSessionMaterialContextProvider
 from career.db import (
     MemoryApplicationRepository,
     MemoryDatabase,
@@ -21,11 +23,13 @@ from career.db import (
     MemoryMaterialRepository,
     RepositoryUnavailableError,
 )
+from career.db.models import Application
 from career.db.service import ApplicationService, MaterialRecordService
 from career.jobs.models import Job, RecruitType
 from career.materials import MaterialService
 from career.materials.models import GeneratedMaterialBlock, MaterialGenerationOutput
 from career.schemas import ConfirmedResume, EvidenceFact, JobPreferences, ResumeProfile
+from pydantic import ValidationError
 
 NOW = datetime(2026, 12, 18, 5, 0, 0, tzinfo=timezone.utc)
 
@@ -107,7 +111,29 @@ def make_services(model=None) -> tuple[ApiServices, MemoryDatabase, object]:
 class ApiTestBase(TestCase):
     def setUp(self) -> None:
         self.services, self.database, self.model = make_services()
-        self.client = TestClient(create_app(services=self.services))
+        self.session_id = "a3-synthetic-session"
+        self.session_store = ToolSessionStore()
+        self.trusted_provider = ToolSessionMaterialContextProvider(self.session_store)
+        self.client = TestClient(
+            create_app(
+                services=self.services,
+                trusted_material_provider=self.trusted_provider,
+            )
+        )
+
+    def session_state(self, session_id: str | None = None):
+        return self.session_store.for_session(session_id or self.session_id)
+
+    def trust_resume(self, resume: ConfirmedResume | None = None) -> None:
+        self.session_state().confirmed_resume = resume if resume is not None else make_resume()
+
+    def trust_job(self, job: Job | None = None) -> None:
+        self.session_state().remember_jobs([job if job is not None else make_job()])
+
+    def trust_session(self, *, job: Job | None = None, resume: ConfirmedResume | None = None) -> None:
+        """把 A4/宿主应写入的可信简历与岗位同步到当前测试会话。"""
+        self.trust_resume(resume)
+        self.trust_job(job)
 
     def create_application(self, source_job_id: str = "api-job-1") -> dict:
         response = self.client.post(
@@ -122,10 +148,10 @@ class ApiTestBase(TestCase):
         return response.json()
 
     def material_payload(self, application_id: str, **overrides) -> dict:
+        # 客户端只提供 session_id/业务标识/类型/授权，不提供简历或岗位对象。
         payload = {
+            "session_id": self.session_id,
             "application_id": application_id,
-            "resume": resume_payload(),
-            "job": job_payload(),
             "material_type": "cover_letter",
             "consented": True,
         }
@@ -184,7 +210,11 @@ class ApiDocsAndHealthTests(ApiTestBase):
         serialized = str(schema)
         self.assertNotIn("unsupported_statements", serialized)
         self.assertNotIn("MaterialRecord", schemas)
-        self.assertIn("consented", schemas["MaterialGenerateRequest"]["properties"])
+        generate_props = schemas["MaterialGenerateRequest"]["properties"]
+        self.assertIn("session_id", generate_props)
+        self.assertIn("consented", generate_props)
+        self.assertNotIn("resume", generate_props)
+        self.assertNotIn("job", generate_props)
         self.assertIn("acknowledged", schemas["MaterialConfirmRequest"]["properties"])
 
 
@@ -266,6 +296,21 @@ class ApplicationApiTests(ApiTestBase):
             {"job": job_payload(job), "resume_confirmed_at": "2026-12-18T05:00:00"},
         ):
             self.assertEqual(self.client.post("/api/applications", json=bad).status_code, 422, bad)
+        # 岗位字段在 HTTP 边界按 A2 JobSnapshot 约束校验：超长应 422，不能把 Pydantic ValidationError 漏成 500。
+        for field, value in (
+            ("source", "a" * 65),
+            ("source_job_id", "x" * 256),
+            ("title", "x" * 256),
+            ("company", "x" * 256),
+        ):
+            bad_job = {**job_payload(job), field: value}
+            response = self.client.post("/api/applications", json={"job": bad_job})
+            self.assertEqual(response.status_code, 422, (field, response.text))
+            self.assertNotEqual(response.status_code, 500)
+        # 上界本身允许（64/255），确保不是把合法输入误拒。
+        boundary_job = make_job("b" * 255, source="a" * 64)
+        boundary = self.client.post("/api/applications", json={"job": job_payload(boundary_job)})
+        self.assertEqual(boundary.status_code, 201, boundary.text)
         # GET /api/applications 查询参数。
         for params in ({"status": "unknown"}, {"limit": 0}, {"limit": 101}, {"offset": -1}):
             self.assertEqual(self.client.get("/api/applications", params=params).status_code, 422, params)
@@ -301,6 +346,7 @@ class MaterialApiTests(ApiTestBase):
 
     def test_generate_get_and_confirm_happy_path(self):
         application = self.create_application()
+        self.trust_session()
         generated = self.generate(application["application_id"])
         self.assertEqual(generated.status_code, 201, generated.text)
         body = generated.json()
@@ -333,18 +379,38 @@ class MaterialApiTests(ApiTestBase):
         self.assertEqual(reread.json()["confirmed"]["content"], body["draft"]["content"])
 
     def test_material_consent_trust_unresolved_and_errors(self):
-        with self.subTest("no application and no consent never call model"):
+        with self.subTest("no application"):
             missing_app = self.generate("missing")
             self.assert_error(missing_app, 404, "application_not_found")
             self.assertEqual(self.model.calls, 0)
         application = self.create_application()
         application_id = application["application_id"]
+
+        # 可信会话上下文缺失（无、仅简历、仅岗位）都是受控 409，模型不被调用、不落库。
+        for missing_step in ("none", "resume_only", "job_only"):
+            if missing_step == "resume_only":
+                self.trust_resume()
+            elif missing_step == "job_only":
+                self.session_state().confirmed_resume = None
+                self.trust_job()
+            response = self.generate(application_id)
+            self.assert_error(response, 409, "trusted_material_context_missing")
+            self.assertEqual(self.model.calls, 0, missing_step)
+            self.assertEqual(self.database.materials, {}, missing_step)
+        # 别的会话中有可信数据也不能被当前 session_id 使用。
+        other_state = self.session_state("other-session")
+        other_state.confirmed_resume = make_resume()
+        other_state.remember_jobs([make_job()])
+        self.assert_error(self.generate(application_id), 409, "trusted_material_context_missing")
+
+        # 仅由服务端 provider 注入当前会话的可信对象；请求本身不能带 resume/job。
+        self.trust_session()
         denied = self.generate(application_id, consented=False)
         self.assert_error(denied, 403, "material_consent_required")
         self.assertEqual(self.model.calls, 0)
         self.assertEqual(self.database.materials, {})
 
-        # 省略、数字或字符串均不能冒充授权；客户端伪造完整材料字段直接 422。
+        # 省略、数字或字符串均不能冒充授权；客户端伪造完整对象/内部字段直接 422。
         bad_payload = self.material_payload(application_id)
         del bad_payload["consented"]
         self.assertEqual(self.client.post("/api/materials/generate", json=bad_payload).status_code, 422)
@@ -353,6 +419,8 @@ class MaterialApiTests(ApiTestBase):
                 self.generate(application_id, consented=bad_consent).status_code, 422, bad_consent
             )
         for extra_key, extra_value in (
+            ("resume", resume_payload()),
+            ("job", job_payload()),
             ("material_id", "forged-material"),
             ("confirmed", {"content": "伪造快照"}),
             ("unsupported_statements", []),
@@ -367,15 +435,18 @@ class MaterialApiTests(ApiTestBase):
                 bad_material_type,
             )
         self.assertEqual(self.generate("x" * 37).status_code, 422)
-        self.assertEqual(self.generate(application_id, job=job_payload(make_job("wrong-job"))).status_code, 409, "岗位与投递不匹配")
+        self.assertEqual(self.generate(application_id, session_id="").status_code, 422)
+        self.assertEqual(self.generate(application_id, session_id="x" * 201).status_code, 422)
+        self.assertEqual(self.generate(application_id, session_id="missing-session").status_code, 409)
         self.assertEqual(self.model.calls, 0)
-        naive_resume = resume_payload()
-        naive_resume["confirmed_at"] = "2026-12-18T05:00:00"
-        self.assert_error(
-            self.generate(application_id, resume=naive_resume), 400, "material_input_invalid"
-        )
+
+        # 受信 provider 若给出无时区的伪确认简历，A1 的输入校验错误应映射 400，而非 500。
+        naive_resume = make_resume().model_copy(update={"confirmed_at": datetime(2026, 12, 18, 5, 0, 0)})
+        self.trust_resume(naive_resume)
+        self.assert_error(self.generate(application_id), 400, "material_input_invalid")
         self.assertEqual(self.model.calls, 0)
         self.assertEqual(self.database.materials, {})
+        self.trust_session()
 
         # 缺记录与确认门的错误映射。
         self.assert_error(self.client.get("/api/materials/missing"), 404, "material_not_found")
@@ -385,7 +456,7 @@ class MaterialApiTests(ApiTestBase):
             "material_not_found",
         )
         generated = self.generate(application_id)
-        self.assertEqual(generated.status_code, 201)
+        self.assertEqual(generated.status_code, 201, generated.text)
         material_id = generated.json()["material_id"]
         self.assertEqual(self.model.calls, 1)
         for bad_body in ({"acknowledged": 1}, {"acknowledged": "true"}, {"acknowledged": None}, {"acknowledged": True, "confirmed": {}}):
@@ -407,8 +478,11 @@ class MaterialApiTests(ApiTestBase):
         self.services, self.database, self.model = make_services(
             FakeMaterialModel(text="我叫王小明，今年24岁，精通量子计算。")
         )
-        self.client = TestClient(create_app(services=self.services))
+        self.client = TestClient(
+            create_app(services=self.services, trusted_material_provider=self.trusted_provider)
+        )
         application = self.create_application()
+        self.trust_session()
         generated = self.generate(application["application_id"])
         self.assertEqual(generated.status_code, 201, generated.text)
         body = generated.json()
@@ -428,8 +502,11 @@ class MaterialApiTests(ApiTestBase):
         self.services, self.database, self.model = make_services(
             FakeMaterialModel(error=RuntimeError("synthetic model failure"))
         )
-        self.client = TestClient(create_app(services=self.services))
+        self.client = TestClient(
+            create_app(services=self.services, trusted_material_provider=self.trusted_provider)
+        )
         application = self.create_application()
+        self.trust_session()
         response = self.generate(application["application_id"])
         self.assert_error(response, 502, "material_generation_failed")
         self.assertEqual(self.database.materials, {})
@@ -462,6 +539,14 @@ class FavoriteApiTests(ApiTestBase):
         remaining = self.client.get("/api/favorites")
         self.assertEqual([item["job"]["source_job_id"] for item in remaining.json()], ["case-job"])
 
+        overlong_jobs = (
+            {**job_payload(make_job("long-source")), "source": "a" * 65},
+            {**job_payload(make_job("long-id")), "source_job_id": "x" * 256},
+            {**job_payload(make_job("long-title")), "title": "x" * 256},
+            {**job_payload(make_job("long-company")), "company": "x" * 256},
+        )
+        for bad_job in overlong_jobs:
+            self.assertEqual(self.client.post("/api/favorites", json={"job": bad_job}).status_code, 422, bad_job)
         self.assertEqual(self.client.post("/api/favorites", json={"job": {} }).status_code, 422)
         self.assertEqual(
             self.client.post("/api/favorites", json={"job": job_payload(make_job()), "user_id": "forged"}).status_code,
@@ -469,7 +554,13 @@ class FavoriteApiTests(ApiTestBase):
         )
         for params in ({"limit": 0}, {"limit": 101}):
             self.assertEqual(self.client.get("/api/favorites", params=params).status_code, 422)
-        for bad_identity in ("not-an-identity", "Job_Radar:case", "job_radar:", "job_radar:" + "x" * 320):
+        for bad_identity in (
+            "not-an-identity",
+            "Job_Radar:case",
+            "job_radar:",
+            "a" * 65 + ":x",
+            "job_radar:" + "x" * 256,
+        ):
             self.assertEqual(self.client.delete("/api/favorites/" + bad_identity).status_code, 422, bad_identity)
 
 
@@ -484,9 +575,10 @@ class ApiRepresentativeClosureTests(ApiTestBase):
         self.assertEqual(created.status_code, 201, created.text)
         application_id = created.json()["application_id"]
 
+        self.trust_session(job=job)
         generated = self.client.post(
             "/api/materials/generate",
-            json=self.material_payload(application_id, job=job_payload(job)),
+            json=self.material_payload(application_id),
         )
         self.assertEqual(generated.status_code, 201, generated.text)
         material_id = generated.json()["material_id"]
@@ -549,6 +641,27 @@ class ApiUnavailableMappingTests(TestCase):
         ):
             self.assertEqual(response.status_code, 503, response.text)
             self.assertEqual(response.json()["detail"]["code"], "repository_unavailable")
+
+    def test_unhandled_model_validation_maps_to_422_not_500(self):
+        class ValidationFailingApplications:
+            def create(self, job, *, note="", resume_confirmed_at=None):
+                try:
+                    Application.model_validate({})
+                except ValidationError as exc:
+                    raise exc
+
+        class Unused:
+            pass
+
+        services = ApiServices(
+            applications=ValidationFailingApplications(),
+            materials=Unused(),
+            favorites=Unused(),
+        )
+        client = TestClient(create_app(services=services))
+        response = client.post("/api/applications", json={"job": job_payload(make_job())})
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "model_validation_failed")
 
 
 if __name__ == "__main__":

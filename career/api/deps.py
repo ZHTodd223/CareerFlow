@@ -4,9 +4,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 
-from fastapi import Request
+from fastapi import Depends, Request
 
 from career.api.services import FavoriteService
+from career.api.errors import TrustedMaterialContextMissingError
+from career.api.schemas import MaterialGenerateRequest
+from career.api.trusted_inputs import TrustedMaterialContext, TrustedMaterialContextProvider
 from career.db.memory_repository import (
     MemoryApplicationRepository,
     MemoryDatabase,
@@ -15,6 +18,7 @@ from career.db.memory_repository import (
 )
 from career.db.repositories import ApplicationRepository, FavoriteRepository, MaterialRepository
 from career.db.service import ApplicationService, MaterialRecordService
+from career.db.errors import ApplicationNotFoundError
 
 
 @dataclass(frozen=True)
@@ -87,3 +91,29 @@ def get_material_service(request: Request) -> MaterialRecordService:
 def get_favorite_service(request: Request) -> FavoriteService:
     return _services(request).favorites
 
+
+def get_trusted_material_provider(request: Request) -> TrustedMaterialContextProvider:
+    provider = getattr(request.app.state, "trusted_material_provider", None)
+    if provider is None:
+        raise RuntimeError("应用未装配可信材料上下文 provider")
+    return provider
+
+
+def get_trusted_material_context(
+    payload: MaterialGenerateRequest,
+    applications: ApplicationService = Depends(get_application_service),
+    provider: TrustedMaterialContextProvider = Depends(get_trusted_material_provider),
+) -> TrustedMaterialContext:
+    """先按 application_id 找服务端投递，再按会话与该岗位 identity 取可信简历/岗位。"""
+    application = applications.get(payload.application_id)
+    if application is None:
+        raise ApplicationNotFoundError(f"投递记录不存在：{payload.application_id}")
+    context = provider.resolve(
+        session_id=payload.session_id,
+        job_identity=application.job.identity,
+    )
+    if context is None:
+        raise TrustedMaterialContextMissingError(
+            "当前会话缺少服务端已确认简历或可信岗位，请先在会话中完成简历确认并保存岗位。"
+        )
+    return context

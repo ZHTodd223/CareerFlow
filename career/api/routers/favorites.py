@@ -23,7 +23,7 @@ JobIdentity = Annotated[
     Path(
         min_length=3,
         max_length=320,
-        pattern=r"^[a-z][a-z0-9_]*:.+$",
+        pattern=r"^[a-z][a-z0-9_]{0,63}:.{1,255}$",
         description="岗位身份 <source>:<source_job_id>",
     ),
 ]

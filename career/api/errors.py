@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 
 from career.api.schemas import ErrorResponse
 from career.db.errors import (
@@ -22,6 +23,10 @@ from career.materials.models import (
     MaterialValidationError,
 )
 
+
+class TrustedMaterialContextMissingError(Exception):
+    """当前会话没有服务端可信的已确认简历或可信岗位。"""
+
 # 基类 RepositoryError 只兜底业务冲突（如岗位与投递不匹配）；子类优先命中。
 ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     ApplicationDuplicateError: (409, "application_duplicate"),
@@ -36,6 +41,9 @@ ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     MaterialGenerationError: (502, "material_generation_failed"),
     RepositoryUnavailableError: (503, "repository_unavailable"),
     RepositoryError: (409, "repository_conflict"),
+    TrustedMaterialContextMissingError: (409, "trusted_material_context_missing"),
+    # 服务层构造领域模型时的兜底：请求边界应已校验，未命中时不得泄漏为 500。
+    ValidationError: (422, "model_validation_failed"),
 }
 
 ERROR_RESPONSES: dict[int | str, dict] = {
@@ -61,4 +69,3 @@ def _make_handler(status_code: int, code: str):
 def register_exception_handlers(app: FastAPI) -> None:
     for error_type, (status_code, code) in ERROR_MAPPINGS.items():
         app.add_exception_handler(error_type, _make_handler(status_code, code))
-
