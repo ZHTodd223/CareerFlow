@@ -1,0 +1,40 @@
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import AppShell from '@/components/layout/AppShell.vue'
+import DashboardView from '@/views/DashboardView.vue'
+import PlaceholderView from '@/views/PlaceholderView.vue'
+import { placeholderDefinitions } from '@/data/navigation'
+
+const placeholderRoutes: RouteRecordRaw[] = Object.values(placeholderDefinitions).map((page) => ({
+  path: page.routeName,
+  name: page.routeName,
+  component: PlaceholderView,
+  meta: { title: page.title, code: page.code },
+}))
+
+const routes: RouteRecordRaw[] = [
+  {
+    path: '/',
+    component: AppShell,
+    children: [
+      {
+        path: '',
+        name: 'dashboard',
+        component: DashboardView,
+        meta: { title: '求职工作台', code: 'Overview / 01' },
+      },
+      ...placeholderRoutes,
+    ],
+  },
+  { path: '/:pathMatch(.*)*', redirect: '/' },
+]
+
+const router = createRouter({
+  history: createWebHistory(import.meta.env.BASE_URL),
+  routes,
+  scrollBehavior(_to, _from, savedPosition) {
+    if (savedPosition) return savedPosition
+    return { top: 0 }
+  },
+})
+
+export default router
