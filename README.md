@@ -21,6 +21,18 @@ uv run streamlit run app.py --server.address 127.0.0.1
 
 命令行空行退出。同一会话 ID 可恢复历史。两个入口共享 local 用户，避免同时写同一会话。仅供本机学习，无鉴权。若要指定临时目录，请先将 TEMP、TMP 和 uv 缓存指向允许写入的工作盘。
 
+## OfferPilot 前端（P6-C1）
+
+独立前端工程位于 [`frontend/`](frontend/README.md)，当前仅完成工程初始化、公共导航布局与 Mock 版求职工作台首页，不连接后端、模型、招聘平台或邮箱。
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+默认访问 `http://127.0.0.1:5173`。路由、Mock 数据边界与目录说明见[前端说明](frontend/README.md)。
+
 ## 合成演示环境（P6-A）
 
 面向演示/验收的隔离环境：初始化独立 MySQL 演示库、独立运行目录与合成数据（6 封合成邮件、6 条预置事件、2 条固定课程、1 份合成 PDF 简历、5 条合成手动岗位）。不依赖 L6 临时文件、个人绝对路径或真实快照岗位 ID；不清空既有数据库，也不读取真实邮箱/真实向量库。设计与验收见 [P6-A 阶段说明](docs/P6-A.md)。

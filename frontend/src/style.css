@@ -1,0 +1,102 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@theme {
+  --color-brand: #6366f1;
+  --color-brand-hover: #5558e3;
+  --color-canvas: #f6f7fb;
+  --color-ink: #242438;
+  --color-line: #e7e9f2;
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --font-quote: Georgia, "Times New Roman", "Songti SC", serif;
+}
+
+@layer base {
+  html {
+    min-width: 320px;
+    background: #f6f7fb;
+    color-scheme: light;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    min-width: 320px;
+    min-height: 100dvh;
+    margin: 0;
+    overflow-x: clip;
+    background: #f6f7fb;
+    color: #242438;
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  #app {
+    min-height: 100dvh;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  ::selection {
+    background: #dfe2ff;
+    color: #242438;
+  }
+}
+
+@layer components {
+  .surface-card {
+    border: 1px solid #e7e9f2;
+    border-radius: 14px;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(36, 36, 56, 0.025), 0 8px 24px rgba(49, 50, 88, 0.03);
+  }
+
+  .section-title {
+    margin: 0;
+    color: #242438;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+  }
+
+  .section-link {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 4px;
+    border-radius: 5px;
+    color: #686c83;
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1;
+    text-decoration: none;
+    outline: none;
+    transition: color 150ms ease;
+  }
+
+  .section-link:hover {
+    color: #565acc;
+  }
+
+  .section-link:focus-visible {
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.28);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .section-link {
+    transition: none;
+  }
+}
