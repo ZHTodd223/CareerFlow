@@ -210,6 +210,15 @@ export function getRevokedDuringTaskText(scope: DataScope): string {
   ].join('\n')
 }
 
+export function getAuthorizationChangedText(scope: DataScope): string {
+  const label = DATA_SCOPE_META[scope].label
+  return [
+    `检测到「${label}」的授权在本次处理过程中发生了变化，为避免使用过期授权，后续步骤已停止。`,
+    '',
+    '已经展示的历史内容仍保留在对话中。如需继续，请基于当前授权重新发起任务。',
+  ].join('\n')
+}
+
 export function getAuthorizationRequiredAgainText(scope: DataScope): string {
   const label = DATA_SCOPE_META[scope].label
   return [

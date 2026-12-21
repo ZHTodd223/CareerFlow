@@ -20,6 +20,7 @@ import {
   EMAIL_SUMMARY,
   findApprovalDecision,
   getAlreadyDeniedText,
+  getAuthorizationChangedText,
   getAuthorizationRequiredAgainText,
   getAuthorizedScopeCount,
   getClosingText,
@@ -197,6 +198,13 @@ function requestAuthorization(
 
 type ContinuationResult = 'completed' | 'revoked'
 
+/** Chooses accurate copy when a run stops because the grant changed underneath it. */
+function getStoppedContinuationText(conversation: AssistantConversation, scope: DataScope): string {
+  return conversation.authorizations[scope].status === 'authorized'
+    ? getAuthorizationChangedText(scope)
+    : getRevokedDuringTaskText(scope)
+}
+
 /**
  * Creates a guard that is only satisfied while the scope keeps the exact
  * authorization revision that was active when the task started. Revoking or
@@ -290,7 +298,7 @@ async function runPromptTask(
   const authorization = conversation.authorizations[steps.scope]
   if (authorization.status === 'authorized') {
     const result = await runGrantedContinuation(conversation, assistant, scenario, signal)
-    if (result === 'revoked') await streamText(assistant, getRevokedDuringTaskText(steps.scope), signal)
+    if (result === 'revoked') await streamText(assistant, getStoppedContinuationText(conversation, steps.scope), signal)
     return
   }
   if (authorization.status === 'denied') {
@@ -328,7 +336,7 @@ async function runAuthorizationTask(
 
   await streamText(assistant, getGrantedContinuationIntro(scenario, scope), signal)
   const result = await runGrantedContinuation(conversation, assistant, scenario, signal)
-  if (result === 'revoked') await streamText(assistant, getRevokedDuringTaskText(scope), signal)
+  if (result === 'revoked') await streamText(assistant, getStoppedContinuationText(conversation, scope), signal)
 }
 
 function interruptRunningTools(assistant: ChatMessage, cancelled: boolean) {
