@@ -21,6 +21,27 @@ uv run streamlit run app.py --server.address 127.0.0.1
 
 命令行空行退出。同一会话 ID 可恢复历史。两个入口共享 local 用户，避免同时写同一会话。仅供本机学习，无鉴权。若要指定临时目录，请先将 TEMP、TMP 和 uv 缓存指向允许写入的工作盘。
 
+## 合成演示环境（P6-A）
+
+面向演示/验收的隔离环境：初始化独立 MySQL 演示库、独立运行目录与合成数据（6 封合成邮件 + 6 条预置事件、2 条合成固定课程、1 份合成 PDF 简历）。不依赖 L6 临时文件、个人绝对路径或真实快照岗位 ID；不清空既有数据库，也不读取真实邮箱/真实向量库。设计、验收结果与未完成事项见 [P6-A 阶段说明](docs/P6-A.md)。
+
+在仓库根目录的**同一个 PowerShell 窗口**执行以下步骤（MySQL 8.0+；账号需能创建新库，或已有空演示库；演示库名必须 `demo_` 开头或 `_demo` 结尾，不要使用真实业务库名）：
+
+```powershell
+$env:CAREERFLOW_MYSQL_HOST = '127.0.0.1'
+$env:CAREERFLOW_MYSQL_PORT = '3306'
+$env:CAREERFLOW_MYSQL_USER = '<你的账号>'
+$env:CAREERFLOW_MYSQL_PASSWORD = '<你的密码>'
+$env:CAREERFLOW_MYSQL_DATABASE = 'careerflow_demo'
+uv run python -m career.demo_seed init
+uv run streamlit run demo/demo_app.py --server.address 127.0.0.1 --server.port 8531 --server.headless true
+```
+
+- `init` 只在新的/空的演示库或本工具标记（`p6a_demo_seed_meta`）的演示库中建表并写入；已存在且非空但没有该标记的库会被拒绝。`--reset-demo` 只重建本工具标记的演示库和 `.runtime/demo/<database>/` 运行目录，并按当天（Asia/Shanghai）重新生成日程与邮件日期；刷新日期时再运行 `uv run python -m career.demo_seed init --reset-demo`。
+- 每个演示库对应独立运行目录 `.runtime/demo/<database>/`（`mail.db`、`seed.json`、`synthetic_resume.pdf`、`run/`，全部被 Git 忽略）。示例端口 8531 便于与真实运行区分。
+- `demo/demo_app.py` 是演示启动器：在导入 config 前清空真实 IMAP、`EMBEDDING_*`、`JOBRADAR_HOME`、`OFFERDAO_API_KEY`，使用演示 `MAIL_DB_PATH`，禁用真实岗位源与向量能力，并把工作目录、SQLite 检查点、对话历史都放到演示目录；`CHAT_*` 仍取 `.env`，用于演示里的真实模型提取（合成 PDF 等）。**不要直接用 `streamlit run app.py` 充当演示**，否则会按本机真实配置使用数据库/邮箱/向量库。
+- 演示用合成简历为 `demo/assets/synthetic_resume_a.pdf`（姓名、学校、联系方式均为虚构）。邮件主题、正文、事件提示、日程标题都明确标记合成；预置事件是合成样例，不是真实模型识别历史。所有投递、招聘方回复、日程规划仍为本地模拟，不真实投递、不发真实邮件。
+
 ## 业务数据持久化（A2/A3/A4/I2）
 
 Streamlit 左侧导航新增「求职材料」「投递记录」两个页面（本地模拟投递，不真实投递、不发送邮件）。两个页面与 FastAPI 共用 `career/business_services.py` 的业务服务装配；默认使用内存仓储，可在 `.env` 或进程环境变量中切换到已有 MySQL 配置：
