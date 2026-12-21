@@ -9,6 +9,8 @@ export interface AuthorizationState {
   scopeNote: string
   requestedAt?: string
   decidedAt?: string
+  /** Incremented on every grant/revoke so stale tasks can detect a change. */
+  revision: number
 }
 
 export type AuthorizationsByScope = Record<DataScope, AuthorizationState>
@@ -62,6 +64,8 @@ export type ApprovalStatus = 'pending' | 'approved' | 'rejected'
 export interface ApprovalBlock {
   id: string
   type: 'approval'
+  /** Stable id of the simulated business approval; card ids stay unique per message. */
+  approvalKey: string
   jobTitle: string
   company: string
   location: string
@@ -130,9 +134,10 @@ export type RetryContext =
   | {
       kind: 'authorization'
       scope: DataScope
-      decision: AuthorizationDecision
       scenario: ScenarioId
       sourcePrompt: string
+      /** Only affects the copy shown; execution always re-reads live state. */
+      deniedNow?: boolean
     }
 
 export interface ChatMessage {
@@ -151,12 +156,17 @@ export interface PendingAuthorization {
   scenario: ScenarioId
   scope: DataScope
   sourcePrompt: string
+  /** Authorization request this pending turn belongs to; revocation invalidates it. */
+  requestId: string
 }
 
 export interface ApprovalBusinessEvent {
   id: string
   type: 'approval'
+  /** Business approval id shared by every card that references the same item. */
   approvalId: string
+  /** Card that produced the decision, for traceability only. */
+  blockId?: string
   decision: 'approved' | 'rejected'
   createdAt: string
 }

@@ -133,6 +133,7 @@ export const EMAIL_SUMMARY = [
 
 export const PROGRESS_SUMMARY_TEXT = '从**演示投递记录**来看，目前有 **3 条面试进行中**、**1 条草稿等待确认**。下面这条模拟投递需要你完成人工审批。'
 export const APPROVAL_NOTICE_TEXT = '这条申请需要你明确确认。请选择“确认模拟投递”或“拒绝投递”；**此操作不会向企业发送真实简历或邮件**。'
+export const APPROVAL_ALREADY_DECIDED_TEXT = '这条模拟投递在本对话中已经完成审批，我不会再次开放同一事项的审批。下面展示已记录的结果。'
 
 export function detectScenario(prompt: string): ScenarioId {
   const text = prompt.trim().toLowerCase()
@@ -200,6 +201,24 @@ export function getAlreadyDeniedText(scope: DataScope): string {
   ].join('\n')
 }
 
+export function getRevokedDuringTaskText(scope: DataScope): string {
+  const label = DATA_SCOPE_META[scope].label
+  return [
+    `检测到「${label}」的授权已在本次处理过程中被撤销，因此后续依赖该数据的步骤已停止。`,
+    '',
+    '已经展示的历史内容仍保留在对话中；撤销授权不会删除或改写这些历史结果。如需继续，请重新授权后再发起任务。',
+  ].join('\n')
+}
+
+export function getAuthorizationRequiredAgainText(scope: DataScope): string {
+  const label = DATA_SCOPE_META[scope].label
+  return [
+    `执行这个任务需要重新确认「${label}」的读取授权：当前对话没有有效的授权记录。`,
+    '',
+    '请在下方授权卡片中重新选择；没有授权前不会读取对应数据。',
+  ].join('\n')
+}
+
 export function getClosingText(scenario: ScenarioId): string {
   switch (scenario) {
     case 'job_search':
@@ -217,6 +236,14 @@ export function getClosingText(scenario: ScenarioId): string {
   }
 }
 
+export { MOCK_APPROVAL_KEY } from '@/mocks/assistant'
+
+export function getApprovalResultText(decision: 'approved' | 'rejected'): string {
+  return decision === 'approved'
+    ? '已记录为模拟投递确认（演示）。本次操作不会向企业发送真实简历或邮件。'
+    : '已拒绝本次模拟投递，未执行任何提交。'
+}
+
 export function applyApprovalDecision(
   block: ApprovalBlock,
   decision: 'approved' | 'rejected',
@@ -226,24 +253,55 @@ export function applyApprovalDecision(
   if (block.status !== 'pending') return null
   block.status = decision
   block.decidedAt = time
-  block.resultNote = decision === 'approved'
-    ? '已记录为模拟投递确认（演示）。本次操作不会向企业发送真实简历或邮件。'
-    : '已拒绝本次模拟投递，未执行任何提交。'
+  block.resultNote = getApprovalResultText(decision)
   return {
     id: eventId,
     type: 'approval',
-    approvalId: block.id,
+    approvalId: block.approvalKey,
+    blockId: block.id,
     decision,
     createdAt: time,
   }
 }
 
-export function createPendingApprovalBlock(id: string) {
+/**
+ * Returns the recorded decision for a simulated business approval, if any.
+ * A decided approval can only be decided once per conversation.
+ */
+export function findApprovalDecision(
+  conversation: AssistantConversation,
+  approvalKey: string,
+): ApprovalBusinessEvent | undefined {
+  return conversation.events.find(
+    (event): event is ApprovalBusinessEvent => event.type === 'approval' && event.approvalId === approvalKey,
+  )
+}
+
+export function createPendingApprovalBlock(id: string, approvalKey: string) {
   return {
     id,
     type: 'approval' as const,
+    approvalKey,
     ...cloneApprovalFixture(),
     status: 'pending' as const,
+  }
+}
+
+/** Replays an already decided approval as a read-only card. */
+export function applyRecordedApprovalDecision(block: ApprovalBlock, event: ApprovalBusinessEvent): boolean {
+  if (block.status !== 'pending') return false
+  block.status = event.decision
+  block.decidedAt = event.createdAt
+  block.resultNote = getApprovalResultText(event.decision)
+  return true
+}
+
+export function createDecidedApprovalBlock(id: string, approvalKey: string, decision: 'approved' | 'rejected', decidedAt: string) {
+  return {
+    ...createPendingApprovalBlock(id, approvalKey),
+    status: decision,
+    decidedAt,
+    resultNote: getApprovalResultText(decision),
   }
 }
 

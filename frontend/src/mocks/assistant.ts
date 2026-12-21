@@ -63,7 +63,9 @@ export const MATERIAL_DRAFT: Omit<MaterialDraftBlock, 'id' | 'type'> = {
   preview: '尊敬的招聘团队：您好！我是一名希望在后端开发方向持续成长的求职者，在学习与项目中积累了 Java、Spring Boot 与数据库相关经验。期待有机会进一步介绍我的项目实践，并了解岗位的成长空间。',
 }
 
-export const APPROVAL_FIXTURE: Omit<ApprovalBlock, 'id' | 'type' | 'status'> = {
+export const MOCK_APPROVAL_KEY = 'approval-application-backend-intern'
+
+export const APPROVAL_FIXTURE: Omit<ApprovalBlock, 'id' | 'type' | 'status' | 'approvalKey'> = {
   jobTitle: 'Java 后端实习生（演示）',
   company: '青禾科技有限公司（演示）',
   location: '杭州',
@@ -87,6 +89,7 @@ export function createInitialAuthorizations(): AuthorizationsByScope {
       status: 'none',
       purpose: meta.purpose,
       scopeNote: meta.scopeNote,
+      revision: 0,
     }
   }
   return authorizations
@@ -117,7 +120,7 @@ export function cloneMaterialDraft(version = MATERIAL_DRAFT.version): Omit<Mater
   }
 }
 
-export function cloneApprovalFixture(): Omit<ApprovalBlock, 'id' | 'type' | 'status'> {
+export function cloneApprovalFixture(): Omit<ApprovalBlock, 'id' | 'type' | 'status' | 'approvalKey'> {
   return { ...APPROVAL_FIXTURE }
 }
 
@@ -150,6 +153,7 @@ function authorizedState(scope: DataScope, decidedAt: string): AuthorizationStat
     scopeNote: meta.scopeNote,
     requestedAt: earlier(decidedAt, 1),
     decidedAt,
+    revision: 1,
   }
 }
 
@@ -336,6 +340,7 @@ export function createMockAssistantWorkspace(now: Date): AssistantWorkspaceState
           {
             id: 'blk-approval-card-1',
             type: 'approval',
+            approvalKey: MOCK_APPROVAL_KEY,
             ...cloneApprovalFixture(),
             status: 'approved',
             decidedAt: earlier(approvalTime, 6),
@@ -348,7 +353,7 @@ export function createMockAssistantWorkspace(now: Date): AssistantWorkspaceState
     authorizations: approvalAuthorizations,
     events: [
       authorizationEvent('evt-approval-auth', 'applications', 'allowed', earlier(approvalTime, 8)),
-      { id: 'evt-approval-decision', type: 'approval', approvalId: 'blk-approval-card-1', decision: 'approved', createdAt: earlier(approvalTime, 6) },
+      { id: 'evt-approval-decision', type: 'approval', approvalId: MOCK_APPROVAL_KEY, blockId: 'blk-approval-card-1', decision: 'approved', createdAt: earlier(approvalTime, 6) },
     ],
     pendingTurn: null,
   })

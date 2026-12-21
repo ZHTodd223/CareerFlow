@@ -7,21 +7,28 @@ import {
   SCENARIO_AUTH_PURPOSE,
 } from '@/mocks/assistant'
 import {
+  APPROVAL_ALREADY_DECIDED_TEXT,
   APPROVAL_NOTICE_TEXT,
   applyApprovalDecision,
+  applyRecordedApprovalDecision,
+  createDecidedApprovalBlock,
   createJobMatchesBlock,
   createMaterialDraftBlock,
   createPendingApprovalBlock,
   createScheduleBlock,
   detectScenario,
   EMAIL_SUMMARY,
+  findApprovalDecision,
   getAlreadyDeniedText,
+  getAuthorizationRequiredAgainText,
   getAuthorizedScopeCount,
   getClosingText,
   getDeniedContinuationText,
   getGrantedContinuationIntro,
+  getRevokedDuringTaskText,
   getScenarioIntro,
   getToolSpec,
+  MOCK_APPROVAL_KEY,
   PROGRESS_SUMMARY_TEXT,
   RESUME_ANALYSIS_SUMMARY,
   SCENARIO_STEPS,
@@ -31,6 +38,7 @@ import {
 } from '@/services/assistant'
 import type {
   ApprovalBlock,
+  ApprovalBusinessEvent,
   AssistantConversation,
   AssistantWorkspaceState,
   AuthorizationBlock,
@@ -137,7 +145,7 @@ async function streamText(assistant: ChatMessage, text: string, signal: AbortSig
   await wait(35, signal)
 }
 
-async function runTool(assistant: ChatMessage, kind: ToolStepKind, signal: AbortSignal) {
+async function runTool(assistant: ChatMessage, kind: ToolStepKind, signal: AbortSignal): Promise<ToolRunBlock> {
   const spec = getToolSpec(kind)
   const tool = appendBlock<ToolRunBlock>(assistant, {
     id: createId('blk'),
@@ -152,6 +160,13 @@ async function runTool(assistant: ChatMessage, kind: ToolStepKind, signal: Abort
   tool.status = 'completed'
   tool.summary = spec.completedSummary
   await wait(180, signal)
+  return tool
+}
+
+function markToolRevoked(tool: ToolRunBlock) {
+  tool.status = 'failed'
+  tool.summary = '授权已撤销，本次工具结果已作废。'
+  tool.error = '你在本次工具执行期间撤销了对应数据的读取授权。'
 }
 
 function requestAuthorization(
@@ -168,6 +183,7 @@ function requestAuthorization(
   authorization.scopeNote = meta.scopeNote
   authorization.requestedAt = nowIso()
   authorization.decidedAt = undefined
+  authorization.revision += 1
   appendBlock<AuthorizationBlock>(assistant, { id: createId('blk'), type: 'authorization', scope })
   conversation.pendingTurn = {
     id: createId('pending'),
@@ -175,43 +191,81 @@ function requestAuthorization(
     scenario,
     scope,
     sourcePrompt,
+    requestId: createId('authreq'),
+  }
+}
+
+type ContinuationResult = 'completed' | 'revoked'
+
+/**
+ * Creates a guard that is only satisfied while the scope keeps the exact
+ * authorization revision that was active when the task started. Revoking or
+ * re-granting the scope bumps the revision and stops the remaining steps.
+ */
+function createAuthorizationGuard(conversation: AssistantConversation, scope: DataScope) {
+  const revision = conversation.authorizations[scope].revision
+  return () => {
+    const authorization = conversation.authorizations[scope]
+    return authorization.status === 'authorized' && authorization.revision === revision
   }
 }
 
 async function runGrantedContinuation(
+  conversation: AssistantConversation,
   assistant: ChatMessage,
   scenario: BusinessScenarioId,
   signal: AbortSignal,
-) {
+): Promise<ContinuationResult> {
   const steps = SCENARIO_STEPS[scenario]
+  const isStillAuthorized = createAuthorizationGuard(conversation, steps.scope)
+  if (!isStillAuthorized()) return 'revoked'
+
   for (const kind of steps.postAuthTools) {
-    await runTool(assistant, kind, signal)
+    const tool = await runTool(assistant, kind, signal)
+    if (!isStillAuthorized()) {
+      markToolRevoked(tool)
+      return 'revoked'
+    }
   }
 
   switch (scenario) {
     case 'job_search':
+      if (!isStillAuthorized()) return 'revoked'
       appendBlock(assistant, createJobMatchesBlock(createId('blk')))
       await streamText(assistant, getClosingText(scenario), signal)
       break
     case 'schedule_conflict':
+      if (!isStillAuthorized()) return 'revoked'
       appendBlock(assistant, createScheduleBlock(createId('blk')))
       await streamText(assistant, getClosingText(scenario), signal)
       break
-    case 'application_approval':
+    case 'application_approval': {
       await streamText(assistant, PROGRESS_SUMMARY_TEXT, signal)
+      if (!isStillAuthorized()) return 'revoked'
+      const decided = findApprovalDecision(conversation, MOCK_APPROVAL_KEY)
+      if (decided) {
+        await streamText(assistant, APPROVAL_ALREADY_DECIDED_TEXT, signal)
+        appendBlock<ApprovalBlock>(assistant, createDecidedApprovalBlock(createId('blk'), MOCK_APPROVAL_KEY, decided.decision, decided.createdAt))
+        break
+      }
       await streamText(assistant, APPROVAL_NOTICE_TEXT, signal)
-      appendBlock<ApprovalBlock>(assistant, createPendingApprovalBlock(createId('blk')))
+      if (!isStillAuthorized()) return 'revoked'
+      appendBlock<ApprovalBlock>(assistant, createPendingApprovalBlock(createId('blk'), MOCK_APPROVAL_KEY))
       break
+    }
     case 'resume_material':
       await streamText(assistant, RESUME_ANALYSIS_SUMMARY, signal)
+      if (!isStillAuthorized()) return 'revoked'
       appendBlock(assistant, createMaterialDraftBlock(createId('blk')))
       await streamText(assistant, getClosingText(scenario), signal)
       break
     case 'email_check':
       await streamText(assistant, EMAIL_SUMMARY, signal)
+      if (!isStillAuthorized()) return 'revoked'
       await streamText(assistant, getClosingText(scenario), signal)
       break
   }
+  return 'completed'
 }
 
 async function runPromptTask(
@@ -235,7 +289,8 @@ async function runPromptTask(
 
   const authorization = conversation.authorizations[steps.scope]
   if (authorization.status === 'authorized') {
-    await runGrantedContinuation(assistant, scenario, signal)
+    const result = await runGrantedContinuation(conversation, assistant, scenario, signal)
+    if (result === 'revoked') await streamText(assistant, getRevokedDuringTaskText(steps.scope), signal)
     return
   }
   if (authorization.status === 'denied') {
@@ -248,16 +303,32 @@ async function runPromptTask(
 }
 
 async function runAuthorizationTask(
+  conversation: AssistantConversation,
   assistant: ChatMessage,
   context: Extract<RetryContext, { kind: 'authorization' }>,
   signal: AbortSignal,
 ) {
-  if (context.decision === 'denied') {
-    await streamText(assistant, getDeniedContinuationText(context.scope), signal)
+  const scenario = context.scenario as BusinessScenarioId
+  const steps = SCENARIO_STEPS[scenario]
+  const scope = steps.scope
+  const authorization = conversation.authorizations[scope]
+
+  // Never trust the historical decision stored in the retry context: the
+  // authorization may have been revoked after the original request.
+  if (authorization.status === 'denied') {
+    await streamText(assistant, context.deniedNow ? getDeniedContinuationText(scope) : getAlreadyDeniedText(scope), signal)
     return
   }
-  await streamText(assistant, getGrantedContinuationIntro(context.scenario, context.scope), signal)
-  await runGrantedContinuation(assistant, context.scenario as BusinessScenarioId, signal)
+  if (authorization.status !== 'authorized') {
+    await streamText(assistant, getAuthorizationRequiredAgainText(scope), signal)
+    requestAuthorization(conversation, assistant, scenario, scope, context.sourcePrompt)
+    assistant.status = 'complete'
+    return
+  }
+
+  await streamText(assistant, getGrantedContinuationIntro(scenario, scope), signal)
+  const result = await runGrantedContinuation(conversation, assistant, scenario, signal)
+  if (result === 'revoked') await streamText(assistant, getRevokedDuringTaskText(scope), signal)
 }
 
 function interruptRunningTools(assistant: ChatMessage, cancelled: boolean) {
@@ -328,10 +399,24 @@ function selectConversation(id: string): boolean {
   return true
 }
 
+/**
+ * A blank conversation can only be reused when it never carried any
+ * authorization, approval or business event. Otherwise a fresh conversation is
+ * created so no scope state leaks into the new chat.
+ */
+function isReusableBlankConversation(conversation: AssistantConversation): boolean {
+  if (conversation.messages.length !== 0) return false
+  if (conversation.title !== '新对话') return false
+  if (conversation.pendingTurn) return false
+  if (conversation.events.length > 0) return false
+  return DATA_SCOPE_ORDER.every((scope) => {
+    const authorization = conversation.authorizations[scope]
+    return authorization.status === 'none' && !authorization.requestedAt && !authorization.decidedAt
+  })
+}
+
 function createNewConversation(): string {
-  const reusable = state.conversations.find((conversation) =>
-    conversation.messages.length === 0 && conversation.title === '新对话' && !conversation.pendingTurn,
-  )
+  const reusable = state.conversations.find((conversation) => isReusableBlankConversation(conversation))
   if (reusable) {
     reusable.updatedAt = nowIso()
     state.activeConversationId = reusable.id
@@ -425,7 +510,7 @@ function retryMessage(messageId: string): boolean {
   if (retryContext.kind === 'prompt') {
     startAssistantTask(conversation, assistant, (signal) => runPromptTask(conversation, assistant, retryContext.prompt, signal))
   } else {
-    startAssistantTask(conversation, assistant, (signal) => runAuthorizationTask(assistant, retryContext, signal))
+    startAssistantTask(conversation, assistant, (signal) => runAuthorizationTask(conversation, assistant, retryContext, signal))
   }
   return true
 }
@@ -449,6 +534,7 @@ function setScopeAuthorization(scope: DataScope, decision: AuthorizationUiDecisi
   const time = nowIso()
   authorization.status = targetStatus
   authorization.decidedAt = time
+  authorization.revision += 1
   if (decision === 'allow' && !wasPending) authorization.requestedAt = authorization.requestedAt ?? time
   appendEvent(conversation, {
     id: createId('evt'),
@@ -462,16 +548,15 @@ function setScopeAuthorization(scope: DataScope, decision: AuthorizationUiDecisi
     touchConversation(conversation, time)
     const pending: PendingAuthorization = conversation.pendingTurn
     conversation.pendingTurn = null
-    const decisionValue = decision === 'allow' ? 'allowed' : 'denied'
     const retryContext: RetryContext = {
       kind: 'authorization',
       scope,
-      decision: decisionValue,
       scenario: pending.scenario,
       sourcePrompt: pending.sourcePrompt,
+      deniedNow: decision === 'deny',
     }
     const assistant = appendAssistantMessage(conversation, time, retryContext)
-    startAssistantTask(conversation, assistant, (signal) => runAuthorizationTask(assistant, retryContext, signal))
+    startAssistantTask(conversation, assistant, (signal) => runAuthorizationTask(conversation, assistant, retryContext, signal))
   }
   return true
 }
@@ -488,6 +573,8 @@ function revokeScope(scope: DataScope): boolean {
   authorization.decidedAt = undefined
   authorization.purpose = meta.purpose
   authorization.scopeNote = meta.scopeNote
+  // Bumping the revision stops any task that is still running on the old grant.
+  authorization.revision += 1
   appendEvent(conversation, {
     id: createId('evt'),
     type: 'authorization',
@@ -505,10 +592,30 @@ function resolveApproval(messageId: string, blockId: string, decision: 'approved
   if (!message) return false
   const block = message.blocks.find((item): item is ApprovalBlock => item.type === 'approval' && item.id === blockId)
   if (!block) return false
+
+  // The simulated business approval can only be decided once per conversation,
+  // even when several cards reference the same approval.
+  const recorded = findApprovalDecision(conversation, block.approvalKey)
+  if (recorded) {
+    applyRecordedApprovalDecision(block, recorded)
+    return false
+  }
+
   const event = applyApprovalDecision(block, decision, nowIso(), createId('evt'))
   if (!event) return false
   appendEvent(conversation, event)
+  syncApprovalCards(conversation, event)
   return true
+}
+
+function syncApprovalCards(conversation: AssistantConversation, event: ApprovalBusinessEvent) {
+  for (const message of conversation.messages) {
+    for (const block of message.blocks) {
+      if (block.type === 'approval' && block.approvalKey === event.approvalId) {
+        applyRecordedApprovalDecision(block, event)
+      }
+    }
+  }
 }
 
 export function useAssistantSession() {

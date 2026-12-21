@@ -47,7 +47,7 @@ function statusMeta(authorization: AuthorizationState) {
 
     <p class="context-rule">
       <Info :size="14" :stroke-width="1.8" aria-hidden="true" />
-      <span>新建对话不会继承这里的授权；拒绝后不会继续读取对应数据。</span>
+      <span>新建对话不会继承这里的授权；撤销只停止后续读取，不会删除已展示的历史结果。</span>
     </p>
 
     <div class="scope-list">
