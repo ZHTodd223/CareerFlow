@@ -21,6 +21,62 @@ uv run streamlit run app.py --server.address 127.0.0.1
 
 命令行空行退出。同一会话 ID 可恢复历史。两个入口共享 local 用户，避免同时写同一会话。仅供本机学习，无鉴权。若要指定临时目录，请先将 TEMP、TMP 和 uv 缓存指向允许写入的工作盘。
 
+## 合成演示环境（P6-A）
+
+面向演示/验收的隔离环境：初始化独立 MySQL 演示库、独立运行目录与合成数据（6 封合成邮件、6 条预置事件、2 条固定课程、1 份合成 PDF 简历、5 条合成手动岗位）。不依赖 L6 临时文件、个人绝对路径或真实快照岗位 ID；不清空既有数据库，也不读取真实邮箱/真实向量库。设计与验收见 [P6-A 阶段说明](docs/P6-A.md)。
+
+在仓库根目录的**同一个 PowerShell 窗口**执行（MySQL 8.0+；账号需能创建新库，或已有空演示库；演示库名必须 `demo_` 开头或 `_demo` 结尾，不要使用真实业务库名）：
+
+```powershell
+$env:CAREERFLOW_MYSQL_HOST = '127.0.0.1'
+$env:CAREERFLOW_MYSQL_PORT = '3306'
+$env:CAREERFLOW_MYSQL_USER = '<你的账号>'
+$env:CAREERFLOW_MYSQL_PASSWORD = '<你的密码>'
+$env:CAREERFLOW_MYSQL_DATABASE = 'careerflow_demo'
+uv run python -m career.demo_seed init
+uv run streamlit run demo/demo_app.py --server.address 127.0.0.1 --server.port 8531 --server.headless true
+```
+
+- `init` 只在新的/空的演示库或本工具标记（`p6a_demo_seed_meta`）的演示库中建表并写入；已存在且非空但没有该标记的库会被拒绝。`--reset-demo` 只重建本工具标记的演示库和 `.runtime/demo/<database>/` 运行目录，并按当天（Asia/Shanghai）重新生成日程、邮件与岗位日期；刷新日期时再运行 `uv run python -m career.demo_seed init --reset-demo`（之后刷新浏览器/新开会话重新载入预载岗位）。
+- 每个演示库对应独立运行目录 `.runtime/demo/<database>/`（`mail.db`、`seed.json`、`synthetic_resume.pdf`、`synthetic_jobs.json`、`run/`，全部被 Git 忽略）。示例端口 8531 便于与真实运行区分。
+- **启动前数据库侧校验**：`demo/demo_app.py` 不只依赖库名与本地 `seed.json`，还会只读查询目标 MySQL 的 `p6a_demo_seed_meta`，校验 `owner=careerflow-p6a-demo`、`status=complete`、`seed_version=p6a-demo-v1`（以及 `synthetic=1`）。缺失、未完成、归属或版本不符会拒绝启动，不创建或修改业务数据；本地 `seed.json` 仅作为附加一致性检查。
+- `demo/demo_app.py` 在导入 config 前清空真实 IMAP 凭据与 `EMBEDDING_*`，禁用向量能力并使用演示 `MAIL_DB_PATH`，把工作目录、SQLite 检查点、对话历史都放到演示目录，把 `CHAT_*` 留给合成 PDF 的真实模型提取。**不要直接用 `streamlit run app.py` 充当演示**，否则会按本机真实配置使用数据库/邮箱/向量库。
+- **OfferDao 与 Job Radar 在演示启动器里不再被清空**：它们按本机 `.env`/进程环境照常启用，`岗位搜索` 页与对话的 `search_jobs` 可在已配置时正常使用（Job Radar 只读本地快照，OfferDao 官方 API）。它们返回的是**真实来源岗位**，页面按来源标识，和下列合成手动岗位严格区分；未配置时如实显示 unavailable，不影响合成主线。演示不会自动查询或更新这些外部来源。
+- **5 条合成手动岗位**在每次新演示会话启动时预载到当前会话的 `manual_job_store`（数据模型与 `导入岗位` 页确认后的 `ConfirmedImportJob`/`JobDraft` 相同，来源 `manual`，不写数据库、不调用模型）：公司名、原始 JD 文本和有效期说明均带「合成演示 / 虚构 / 非真实招聘」标记，岗位日期按演示当天相对生成。它们与真实 OfferDao/Job Radar 结果不是同一来源；用户在本会话删掉后不会被自动补回。
+- 合成简历为 `demo/assets/synthetic_resume_a.pdf`（姓名、学校、联系方式均为虚构）。邮件、事件、日程与岗位样例的提示都明确标记合成；预置事件/岗位是合成样例，不是真实模型识别或真实招聘数据。所有投递、招聘方回复、日程规划仍为本地模拟，不真实投递、不发真实邮件。
+
+### 复现“简历 → 岗位匹配 → 材料生成 → 审批 → 模拟投递”主线
+
+1. **简历**：`简历管理` → 默认“上传 PDF” → 选择 `demo/assets/synthetic_resume_a.pdf` → “读取并检查” → 勾选“我已知悉并同意将清洗后的简历文本发送至外部模型” → “发送至模型并生成待确认画像” → 核对后勾选确认 → “保存并确认画像”。（若模型改写了意向岗位/城市，请以合成 PDF 原文为准修正为逐字 `AI 应用开发实习生` 与 `杭州、上海`；hard_pass 只代表硬条件判断，仍会保留 UNKNOWN 待确认项。）
+2. **合成岗位**：`导入岗位` 页应显示“当前会话已有 5 条已确认手动岗位”。它们是手动岗位格式，不是搜索 Provider 返回，也没有新增适配器：
+
+   | 岗位身份（`manual:<UUID>`） | 场景 | 确定性匹配预期 |
+   |---|---|---|
+   | `manual:b52c24fb-5e13-55fd-afe0-50486fe6771b` | 青禾合成科技·AI 应用开发实习生·杭州 | **hard_pass=true**；城市/岗位偏好无差异；学历、届次、招聘类型为 UNKNOWN 待确认；截止日期 PASS |
+   | `manual:c61f32be-8f40-5fa7-818e-4dec557bbbe2` | 星河合成数据·同标题岗位·成都 | **hard_pass=true**；只有城市偏好不符（成都不在杭州/上海） |
+   | `manual:6778f063-d2c2-5f25-b6be-7c3f3d693d9c` | 云帆合成软件·同标题岗位·截止日期为演示当天前一天 | **hard_pass=false**；`deadline` 硬条件 **FAIL**，不是偏好差异 |
+   | `manual:429a3ae1-68f8-5bb7-b9c2-4b21c82054ac` | 晨雾合成信息·同标题岗位·未注明招聘类型/截止日期，要求硕士/2029 届 | **hard_pass=true**；`degree`/`grad_year` 为 **UNKNOWN** 待确认，不伪造 PASS/FAIL |
+   | `manual:230712d1-d510-598c-8093-683f51c85819` | 星桥合成科技·AI 应用开发实习生（后端方向）·上海 | **hard_pass=true**；仅岗位名称字面不完全匹配（`target_role` 偏好不符） |
+
+3. **岗位匹配（现有对话 Agent）**：`对话` → “新建对话” → 勾选侧边栏“允许工具使用当前已确认画像（岗位匹配与 AI 匹配解释）” → 发送例如：
+
+   ```text
+   请调用 match_jobs 工具，对当前会话中以下手动岗位做确定性匹配并汇报 hard_pass、各项 criteria 与偏好差异；不要调用 search_jobs 重新联网搜索：
+   manual:b52c24fb-5e13-55fd-afe0-50486fe6771b
+   manual:c61f32be-8f40-5fa7-818e-4dec557bbbe2
+   manual:6778f063-d2c2-5f25-b6be-7c3f3d693d9c
+   manual:429a3ae1-68f8-5bb7-b9c2-4b21c82054ac
+   manual:230712d1-d510-598c-8093-683f51c85819
+   ```
+
+   预期 4 个 `hard_pass=true`、1 个 `false`（云帆·deadline）；偏好差异与 UNKNOWN 如上表。需要 AI 解释时可在同一对话对某一通过硬条件的 identity 再调用 `explain_job_match`（会调用已配置的聊天模型，不改变判定）。实现上只是 `app.py` 把当前会话已确认的手动岗位同步进既有 `ToolSessionStore`；`MatchingService`/硬条件规则没有改动。
+4. **投递草稿**：`投递记录` → “选择岗位（来自导入岗位库或搜索结果）”选择“AI 应用开发实习生 @ 青禾合成科技有限公司” → “创建投递记录（本地模拟）”，得到一条 `draft`（仅本地记录）。
+5. **材料生成与确认**：`求职材料` → 选择已确认简历、上述目标岗位、材料类型（如“求职信”）→ 先有该岗位的投递记录，才可勾选“我明确授权将当前会话已确认简历与所选岗位内容发送给外部模型，用于生成本次材料草稿” → “生成材料草稿” → 阅读事实依据与无依据断言；若有断言警告，先修改正文并“保存修改并重新核验” → 逐条核对后勾选“我已逐条核对材料正文与事实依据，确认生成不可变快照” → “确认材料并生成快照”。
+6. **审批与模拟投递**：回到 `投递记录`，在该草稿上显式选择“选择已确认材料（不会默认选择最新材料）”→ “发起模拟投递审批”，先在等待状态下核对尚未产生回执 → “批准并模拟提交”。页面/记录显示 `submitted` 与回执 `channel=simulated`（仅本地模拟，不访问招聘平台、不发送邮件）。也可在 `对话` 中要求调用 `generate_material`（只生成草稿，不持久化/不确认），与本条的页面材料确认区分开。
+7. **真实来源搜索（可选）**：本地 `.env` 配好 `JOBRADAR_HOME` / `OFFERDAO_API_KEY` 后，`岗位搜索` 可同时查询双源（真实岗位）；在 `对话` 也可让 Agent 先 `search_jobs` 再 `match_jobs` 返回结果。这些是真实来源数据，来源标识和合成手动岗位不同，不能当作合成结果。
+
+演示只读取 `p6a_demo_seed_meta` 与本地合成文件做启动校验，不用真实邮箱/模型凭据重跑外部验收。其他真实投递、OCR、P6-B 等范围限制见 [P6-A 阶段说明](docs/P6-A.md)。
+
 ## 业务数据持久化（A2/A3/A4/I2）
 
 Streamlit 左侧导航新增「求职材料」「投递记录」两个页面（本地模拟投递，不真实投递、不发送邮件）。两个页面与 FastAPI 共用 `career/business_services.py` 的业务服务装配；默认使用内存仓储，可在 `.env` 或进程环境变量中切换到已有 MySQL 配置：

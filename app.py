@@ -6,6 +6,7 @@ import streamlit as st
 from agent.react_agent import ReactAgent
 from career.application_page import render_application_page
 from career.business_state import get_business_services
+from career.business_state import collect_session_jobs
 from career.job_import_page import render_job_import_page
 from career.job_search_page import render_job_search_page
 from career.mail_page import render_mail_page
@@ -85,6 +86,13 @@ def _sync_tool_context(agent: ReactAgent, session: str) -> None:
     这段代码每次脚本重跑都会执行，因此取消确认简历后工具会立刻看不到画像。
     """
     state = agent.session_state(session)
+
+    # 已确认的手动岗位与搜索结果一样是当前会话的统一 Job；把手动岗位同步进对话的
+    # 可信岗位存储，让既有 match_jobs / explain_job_match 能用 manual:<uuid> 匹配。
+    # 只做内存会话对象接线，不改匹配规则、不新增来源适配器。
+    manual_jobs = [job for job in collect_session_jobs() if job.source == "manual"]
+    if manual_jobs:
+        state.remember_jobs(manual_jobs)
 
     # 日程数据授权独立于简历画像授权：无论有没有简历，都按本对话自己的勾选同步。
     if st.session_state.get(_schedule_consent_key(session)) is True:
