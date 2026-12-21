@@ -68,13 +68,6 @@ export interface PlaceholderDefinition {
 }
 
 export const placeholderDefinitions: Record<string, PlaceholderDefinition> = {
-  assistant: {
-    routeName: 'assistant',
-    title: 'AI 助手',
-    code: 'Assistant / 02',
-    icon: 'assistant',
-    description: '对话式求职助手将在后续阶段接入，当前仅保留首页输入带入与页面跳转。',
-  },
   resume: {
     routeName: 'resume',
     title: '我的简历',

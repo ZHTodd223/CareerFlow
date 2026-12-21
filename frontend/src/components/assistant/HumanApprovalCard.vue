@@ -1,0 +1,230 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { CheckCircle2, ClipboardCheck, ShieldCheck, XCircle } from 'lucide-vue-next'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { formatClockTime } from '@/services/assistant'
+import type { ApprovalBlock } from '@/types/assistant'
+
+const props = defineProps<{
+  block: ApprovalBlock
+}>()
+
+const emit = defineEmits<{
+  decide: [decision: 'approved' | 'rejected']
+}>()
+
+const statusMeta = computed(() => {
+  if (props.block.status === 'pending') return { label: '待审批', variant: 'amber' as const }
+  if (props.block.status === 'approved') return { label: '已确认（演示）', variant: 'teal' as const }
+  return { label: '已拒绝', variant: 'rose' as const }
+})
+</script>
+
+<template>
+  <section class="approval-card" aria-label="模拟投递人工审批">
+    <div class="approval-card__header">
+      <span class="approval-card__icon" aria-hidden="true">
+        <ClipboardCheck :size="17" :stroke-width="1.8" />
+      </span>
+      <div class="min-w-0 flex-1">
+        <p class="approval-card__eyebrow">人工审批 · 演示操作</p>
+        <h3 class="approval-card__title">模拟投递申请</h3>
+      </div>
+      <Badge :variant="statusMeta.variant" class="shrink-0">{{ statusMeta.label }}</Badge>
+    </div>
+
+    <dl class="approval-card__details">
+      <div>
+        <dt>模拟投递岗位</dt>
+        <dd>{{ block.jobTitle }}</dd>
+      </div>
+      <div>
+        <dt>企业</dt>
+        <dd>{{ block.company }}</dd>
+      </div>
+      <div>
+        <dt>地点</dt>
+        <dd>{{ block.location }}</dd>
+      </div>
+      <div>
+        <dt>材料版本</dt>
+        <dd>{{ block.materialVersion }}</dd>
+      </div>
+    </dl>
+
+    <div class="approval-card__notice">
+      <ShieldCheck :size="15" :stroke-width="1.9" aria-hidden="true" />
+      <span>此操作不会向企业发送真实简历或邮件，仅记录当前演示会话中的审批结果。</span>
+    </div>
+
+    <div v-if="block.status === 'pending'" class="approval-card__actions">
+      <Button class="h-9 rounded-[9px] px-4 text-[12.5px]" @click="emit('decide', 'approved')">
+        确认模拟投递
+      </Button>
+      <Button
+        variant="outline"
+        class="h-9 rounded-[9px] border-[#DDE0EE] bg-white px-4 text-[12.5px] text-[#555A72]"
+        @click="emit('decide', 'rejected')"
+      >
+        拒绝投递
+      </Button>
+    </div>
+
+    <div v-else class="approval-card__result" :class="{ 'is-rejected': block.status === 'rejected' }" role="status">
+      <CheckCircle2 v-if="block.status === 'approved'" :size="16" :stroke-width="1.9" aria-hidden="true" />
+      <XCircle v-else :size="16" :stroke-width="1.9" aria-hidden="true" />
+      <div class="min-w-0">
+        <p class="approval-card__result-title">{{ block.status === 'approved' ? '审批结果：已确认（演示）' : '审批结果：已拒绝' }}</p>
+        <p class="approval-card__result-text">{{ block.resultNote }}</p>
+        <p v-if="block.decidedAt" class="approval-card__result-time">记录时间：{{ formatClockTime(block.decidedAt) }} · 已完成审批，不可重复操作</p>
+      </div>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.approval-card {
+  padding: 15px 16px 14px;
+  border: 1px solid #e3e5f1;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.approval-card__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.approval-card__icon {
+  display: flex;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  background: #fff4e0;
+  color: #8a5a12;
+}
+
+.approval-card__eyebrow {
+  margin: 0;
+  color: #62668d;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.approval-card__title {
+  margin: 1px 0 0;
+  color: #2d2f4c;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+}
+
+.approval-card__details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px 20px;
+  margin: 13px 0 0;
+  padding: 12px 13px;
+  border: 1px solid #e8eaf3;
+  border-radius: 9px;
+  background: #fbfcfe;
+}
+
+.approval-card__details dt {
+  margin: 0;
+  color: #62668d;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.approval-card__details dd {
+  margin: 4px 0 0;
+  color: #343750;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.approval-card__notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 11px;
+  color: #795b28;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.approval-card__notice > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.approval-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 13px;
+}
+
+.approval-card__result {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 12px;
+  padding: 11px 12px;
+  border: 1px solid #cdece5;
+  border-radius: 9px;
+  background: #f0fbf8;
+  color: #356b60;
+}
+
+.approval-card__result.is-rejected {
+  border-color: #f0d8dc;
+  background: #fff7f8;
+  color: #8b444d;
+}
+
+.approval-card__result > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.approval-card__result-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.approval-card__result-text {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.approval-card__result-time {
+  margin: 5px 0 0;
+  color: #686c83;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+@media (max-width: 639px) {
+  .approval-card {
+    padding: 13px 13px 12px;
+  }
+
+  .approval-card__details {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

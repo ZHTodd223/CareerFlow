@@ -18,6 +18,7 @@ const {
 
 const pageTitle = computed(() => String(route.meta.title ?? '求职工作台'))
 const pageCode = computed(() => String(route.meta.code ?? 'Overview / 01'))
+const isFullHeightView = computed(() => Boolean(route.meta.fullHeight))
 
 function handleGlobalKeydown(event: KeyboardEvent) {
   if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
@@ -48,7 +49,7 @@ watch(
       <AppSidebar />
     </div>
 
-    <div class="app-main">
+    <div class="app-main" :class="{ 'app-main--fixed': isFullHeightView }">
       <PageHeader :title="pageTitle" :code="pageCode" />
       <RouterView />
     </div>
@@ -83,6 +84,12 @@ watch(
   min-height: 100dvh;
   flex: 1 1 0%;
   flex-direction: column;
+}
+
+.app-main--fixed {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
 }
 
 @media (min-width: 1180px) {

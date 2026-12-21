@@ -23,7 +23,7 @@ uv run streamlit run app.py --server.address 127.0.0.1
 
 ## OfferPilot 前端（P6-C1）
 
-独立前端工程位于 [`frontend/`](frontend/README.md)，当前仅完成工程初始化、公共导航布局与 Mock 版求职工作台首页，不连接后端、模型、招聘平台或邮箱。
+独立前端工程位于 [`frontend/`](frontend/README.md)，当前完成工程初始化、公共导航布局、Mock 版求职工作台首页与 AI 助手演示页，不连接后端、模型、招聘平台或邮箱。
 
 ```powershell
 cd frontend

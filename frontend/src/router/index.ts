@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
+import AssistantView from '@/views/AssistantView.vue'
 import DashboardView from '@/views/DashboardView.vue'
 import PlaceholderView from '@/views/PlaceholderView.vue'
 import { placeholderDefinitions } from '@/data/navigation'
@@ -21,6 +22,12 @@ const routes: RouteRecordRaw[] = [
         name: 'dashboard',
         component: DashboardView,
         meta: { title: '求职工作台', code: 'Overview / 01' },
+      },
+      {
+        path: 'assistant',
+        name: 'assistant',
+        component: AssistantView,
+        meta: { title: 'AI 助手', code: 'Assistant / 02', fullHeight: true },
       },
       ...placeholderRoutes,
     ],

@@ -2,6 +2,8 @@ import {
   BarChart3,
   Bookmark,
   CalendarDays,
+  ChartNoAxesColumnIncreasing,
+  CheckCircle2,
   CircleAlert,
   ClipboardCheck,
   Compass,
@@ -9,6 +11,7 @@ import {
   LayoutDashboard,
   Mail,
   MessagesSquare,
+  Search,
   Send,
   Settings,
   Sparkles,
@@ -27,6 +30,24 @@ export const navigationIconMap = {
 } as const
 
 export type NavigationIconName = keyof typeof navigationIconMap
+
+export const dataScopeIconMap = {
+  resume: FileText,
+  applications: Send,
+  recruitment_emails: Mail,
+  schedule: CalendarDays,
+} as const
+
+export const assistantIconMap = {
+  search: Search,
+  resume: FileText,
+  calendar: CalendarDays,
+  application: Send,
+  email: Mail,
+  progress: ChartNoAxesColumnIncreasing,
+  sparkles: Sparkles,
+  check: CheckCircle2,
+} as const
 
 export const dashboardIconMap = {
   send: Send,

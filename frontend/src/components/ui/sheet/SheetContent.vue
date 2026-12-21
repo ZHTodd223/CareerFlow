@@ -12,8 +12,10 @@ import { cn } from '@/lib/utils'
 const props = withDefaults(defineProps<{
   side?: 'left' | 'right'
   class?: HTMLAttributes['class']
+  closeLabel?: string
 }>(), {
   side: 'left',
+  closeLabel: '关闭导航菜单',
 })
 </script>
 
@@ -37,7 +39,7 @@ const props = withDefaults(defineProps<{
         class="absolute right-3 top-5 flex h-8 w-8 items-center justify-center rounded-[8px] text-[#85899C] transition-colors hover:bg-[#EEF0F7] hover:text-[#242438] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1]/35"
       >
         <X :size="16" />
-        <span class="sr-only">关闭导航菜单</span>
+        <span class="sr-only">{{ closeLabel }}</span>
       </DialogClose>
     </SheetContentPrimitive>
   </DialogPortal>
