@@ -1,0 +1,118 @@
+{
+  "synthetic": true,
+  "notice": "P6-A 合成演示岗位：公司与岗位均为虚构，不是真实招聘信息；所有日期相对演示当天生成。",
+  "version": "p6a-demo-jobs-v1",
+  "jobs": [
+    {
+      "slug": "match-ai-application",
+      "scenario": "匹配",
+      "scenario_note": "标题与意向岗位逐字一致，城市在杭州/上海之内，截止日期未到；hard_pass=true，学历/届次/招聘类型仍只是 UNKNOWN 待确认项。",
+      "title": "AI 应用开发实习生",
+      "company": "青禾合成科技有限公司",
+      "cities": [
+        "杭州"
+      ],
+      "recruit_types": [
+        "intern"
+      ],
+      "recruit_labels": [
+        "实习"
+      ],
+      "degree_min": "本科",
+      "grad_year": 2028,
+      "description": "参与合成课程问答助手的原型开发：清洗课程资料文本、整理检索测试记录，并用 Python 和 Git 维护示例代码。",
+      "requirements": "计算机相关专业在读，熟悉 Python，愿意学习 LangChain、Chroma 与 Streamlit；能按清单完成测试并记录结果。",
+      "published_offset_days": -2,
+      "deadline_offset_days": 14,
+      "validity_note": "P6-A 合成演示岗位，非真实招聘信息；日期相对演示当天生成。"
+    },
+    {
+      "slug": "preference-city-mismatch",
+      "scenario": "偏好不符（城市）",
+      "scenario_note": "标题和目标岗位逐字一致，但岗位城市为成都，不在简历意向城市杭州/上海内；hard_pass 仍为 true，偏好不符不是硬条件 FAIL。",
+      "title": "AI 应用开发实习生",
+      "company": "星河合成数据有限公司",
+      "cities": [
+        "成都"
+      ],
+      "recruit_types": [
+        "intern"
+      ],
+      "recruit_labels": [
+        "实习"
+      ],
+      "degree_min": "本科",
+      "grad_year": 2028,
+      "description": "整理合成数据质量测试集，使用 Python 处理 CSV 表格并记录课程项目测试结果。",
+      "requirements": "在读学生，了解 Python 与 SQL，能阅读技术文档并记录测试过程。",
+      "published_offset_days": -3,
+      "deadline_offset_days": 10,
+      "validity_note": "P6-A 合成演示岗位（非真实招聘信息）；用于展示只属于用户偏好差异的城市不符。"
+    },
+    {
+      "slug": "hard-fail-deadline-expired",
+      "scenario": "硬条件不符（截止日期已过）",
+      "scenario_note": "截止日期是演示当天的前一天；确定性匹配结果为 deadline FAIL、hard_pass=false。学历/届次仍不推断为 PASS。",
+      "title": "AI 应用开发实习生",
+      "company": "云帆合成软件有限公司",
+      "cities": [
+        "杭州"
+      ],
+      "recruit_types": [
+        "intern"
+      ],
+      "recruit_labels": [
+        "实习"
+      ],
+      "degree_min": "本科",
+      "grad_year": 2028,
+      "description": "为合成课程资料实现检索问答原型，负责文本清洗、测试结果汇总和文档整理。",
+      "requirements": "在读学生，熟悉 Python，了解 Git 与 Linux 的日常使用。",
+      "published_offset_days": -5,
+      "deadline_offset_days": -1,
+      "validity_note": "P6-A 合成演示岗位（非真实招聘）；该样例的截止日期相对演示当天为昨天，用于展示明确的硬条件 FAIL。"
+    },
+    {
+      "slug": "insufficient-information",
+      "scenario": "信息不足（待确认）",
+      "scenario_note": "未注明招聘类型与截止日期；要求硕士、2029 届，当前简历模型无法核对学历/届次，故留 UNKNOWN 待确认，不伪造 PASS 或 FAIL。",
+      "title": "AI 应用开发实习生",
+      "company": "晨雾合成信息有限公司",
+      "cities": [
+        "杭州"
+      ],
+      "recruit_types": [],
+      "recruit_labels": [],
+      "degree_min": "硕士",
+      "grad_year": 2029,
+      "description": "协助维护合成课程资料问答脚本并整理测试记录；该样例故意省略招聘类型与截止日期，用于演示信息不足。",
+      "requirements": "合成演示：仅给出硕士、2029 届的岗位条件，未写明具体技能年限或截止日期；用于展示待确认而不是明确不符合。",
+      "published_offset_days": -1,
+      "deadline_offset_days": null,
+      "validity_note": "P6-A 合成演示岗位（非真实招聘）：部分信息缺失，仅用于展示 UNKNOWN/待确认。"
+    },
+    {
+      "slug": "preference-title-near-match",
+      "scenario": "偏好不符（岗位名称字面不完全匹配）",
+      "scenario_note": "岗位名称与意向岗位相似但不逐字一致；target_role 偏好不符，hard_pass 仍为 true。",
+      "title": "AI 应用开发实习生（后端方向）",
+      "company": "星桥合成科技有限公司",
+      "cities": [
+        "上海"
+      ],
+      "recruit_types": [
+        "intern"
+      ],
+      "recruit_labels": [
+        "实习"
+      ],
+      "degree_min": "本科",
+      "grad_year": 2028,
+      "description": "基于 Python 与 SQL 的合成课程项目，协助整理接口需求、处理测试数据并学习 Linux 基础命令。",
+      "requirements": "在读学生，会 Python，了解 SQL 与 Linux；有课程项目经验优先。",
+      "published_offset_days": -1,
+      "deadline_offset_days": 7,
+      "validity_note": "P6-A 合成演示岗位（非真实招聘）；岗位名称与简历意向岗位相似但不逐字相等，用于展示偏好差异不是硬条件 FAIL。"
+    }
+  ]
+}

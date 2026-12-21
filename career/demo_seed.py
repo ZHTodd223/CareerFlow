@@ -377,6 +377,45 @@ def _mysql_connection(config, *, database: str | None):
     return pymysql.connect(**kwargs)
 
 
+def validate_demo_seed_meta(meta: dict[str, str]) -> None:
+    """启动闸门的纯校验：必须是本工具归属、初始化完成、当前版本的演示库元数据。"""
+    if not isinstance(meta, dict) or not meta:
+        raise ValueError("目标 MySQL 数据库缺少 p6a_demo_seed_meta 或为空的初始化元数据")
+    if meta.get("owner") != DEMO_META_OWNER:
+        raise ValueError("p6a_demo_seed_meta.owner 不是本工具的演示库归属")
+    if meta.get("status") != "complete":
+        raise ValueError("p6a_demo_seed_meta.status 不是 complete，演示库初始化未完成")
+    if meta.get("seed_version") != DEMO_SEED_VERSION:
+        raise ValueError("p6a_demo_seed_meta.seed_version 与当前启动器要求不一致")
+    if meta.get("synthetic") != "1":
+        raise ValueError("p6a_demo_seed_meta 缺少 synthetic=1 标记")
+
+
+def verify_demo_database_meta(config, *, database: str | None = None) -> dict[str, str]:
+    """启动前只读查询目标 MySQL 演示库的 p6a_demo_seed_meta，校验归属/状态/版本。
+
+    这里只执行 SELECT，不创建数据库/表、不写任何业务数据；任何失败均抛 ValueError，
+    由演示启动器拒绝启动。"""
+    name = validate_demo_database_name(database or config.database)
+    connection = None
+    try:
+        connection = _mysql_connection(config, database=name)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT seed_key, seed_value FROM " + DEMO_META_TABLE)
+            rows = cursor.fetchall()
+        meta = {str(row["seed_key"]): str(row["seed_value"]) for row in rows}
+    except Exception as exc:
+        raise ValueError(
+            "无法读取目标 MySQL 演示库的 p6a_demo_seed_meta（库不存在/无权限/不是本工具初始化的演示库）："
+            + type(exc).__name__
+        ) from None
+    finally:
+        if connection is not None:
+            connection.close()
+    validate_demo_seed_meta(meta)
+    return meta
+
+
 def _schema_tables(cursor, database: str) -> set[str]:
     cursor.execute(
         "SELECT TABLE_NAME AS name FROM information_schema.TABLES "
@@ -443,6 +482,8 @@ def initialize_demo(
     from career.schedule.mysql_repository import MySQLScheduleRepository
 
     database = validate_demo_database_name(config.database)
+    from career.demo_jobs import DEMO_JOBS_PATH, load_demo_job_specs
+    job_specs = load_demo_job_specs()
     home = demo_home(home_dir)
     runtime_dir = demo_runtime_dir(database, home)
     mail_db = runtime_dir / "mail.db"
@@ -524,6 +565,8 @@ def initialize_demo(
         raise FileNotFoundError("缺少合成 PDF 简历文件：" + str(dataset.resume_asset))
     runtime_resume = runtime_dir / "synthetic_resume.pdf"
     shutil.copyfile(dataset.resume_asset, runtime_resume)
+    runtime_jobs = runtime_dir / "synthetic_jobs.json"
+    shutil.copyfile(DEMO_JOBS_PATH, runtime_jobs)
     with db.transaction() as cursor:
         cursor.execute("SELECT COUNT(*) AS n FROM schedules")
         schedule_count = int(cursor.fetchone()["n"])
@@ -546,6 +589,8 @@ def initialize_demo(
         "runtime_dir": str(runtime_dir),
         "mail_db": str(mail_db),
         "resume_pdf": str(runtime_resume),
+        "synthetic_jobs": len(job_specs),
+        "synthetic_jobs_file": str(runtime_jobs),
         "counts": {
             "schedules": len(dataset.schedules),
             "mail_messages": counts["mail_messages"],
@@ -585,6 +630,8 @@ def _print_summary(summary: dict) -> None:
     print("  邮件库：" + str(summary["mail_db"]))
     if summary.get("resume_pdf"):
         print("  合成 PDF 简历：" + str(summary["resume_pdf"]))
+    if summary.get("synthetic_jobs") is not None:
+        print("  合成岗位样例：" + str(summary["synthetic_jobs"]) + " 条（演示会话启动时自动载入当前会话的手动岗位库；未调用模型）")
     if summary.get("seed_date"):
         print("  合成日期基准（Asia/Shanghai）：" + str(summary["seed_date"]))
     counts = summary.get("counts")
@@ -596,7 +643,7 @@ def _print_summary(summary: dict) -> None:
         )
     print("  启动命令（保持同一终端中的 CAREERFLOW_MYSQL_* 环境）：")
     print("    uv run streamlit run demo/demo_app.py --server.address 127.0.0.1 --server.port 8531 --server.headless true")
-    print("  演示启动器会屏蔽真实 IMAP、向量、岗位数据源配置，使用本演示库与本运行目录。")
+    print("  演示启动器会隔离真实 IMAP 与向量；OfferDao/JobRadar 仍按本机配置只读可用（如已配置）；使用本演示库与本运行目录。")
     if summary.get("status") == "initialized":
         print("  重新生成相对于今天的演示日期：再次运行 init 并加 --reset-demo（只重建本工具标记的演示库和运行目录）。")
 
