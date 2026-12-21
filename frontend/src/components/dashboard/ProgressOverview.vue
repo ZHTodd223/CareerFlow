@@ -87,7 +87,7 @@ const ariaLabel = computed(() =>
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  color: #7A7E94;
+  color: #686c83;
   font-size: 11.5px;
   line-height: 1.3;
 }

@@ -172,33 +172,35 @@ function dayAriaLabel(day: (typeof weekDays.value)[number]): string {
   background: #f5f6fb;
 }
 
-.calendar-day:focus-visible {
-  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.36);
-}
-
-.calendar-day.is-selected:not(.is-today) {
-  border-color: #d4d8ff;
+/* Today is a tinted outline; the date selected by the user is solid indigo. */
+.calendar-day.is-today:not(.is-selected) {
+  border-color: #c7ccff;
   background: #eef0ff;
-  color: #5b60df;
+  color: #4f54c8;
 }
 
-.calendar-day.is-today {
-  background: #6366f1;
+.calendar-day.is-today:not(.is-selected):hover {
+  background: #e5e8ff;
+}
+
+.calendar-day.is-selected {
+  border-color: #575bd8;
+  background: #575bd8;
   color: #ffffff;
-  box-shadow: 0 4px 10px rgba(99, 102, 241, 0.22);
+  box-shadow: 0 4px 10px rgba(87, 91, 216, 0.24);
 }
 
-.calendar-day.is-today.is-selected {
-  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.32), 0 4px 10px rgba(99, 102, 241, 0.22);
+.calendar-day.is-selected:hover {
+  background: #4f54c8;
 }
 
-.calendar-day.is-today:hover {
-  background: #5b5ee8;
+.calendar-day:focus-visible {
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px rgba(99, 102, 241, 0.45);
 }
 
 .calendar-day__weekday {
-  color: #9a9eb2;
-  font-size: 9.5px;
+  color: #686c83;
+  font-size: 10.5px;
   font-weight: 500;
   line-height: 1;
 }
@@ -219,11 +221,19 @@ function dayAriaLabel(day: (typeof weekDays.value)[number]): string {
   background: #696dea;
 }
 
-.calendar-day.is-today .calendar-day__weekday {
-  color: rgba(255, 255, 255, 0.82);
+.calendar-day.is-today:not(.is-selected) .calendar-day__weekday {
+  color: #62668d;
+}
+
+.calendar-day.is-selected .calendar-day__weekday {
+  color: #ffffff;
 }
 
 .calendar-day.is-today .calendar-day__dot {
+  background: #6366f1;
+}
+
+.calendar-day.is-selected .calendar-day__dot {
   background: #ffffff;
 }
 
@@ -233,7 +243,7 @@ function dayAriaLabel(day: (typeof weekDays.value)[number]): string {
   justify-content: space-between;
   gap: 8px;
   margin-top: 9px;
-  color: #85899f;
+  color: #686c83;
   font-size: 10.5px;
   line-height: 1.3;
 }
@@ -241,7 +251,7 @@ function dayAriaLabel(day: (typeof weekDays.value)[number]): string {
 .calendar-caption__reset {
   padding: 0;
   background: transparent;
-  color: #6366f1;
+  color: #565acc;
   font-family: inherit;
   font-size: 10.5px;
   font-weight: 500;
@@ -271,6 +281,7 @@ function dayAriaLabel(day: (typeof weekDays.value)[number]): string {
 
 .schedule-event {
   --accent: #6366f1;
+  --accent-ink: #575bd8;
   position: relative;
   min-width: 0;
   padding-left: 11px;
@@ -278,6 +289,7 @@ function dayAriaLabel(day: (typeof weekDays.value)[number]): string {
 
 .schedule-event--assessment {
   --accent: #15a489;
+  --accent-ink: #087f6c;
 }
 
 .schedule-event::before {
@@ -305,13 +317,13 @@ function dayAriaLabel(day: (typeof weekDays.value)[number]): string {
   flex-wrap: wrap;
   column-gap: 4px;
   margin: 2px 0 0;
-  color: #9296aa;
-  font-size: 11px;
-  line-height: 1.45;
+  color: #686c83;
+  font-size: 11.5px;
+  line-height: 1.4;
 }
 
 .schedule-event__type {
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 
@@ -322,7 +334,7 @@ function dayAriaLabel(day: (typeof weekDays.value)[number]): string {
   justify-content: center;
   gap: 7px;
   margin-top: 9px;
-  color: #989caf;
+  color: #686c83;
   font-size: 11.5px;
 }
 

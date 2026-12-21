@@ -103,8 +103,8 @@ defineExpose({ focusFirstAction })
   padding: 0 5px;
   border-radius: 6px;
   background: #eef0ff;
-  color: #6267df;
-  font-size: 10px;
+  color: #4f54c8;
+  font-size: 10.5px;
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -173,9 +173,9 @@ defineExpose({ focusFirstAction })
 .pending-desc {
   display: block;
   margin: 1px 0 0;
-  color: #8e92a6;
-  font-size: 11.5px;
-  line-height: 1.5;
+  color: #686c83;
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .pending-chevron {

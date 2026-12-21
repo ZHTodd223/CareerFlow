@@ -215,10 +215,10 @@ function isActive(path: string): boolean {
 
 .brand-tagline {
   padding-left: 1px;
-  color: #8f92a6;
-  font-size: 10px;
+  color: #686c83;
+  font-size: 10.5px;
   line-height: 1.4;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.12em;
 }
 
 .brand-link--compact {
@@ -251,7 +251,7 @@ function isActive(path: string): boolean {
   border: 1px solid #e8e9f2;
   border-radius: 9px;
   background: #f3f4f9;
-  color: #8c90a4;
+  color: #686c83;
   font-size: 11.5px;
   line-height: 1;
   transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
@@ -274,9 +274,9 @@ function isActive(path: string): boolean {
   border: 1px solid #e5e6ef;
   border-radius: 5px;
   background: #ffffff;
-  color: #999caf;
+  color: #666a82;
   font-family: inherit;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -312,11 +312,11 @@ function isActive(path: string): boolean {
 .nav-group-label {
   margin: 0 0 7px;
   padding: 0 9px;
-  color: #9a9daf;
-  font-size: 10px;
+  color: #686c83;
+  font-size: 10.5px;
   font-weight: 600;
-  line-height: 1.3;
-  letter-spacing: 0.1em;
+  line-height: 1.4;
+  letter-spacing: 0.08em;
 }
 
 .nav-list {
@@ -357,7 +357,7 @@ function isActive(path: string): boolean {
 
 .sidebar-link.is-active {
   background: #eceeff;
-  color: #5d62de;
+  color: #565acc;
   font-weight: 600;
 }
 
@@ -464,6 +464,12 @@ function isActive(path: string): boolean {
 
 .is-collapsed .collapse-button {
   margin: 0 auto;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .search-button kbd {
+    display: none;
+  }
 }
 
 @media (max-width: 400px) {

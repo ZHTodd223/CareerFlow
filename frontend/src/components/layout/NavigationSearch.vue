@@ -138,9 +138,9 @@ function handleKeydown(event: KeyboardEvent) {
               </span>
               <span class="min-w-0 flex-1 text-left">
                 <span class="block truncate text-[13px] font-medium leading-[1.4]">{{ item.label }}</span>
-                <span class="mt-0.5 block truncate text-[10.5px] leading-none text-[#9599ad]">{{ item.groupLabel }}</span>
+                <span class="mt-0.5 block truncate text-[11px] leading-none text-[#686c83]">{{ item.groupLabel }}</span>
               </span>
-              <span v-if="activeIndex === index" class="flex shrink-0 items-center gap-1 text-[10px] font-medium text-[#6366f1]">
+              <span v-if="activeIndex === index" class="search-result__open flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-[#575bd8]">
                 打开 <CornerDownLeft :size="11" aria-hidden="true" />
               </span>
             </button>
@@ -152,7 +152,7 @@ function handleKeydown(event: KeyboardEvent) {
             <SearchX :size="19" :stroke-width="1.7" aria-hidden="true" />
           </span>
           <p class="mt-3 text-[13px] font-medium text-[#3d3f57]">没有找到相关页面</p>
-          <p class="mt-1 text-[11px] text-[#999caf]">试试“简历”“面试”或“设置”</p>
+          <p class="mt-1 text-[11.5px] text-[#686c83]">试试“简历”“面试”或“设置”</p>
         </div>
       </div>
 
@@ -170,7 +170,7 @@ function handleKeydown(event: KeyboardEvent) {
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 0 16px;
+  padding: 0 44px 0 16px;
   height: 54px;
   border-bottom: 1px solid #eef0f5;
 }
@@ -188,19 +188,19 @@ function handleKeydown(event: KeyboardEvent) {
 }
 
 .search-dialog__input::placeholder {
-  color: #a2a5b6;
+  color: #686c83;
+  opacity: 1;
 }
 
 .search-dialog__esc {
   flex-shrink: 0;
-  margin-right: 24px;
   padding: 4px 6px;
   border: 1px solid #e3e5ef;
   border-radius: 5px;
   background: #fafbfe;
-  color: #9296ab;
+  color: #686c83;
   font-family: inherit;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 600;
   line-height: 1;
 }
@@ -255,12 +255,12 @@ function handleKeydown(event: KeyboardEvent) {
   border: 1px solid #eceef6;
   border-radius: 9px;
   background: #ffffff;
-  color: #7c82a0;
+  color: #686c83;
 }
 
 .search-result.is-active .search-result__icon {
   border-color: #dfe2ff;
-  color: #6366f1;
+  color: #565acc;
 }
 
 .search-dialog__empty {
@@ -286,14 +286,18 @@ function handleKeydown(event: KeyboardEvent) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: #9b9eb1;
-  font-size: 10px;
+  color: #686c83;
+  font-size: 10.5px;
   line-height: 1;
 }
 
-@media (max-width: 639px) {
+/* Pure touch devices do not show keyboard shortcut hints. */
+@media (hover: none) and (pointer: coarse) {
+  .search-dialog__esc,
+  .search-result__open,
   .search-dialog__footer {
-    gap: 12px;
+    display: none;
   }
 }
+
 </style>

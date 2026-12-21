@@ -4,6 +4,7 @@ import { RouterLink, useRouter } from 'vue-router'
 import { ArrowUp, ArrowUpRight, Sparkles } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { setPendingAssistantPrompt } from '@/composables/useAssistantHandoff'
 import type { QuickCommand } from '@/types/dashboard'
 
 const props = defineProps<{
@@ -28,7 +29,8 @@ function submitPrompt() {
     inputRef.value?.focus()
     return
   }
-  void router.push({ name: 'assistant', query: { prompt: value } })
+  setPendingAssistantPrompt(value)
+  void router.push({ name: 'assistant' })
 }
 </script>
 
@@ -142,8 +144,8 @@ function submitPrompt() {
   align-items: center;
   gap: 3px;
   border-radius: 5px;
-  color: #696c9e;
-  font-size: 11.5px;
+  color: #5b5f96;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1;
   text-decoration: none;
@@ -181,7 +183,8 @@ function submitPrompt() {
 }
 
 .ai-entry__input::placeholder {
-  color: #989bb4;
+  color: #686c83;
+  opacity: 1;
 }
 
 .ai-entry__send {
@@ -207,7 +210,7 @@ function submitPrompt() {
 
 .ai-entry__commands-label {
   margin-right: 2px;
-  color: #8589a8;
+  color: #62668d;
   font-size: 10.5px;
   line-height: 1;
 }
@@ -218,7 +221,7 @@ function submitPrompt() {
   border: 1px solid rgba(211, 214, 246, 0.82);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.5);
-  color: #63668d;
+  color: #585c86;
   font-family: inherit;
   font-size: 10.5px;
   font-weight: 500;

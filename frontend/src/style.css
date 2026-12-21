@@ -77,8 +77,8 @@
     align-items: center;
     gap: 4px;
     border-radius: 5px;
-    color: #8f92a7;
-    font-size: 11px;
+    color: #686c83;
+    font-size: 11.5px;
     font-weight: 500;
     line-height: 1;
     text-decoration: none;
@@ -87,7 +87,7 @@
   }
 
   .section-link:hover {
-    color: #6366f1;
+    color: #565acc;
   }
 
   .section-link:focus-visible {

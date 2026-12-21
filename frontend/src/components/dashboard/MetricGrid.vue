@@ -30,7 +30,7 @@ const toneClasses: Record<AccentTone, string> = {
         </div>
         <div class="mt-[5px]">
           <p class="metric-value">{{ metric.value }}</p>
-          <p class="mt-[6px] text-[11px] leading-[1.35] text-[#999CAF]">{{ metric.description }}</p>
+          <p class="mt-[6px] text-[11.5px] leading-[1.3] text-[#686C83]">{{ metric.description }}</p>
         </div>
       </article>
     </div>

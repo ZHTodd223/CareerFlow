@@ -60,7 +60,7 @@ watch(dateKey, () => {
     <template v-else-if="loadFailed">
       <section class="surface-card error-card" role="alert">
         <h2 class="m-0 text-[16px] font-semibold text-[#2c2e46]">暂时无法加载工作台示例数据</h2>
-        <p class="mt-1.5 text-[12.5px] leading-relaxed text-[#898da4]">请稍后重试，页面未执行任何真实业务操作。</p>
+        <p class="mt-1.5 text-[12.5px] leading-relaxed text-[#686C83]">请稍后重试，页面未执行任何真实业务操作。</p>
         <Button variant="outline" class="mt-4" @click="loadSnapshot">重新加载</Button>
       </section>
     </template>

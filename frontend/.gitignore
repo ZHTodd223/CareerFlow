@@ -7,4 +7,6 @@ dist-ssr
 !.env.example
 *.log
 .vite
+.vscode
+.idea
 .DS_Store

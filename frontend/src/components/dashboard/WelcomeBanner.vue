@@ -106,11 +106,11 @@ const greeting = computed(() => getGreeting(props.now))
 
 .welcome-date {
   margin: 0;
-  color: #77779c;
-  font-size: 10.5px;
+  color: #62668d;
+  font-size: 11px;
   font-weight: 600;
-  line-height: 1.4;
-  letter-spacing: 0.13em;
+  line-height: 1.34;
+  letter-spacing: 0.12em;
 }
 
 .welcome-greeting {
@@ -124,7 +124,7 @@ const greeting = computed(() => getGreeting(props.now))
 
 .welcome-summary {
   margin: 5px 0 0;
-  color: #70728c;
+  color: #5f628b;
   font-size: 12.5px;
   line-height: 1.6;
 }
@@ -191,7 +191,7 @@ const greeting = computed(() => getGreeting(props.now))
   max-width: 100%;
   margin: 8px 0 0;
   overflow-wrap: anywhere;
-  color: rgba(82, 81, 125, 0.82);
+  color: #515078;
   font-size: 12.5px;
   line-height: 1.65;
   letter-spacing: 0.01em;

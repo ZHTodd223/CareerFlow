@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { Button } from '@/components/ui/button'
+import { takePendingAssistantPrompt } from '@/composables/useAssistantHandoff'
 import { placeholderDefinitions, type PlaceholderDefinition } from '@/data/navigation'
 import { navigationIconMap } from '@/lib/icons'
 
@@ -11,11 +12,16 @@ const page = computed<PlaceholderDefinition>(() =>
 )
 const isAssistant = computed(() => page.value.routeName === 'assistant')
 
-const incomingPrompt = computed(() => {
-  const value = route.query.prompt
-  if (typeof value !== 'string') return ''
-  return value.trim().slice(0, 300)
-})
+const incomingPrompt = ref('')
+
+// Consume the in-memory handoff when this placeholder is opened as the assistant page.
+watch(
+  () => page.value.routeName,
+  (routeName) => {
+    incomingPrompt.value = routeName === 'assistant' ? takePendingAssistantPrompt() : ''
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -72,8 +78,8 @@ const incomingPrompt = computed(() => {
 
 .placeholder-eyebrow {
   margin: 18px 0 0;
-  color: #6366f1;
-  font-size: 10.5px;
+  color: #565acc;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: 0.1em;
@@ -90,7 +96,7 @@ const incomingPrompt = computed(() => {
 
 .placeholder-description {
   margin: 9px 0 0;
-  color: #7b7f96;
+  color: #686c83;
   font-size: 13px;
   line-height: 1.75;
 }
@@ -105,8 +111,8 @@ const incomingPrompt = computed(() => {
 
 .incoming-prompt__label {
   margin: 0;
-  color: #8d91a8;
-  font-size: 10.5px;
+  color: #62668d;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: 0.06em;
@@ -123,15 +129,15 @@ const incomingPrompt = computed(() => {
 
 .incoming-prompt__note {
   margin: 8px 0 0;
-  color: #969aaf;
-  font-size: 11px;
+  color: #686c83;
+  font-size: 11.5px;
   line-height: 1.6;
 }
 
 .assistant-note {
   margin: 18px 0 0;
-  color: #8d91a8;
-  font-size: 11.5px;
+  color: #686c83;
+  font-size: 12px;
   line-height: 1.7;
 }
 

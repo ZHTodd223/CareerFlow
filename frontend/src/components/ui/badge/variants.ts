@@ -5,9 +5,9 @@ export const badgeVariants = cva(
   {
     variants: {
       variant: {
-        brand: 'bg-[#ECEEFF] text-[#5B60D9]',
-        amber: 'bg-[#FFF3DF] text-[#B77A22]',
-        rose: 'bg-[#FFE8EA] text-[#C65B66]',
+        brand: 'bg-[#ECEEFF] text-[#4F54C8]',
+        amber: 'bg-[#FFF3DF] text-[#8A5A12]',
+        rose: 'bg-[#FFE8EA] text-[#9B3F4B]',
         secondary: 'bg-[#F1F2F7] text-[#6D7085]',
         outline: 'border border-[#E3E5EF] text-[#717589]',
       },

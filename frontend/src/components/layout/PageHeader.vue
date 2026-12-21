@@ -76,8 +76,8 @@ const { openMobileNavigation } = useNavigationOverlay()
 
 .page-header__code {
   margin: 0;
-  color: #a6a9ba;
-  font-size: 10.5px;
+  color: #686c83;
+  font-size: 11px;
   font-weight: 500;
   line-height: 1;
   letter-spacing: 0.02em;
@@ -142,7 +142,7 @@ const { openMobileNavigation } = useNavigationOverlay()
   }
 
   .page-header__code {
-    font-size: 9.5px;
+    font-size: 10.5px;
   }
 }
 </style>
