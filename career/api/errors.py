@@ -23,6 +23,26 @@ from career.materials.models import (
     MaterialValidationError,
 )
 from career.workflows.errors import ApplicationApprovalRequiredError
+from career.assistant.errors import (
+    AssistantAgentUnavailableError,
+    AssistantApprovalUnavailableError,
+    AssistantConfirmedResumeRequiredError,
+    AssistantInvalidRequestError,
+    AssistantMessageNotFoundError,
+    AssistantRequestConflictError,
+    AssistantRequestNotFoundError,
+    AssistantSessionBusyError,
+    AssistantSessionNotFoundError,
+)
+from career.workflows.errors import (
+    ApprovalTaskNotFoundError,
+    ApprovalTaskValidationError,
+    WorkflowActionNotSupported,
+    WorkflowCheckpointAnomalyError,
+    WorkflowError,
+    WorkflowNotResumableError,
+    WorkflowNotStartedError,
+)
 
 
 class TrustedMaterialContextMissingError(Exception):
@@ -44,6 +64,22 @@ ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     RepositoryUnavailableError: (503, "repository_unavailable"),
     RepositoryError: (409, "repository_conflict"),
     TrustedMaterialContextMissingError: (409, "trusted_material_context_missing"),
+    AssistantSessionNotFoundError: (404, "assistant_session_not_found"),
+    AssistantMessageNotFoundError: (404, "assistant_message_not_found"),
+    AssistantRequestNotFoundError: (404, "assistant_request_not_found"),
+    AssistantRequestConflictError: (409, "assistant_request_conflict"),
+    AssistantSessionBusyError: (409, "assistant_session_busy"),
+    AssistantAgentUnavailableError: (503, "assistant_agent_unavailable"),
+    AssistantConfirmedResumeRequiredError: (409, "confirmed_resume_required"),
+    AssistantApprovalUnavailableError: (503, "assistant_approval_unavailable"),
+    AssistantInvalidRequestError: (400, "assistant_invalid_request"),
+    ApprovalTaskNotFoundError: (404, "approval_task_not_found"),
+    ApprovalTaskValidationError: (409, "approval_task_invalid"),
+    WorkflowNotStartedError: (409, "workflow_not_started"),
+    WorkflowNotResumableError: (409, "workflow_not_resumable"),
+    WorkflowCheckpointAnomalyError: (409, "workflow_checkpoint_anomaly"),
+    WorkflowActionNotSupported: (400, "workflow_action_not_supported"),
+    WorkflowError: (409, "workflow_error"),
     # 服务层构造领域模型时的兜底：请求边界应已校验，未命中时不得泄漏为 500。
     ValidationError: (422, "model_validation_failed"),
 }

@@ -1,6 +1,6 @@
 # OfferPilot（职航）前端
 
-P6-C1/P6-C2A 阶段：前端工程初始化、公共导航布局、求职工作台首页与 AI 助手演示页。当前只使用本地 Mock 数据，不连接后端、模型、招聘平台或邮箱。
+P6-C1/P6-C2A/P6-C2B：前端工程初始化、公共导航布局、求职工作台首页与 AI 助手页。AI 助手默认接入真实 FastAPI Agent；首页仍为 Mock 数据；Mock 演示模式通过显式配置保留。
 
 ## 技术栈
 
@@ -15,11 +15,13 @@ P6-C1/P6-C2A 阶段：前端工程初始化、公共导航布局、求职工作�
 cd frontend
 npm install
 npm run dev
+npm run dev:mock
 npm run typecheck
 npm run build
+npm run build:mock
 ```
 
-开发地址：`http://127.0.0.1:5173`（端口被占用时 Vite 会自动切换并打印实际地址）。
+开发地址：`http://127.0.0.1:5173`（端口被占用时 Vite 会自动切换并打印实际地址）。真实模式需要 FastAPI 运行在 `http://127.0.0.1:8000`；Vite 将 `/api` 代理到 `VITE_API_PROXY_TARGET`（默认该地址），也可用 `VITE_API_BASE_URL` 指定同源/受控 API 基地址。
 
 ## 目录说明
 
@@ -28,14 +30,15 @@ npm run build
 - `src/components/assistant`：AI 助手历史栏、聊天消息、输入区、工具/授权/审批及结构化结果组件
 - `src/components/ui`：shadcn-vue 风格基础组件
 - `src/data`：导航配置、32 条本地每日寄语与助手范围定义
-- `src/mocks`、`src/services`：Mock 数据、会话场景规则与数据访问边界
-- `src/composables`：会话状态、Mock 生成/取消/重试及授权流程编排
+- `src/mocks`、`src/services`：Mock 数据、真实 HTTP/SSE 客户端（`assistantApi.ts`）与展示格式化
+- `src/composables`：`useAssistantSession` 按 `src/config/assistantMode.ts` 选择 `useRealAssistantSession`（会话 CRUD、SSE reducer、授权/审批）或 `useMockAssistantSession`（保留原演示状态机）
 - `src/views`：首页、AI 助手页及轻量占位页
 
 ## 边界说明
 
 - 首页所有数值、待办与日程均为 Mock 示例；“累计投递”与“草稿”的统计口径未在 UI 侧作业务定义，接入后端时需单独确认。
 - 首页 AI 输入仅支持填写、快捷指令预填和会话内临时状态带入 AI 助手页，不写入 URL。
-- AI 助手为本地 Mock 演示：不调用真实模型、招聘平台或邮箱；聊天正文、角色设定与业务状态只保存在当前页面内存中，localStorage 仅保存历史栏折叠偏好。
-- 数据授权按对话隔离，新建对话不继承旧授权；拒绝授权后不会读取对应 Mock 数据。审批卡片只记录演示审批结果，不发送真实简历或邮件。
+- 真实模式：历史对话来自后端，回复/工具状态/授权/审批/结构化结果来自真实接口；接口失败显示真实错误，不会自动回退 Mock。历史与实时授权由后端 SQLite 持久化，授权重启后不自动恢复。
+- Mock 模式：`npm run dev:mock` 或 `npm run build:mock` 读取 `.env.mock` 的 `VITE_ASSISTANT_MODE=mock`，页面明显显示“演示模式”，数据只存在当前页面内存；与真实模式的会话、授权和业务状态不混用。
+- 数据授权按对话隔离，5 个 scope 独立管理：简历、投递记录、招聘邮件事件、日程、材料生成。简历/材料授权绑定当前简历确认版本；撤销只停止后续依赖步骤，不删除已展示的历史结果。审批卡片只记录本地模拟结果，不向企业发送真实简历或邮件。
 - 其他业务页面仅保留路由和“模块准备中”占位。

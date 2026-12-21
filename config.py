@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     careerflow_mysql_user: str = "root"
     careerflow_mysql_password: SecretStr = SecretStr("")
     careerflow_mysql_database: str = "careerflow"
+    # 助手会话/消息/实时授权 SQLite 路径；留空使用项目 .runtime/assistant.db。
+    careerflow_assistant_db: str = ""
 
     @property
     def vectors_enabled(self) -> bool:

@@ -5,18 +5,28 @@ import { Button } from '@/components/ui/button'
 import { DATA_SCOPE_META, DATA_SCOPE_ORDER } from '@/data/assistant'
 import { dataScopeIconMap } from '@/lib/icons'
 import { formatClockTime } from '@/services/assistant'
+import { IS_MOCK_ASSISTANT } from '@/config/assistantMode'
+import type { ApprovalCandidate } from '@/services/assistantApi'
 import type { AuthorizationState, AuthorizationsByScope, DataScope } from '@/types/assistant'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   conversationTitle: string
   messageCount: number
   authorizations: AuthorizationsByScope
-}>()
+  approvalCandidates?: ApprovalCandidate[]
+  approvalLoading?: boolean
+  approvalError?: string | null
+}>(), {
+  approvalCandidates: () => [],
+  approvalLoading: false,
+  approvalError: null,
+})
 
 const emit = defineEmits<{
   allow: [scope: DataScope]
   deny: [scope: DataScope]
   revoke: [scope: DataScope]
+  createApproval: [applicationId: string, materialId: string]
 }>()
 
 function statusMeta(authorization: AuthorizationState) {
@@ -42,7 +52,7 @@ function statusMeta(authorization: AuthorizationState) {
     <section class="context-summary" aria-label="当前上下文">
       <p class="context-summary__label">当前对话</p>
       <p class="context-summary__title">{{ conversationTitle }}</p>
-      <p class="context-summary__meta">{{ messageCount }} 条消息 · 演示模式</p>
+      <p class="context-summary__meta">{{ messageCount }} 条消息 · {{ IS_MOCK_ASSISTANT ? '演示模式' : '真实模式' }}</p>
     </section>
 
     <p class="context-rule">
@@ -103,6 +113,32 @@ function statusMeta(authorization: AuthorizationState) {
         </div>
       </section>
     </div>
+
+    <section v-if="!IS_MOCK_ASSISTANT" class="approval-launcher" aria-label="模拟投递审批">
+      <h3 class="approval-launcher__title">模拟投递审批</h3>
+      <p class="approval-launcher__hint">Agent 不会自动创建或批准投递。只有你在这里明确点击后，后端才会绑定已确认材料版本并启动真实审批工作流；不会向企业发送真实简历或邮件。</p>
+      <p v-if="approvalLoading" class="approval-launcher__state">正在读取草稿投递与已确认材料…</p>
+      <p v-else-if="approvalError" class="approval-launcher__state is-error" role="alert">{{ approvalError }}</p>
+      <p v-else-if="!approvalCandidates.length" class="approval-launcher__state">暂无同时具备草稿投递和已确认材料的记录。</p>
+      <div v-else class="approval-launcher__list">
+        <article v-for="candidate in approvalCandidates" :key="candidate.applicationId" class="approval-candidate">
+          <p class="approval-candidate__title">{{ candidate.jobTitle }}</p>
+          <p class="approval-candidate__meta">{{ candidate.company }}<span v-if="candidate.location"> · {{ candidate.location }}</span></p>
+          <div class="approval-candidate__materials">
+            <Button
+              v-for="material in candidate.materials"
+              :key="material.materialId"
+              size="sm"
+              class="h-8 rounded-[8px] px-3 text-[11.5px]"
+              :disabled="approvalLoading"
+              @click="emit('createApproval', candidate.applicationId, material.materialId)"
+            >
+              发起审批 · {{ material.materialTypeLabel }} v{{ material.version }}
+            </Button>
+          </div>
+        </article>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -299,4 +335,21 @@ function statusMeta(authorization: AuthorizationState) {
 .scope-status.is-denied {
   color: #8b444d;
 }
+
+.approval-launcher {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid #e5e7f1;
+  border-radius: 11px;
+  background: #ffffff;
+}
+.approval-launcher__title { margin: 0; color: #30324c; font-size: 12.5px; font-weight: 600; }
+.approval-launcher__hint { margin: 5px 0 0; color: #686c83; font-size: 10.5px; line-height: 1.6; }
+.approval-launcher__state { margin: 8px 0 0; color: #62668d; font-size: 11px; line-height: 1.55; }
+.approval-launcher__state.is-error { color: #8b444d; }
+.approval-launcher__list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.approval-candidate { padding: 9px 10px; border: 1px solid #e8eaf3; border-radius: 9px; background: #fbfcfe; }
+.approval-candidate__title { margin: 0; color: #30324c; font-size: 12px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.approval-candidate__meta { margin: 2px 0 0; color: #686c83; font-size: 10.5px; line-height: 1.5; }
+.approval-candidate__materials { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
 </style>

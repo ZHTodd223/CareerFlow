@@ -32,6 +32,11 @@ class ToolSessionMaterialContextProvider:
     def __init__(self, session_store: ToolSessionStore | None = None) -> None:
         self._session_store = session_store if session_store is not None else DEFAULT_SESSION_STORE
 
+    @property
+    def session_store(self) -> ToolSessionStore:
+        """供 FastAPI 助手与材料接口共享同一份可信会话状态。"""
+        return self._session_store
+
     def resolve(self, *, session_id: str, job_identity: str) -> TrustedMaterialContext | None:
         state = self._session_store.for_session(session_id)
         resume = state.confirmed_resume

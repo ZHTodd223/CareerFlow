@@ -1,4 +1,4 @@
-export type DataScope = 'resume' | 'applications' | 'recruitment_emails' | 'schedule'
+export type DataScope = 'resume' | 'applications' | 'recruitment_emails' | 'schedule' | 'material_generation'
 export type AuthorizationStatus = 'none' | 'pending' | 'authorized' | 'denied'
 export type AuthorizationDecision = 'allowed' | 'denied'
 
@@ -51,6 +51,8 @@ export interface ToolRunBlock {
   status: ToolRunStatus
   summary: string
   error?: string
+  toolCallId?: string
+  resultStatus?: string
 }
 
 export interface AuthorizationBlock {
@@ -73,6 +75,15 @@ export interface ApprovalBlock {
   status: ApprovalStatus
   decidedAt?: string
   resultNote?: string
+  applicationId?: string
+  materialId?: string
+  taskStage?: string
+  canResume?: boolean
+  staleReason?: string
+  checkpointError?: string
+  receiptChannel?: string
+  receiptSubmittedAt?: string
+  receiptMessage?: string
 }
 
 export interface JobMatchItem {
@@ -89,6 +100,11 @@ export interface JobMatchBlock {
   id: string
   type: 'job_matches'
   items: JobMatchItem[]
+  eyebrow?: string
+  title?: string
+  badge?: string
+  badgeVariant?: 'brand' | 'amber' | 'rose' | 'teal' | 'secondary' | 'outline'
+  note?: string
 }
 
 export interface ScheduleConflictItem {
@@ -103,6 +119,21 @@ export interface ScheduleConflictBlock {
   id: string
   type: 'schedule_conflicts'
   conflicts: ScheduleConflictItem[]
+  eyebrow?: string
+  title?: string
+  badge?: string
+  badgeVariant?: 'brand' | 'amber' | 'rose' | 'teal' | 'secondary' | 'outline'
+  slots?: ScheduleSlot[]
+  windowText?: string
+  emptyMessage?: string
+  note?: string
+}
+
+export interface ScheduleSlot {
+  id: string
+  start: string
+  end: string
+  durationSeconds: number
 }
 
 export interface MaterialDraftBlock {
@@ -113,6 +144,30 @@ export interface MaterialDraftBlock {
   factualBasis: string[]
   itemsToVerify: string[]
   preview: string
+  eyebrow?: string
+  title?: string
+  badge?: string
+  badgeVariant?: 'brand' | 'amber' | 'rose' | 'teal' | 'secondary' | 'outline'
+  note?: string
+}
+
+export interface StructuredResultItem {
+  id: string
+  title: string
+  subtitle?: string
+  lines: string[]
+}
+
+export interface StructuredResultBlock {
+  id: string
+  type: 'structured_result'
+  eyebrow?: string
+  title: string
+  badge?: string
+  badgeVariant?: 'brand' | 'amber' | 'rose' | 'teal' | 'secondary' | 'outline'
+  items: StructuredResultItem[]
+  emptyMessage?: string
+  note?: string
 }
 
 export type MessageBlock =
@@ -123,6 +178,7 @@ export type MessageBlock =
   | JobMatchBlock
   | ScheduleConflictBlock
   | MaterialDraftBlock
+  | StructuredResultBlock
 
 export type MessageRole = 'user' | 'assistant'
 export type MessageStatus = 'generating' | 'complete' | 'failed' | 'cancelled'

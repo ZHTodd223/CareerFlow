@@ -251,5 +251,13 @@ class ApplicationApprovalService:
     def get_task_record(self, task_id: str) -> ApprovalTaskRecord | None:
         return self._store.get_task_record(task_id)
 
+    def get_task_view(self, task_id: str) -> ApprovalTaskView | None:
+        """读取单个正式审批任务的最新图状态与失效说明（只读）。"""
+        record = self._store.get_task_record(task_id)
+        if record is None:
+            return None
+        run = self.inspect_task(task_id)
+        return self._view(record, run)
+
 
 __all__ = ["ApplicationApprovalService", "ApprovalTaskView"]

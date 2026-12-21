@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { CheckCircle2, CircleHelp, FileText } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
+import { IS_MOCK_ASSISTANT } from '@/config/assistantMode'
 import type { MaterialDraftBlock } from '@/types/assistant'
 
 defineProps<{
@@ -9,16 +10,16 @@ defineProps<{
 </script>
 
 <template>
-  <section class="result-card" aria-label="材料草稿结果（演示）">
+  <section class="result-card" :aria-label="block.title || '材料草稿结果'">
     <div class="result-card__header">
       <span class="result-card__icon" aria-hidden="true">
         <FileText :size="17" :stroke-width="1.8" />
       </span>
       <div class="min-w-0 flex-1">
-        <p class="result-card__eyebrow">结构化结果 · 演示</p>
-        <h3 class="result-card__title">材料草稿结果</h3>
+        <p class="result-card__eyebrow">{{ block.eyebrow || (IS_MOCK_ASSISTANT ? '结构化结果 · 演示' : '结构化结果') }}</p>
+        <h3 class="result-card__title">{{ block.title || '材料草稿结果' }}</h3>
       </div>
-      <Badge variant="amber" class="shrink-0">未保存</Badge>
+      <Badge :variant="block.badgeVariant || 'amber'" class="shrink-0">{{ block.badge || '未保存' }}</Badge>
     </div>
 
     <dl class="material-meta">
@@ -55,7 +56,7 @@ defineProps<{
       </div>
     </div>
 
-    <p class="result-card__note">草稿仅基于本次对话已授权的数据生成，尚未保存、导出或用于真实投递。</p>
+    <p class="result-card__note">{{ block.note || (IS_MOCK_ASSISTANT ? '草稿仅基于本次对话已授权的数据生成，尚未保存、导出或用于真实投递。' : '草稿来自真实材料工具，尚未确认、导出或用于投递；请核对事实依据与待核对项。') }}</p>
   </section>
 </template>
 

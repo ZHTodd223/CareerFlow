@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { AlertCircle, CalendarClock, Clock3, Lightbulb } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
+import { IS_MOCK_ASSISTANT } from '@/config/assistantMode'
 import type { ScheduleConflictBlock } from '@/types/assistant'
 
 defineProps<{
@@ -9,19 +10,19 @@ defineProps<{
 </script>
 
 <template>
-  <section class="result-card" aria-label="日程冲突结果（演示）">
+  <section class="result-card" :aria-label="block.title || '日程冲突结果'">
     <div class="result-card__header">
       <span class="result-card__icon" aria-hidden="true">
         <CalendarClock :size="17" :stroke-width="1.8" />
       </span>
       <div class="min-w-0 flex-1">
-        <p class="result-card__eyebrow">结构化结果 · 演示</p>
-        <h3 class="result-card__title">日程冲突检查</h3>
+        <p class="result-card__eyebrow">{{ block.eyebrow || (IS_MOCK_ASSISTANT ? '结构化结果 · 演示' : '结构化结果') }}</p>
+        <h3 class="result-card__title">{{ block.title || '日程冲突检查' }}</h3>
       </div>
-      <Badge variant="rose" class="shrink-0">发现冲突</Badge>
+      <Badge :variant="block.badgeVariant || 'rose'" class="shrink-0">{{ block.badge || '发现冲突' }}</Badge>
     </div>
 
-    <div class="conflict-list">
+    <div v-if="block.conflicts.length" class="conflict-list">
       <article v-for="conflict in block.conflicts" :key="conflict.id" class="conflict-item">
         <h4 class="conflict-item__title"><AlertCircle :size="15" :stroke-width="1.9" aria-hidden="true" />{{ conflict.title }}</h4>
 
@@ -44,8 +45,20 @@ defineProps<{
         </div>
       </article>
     </div>
+    <div v-else-if="block.slots?.length" class="conflict-list">
+      <p v-if="block.windowText" class="slot-window">{{ block.windowText }}</p>
+      <article v-for="slot in block.slots" :key="slot.id" class="conflict-item">
+        <h4 class="conflict-item__title"><Clock3 :size="15" :stroke-width="1.9" aria-hidden="true" />空闲时段</h4>
+        <p class="conflict-item__time">
+          <span class="conflict-item__time-label">时间区间</span>
+          <span>{{ slot.start }} 至 {{ slot.end }}</span>
+        </p>
+        <p class="conflict-item__time"><span class="conflict-item__time-label">实际时长</span><span>{{ Math.round(slot.durationSeconds / 60) }} 分钟（{{ slot.durationSeconds }} 秒）</span></p>
+      </article>
+    </div>
+    <p v-else class="result-card__empty">{{ block.emptyMessage || '没有符合条件的日程结果。' }}</p>
 
-    <p class="result-card__note">仅提供演示建议，不会自动修改任何日程；所有调整都需要由你确认后手动处理。</p>
+    <p class="result-card__note">{{ block.note || (IS_MOCK_ASSISTANT ? '仅提供演示建议，不会自动修改任何日程；所有调整都需要由你确认后手动处理。' : '结果来自真实日程工具；系统不会自动创建、移动或删除任何日程。') }}</p>
   </section>
 </template>
 
@@ -211,6 +224,20 @@ defineProps<{
   margin: 11px 0 0;
   color: #626780;
   font-size: 11px;
+  line-height: 1.65;
+}
+
+.slot-window {
+  margin: 0;
+  color: #626780;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.result-card__empty {
+  margin: 12px 0 0;
+  color: #626780;
+  font-size: 12px;
   line-height: 1.65;
 }
 

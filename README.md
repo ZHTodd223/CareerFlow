@@ -21,9 +21,9 @@ uv run streamlit run app.py --server.address 127.0.0.1
 
 命令行空行退出。同一会话 ID 可恢复历史。两个入口共享 local 用户，避免同时写同一会话。仅供本机学习，无鉴权。若要指定临时目录，请先将 TEMP、TMP 和 uv 缓存指向允许写入的工作盘。
 
-## OfferPilot 前端（P6-C1）
+## OfferPilot 前端（P6-C1 / P6-C2B）
 
-独立前端工程位于 [`frontend/`](frontend/README.md)，当前完成工程初始化、公共导航布局、Mock 版求职工作台首页与 AI 助手演示页，不连接后端、模型、招聘平台或邮箱。
+独立前端工程位于 [`frontend/`](frontend/README.md)，包含公共导航布局、Mock 版求职工作台首页和已接入真实 Agent 的 AI 助手页（Mock 演示模式仍可显式启用）。
 
 ```powershell
 cd frontend
@@ -31,7 +31,29 @@ npm install
 npm run dev
 ```
 
-默认访问 `http://127.0.0.1:5173`。路由、Mock 数据边界与目录说明见[前端说明](frontend/README.md)。
+默认访问 `http://127.0.0.1:5173`，开发态 `/api` 代理到 `http://127.0.0.1:8000`。路由、模式隔离与目录说明见[前端说明](frontend/README.md)。
+
+## AI 助手真实 Agent（P6-C2B）
+
+AI 助手默认使用真实模式：Vue → Vite 同源 `/api` 代理 → FastAPI → 现有 `ReactAgent` / 八个 Agent 工具 → 真实模型；真实工具事件、授权请求、结构化结果和人工审批状态全部来自后端。Mock 演示通过 `npm run dev:mock`（或构建时 `VITE_ASSISTANT_MODE=mock`）显式启用，真实接口失败不会自动降级为 Mock。
+
+```powershell
+# 后端：默认 memory 业务库；需要跨进程业务数据时设置 CAREERFLOW_STORAGE_BACKEND=mysql 并先执行既有 SQL schema。
+uv run uvicorn career.api.app:app --host 127.0.0.1 --port 8000
+# 另开终端启动真实模式前端
+cd frontend
+npm run dev
+# Mock 演示（独立 .env.mock，明显显示“演示模式”）
+npm run dev:mock
+```
+
+- 助手会话、消息、请求事件与实时授权存于 `.runtime/assistant.db`（可用 `CAREERFLOW_ASSISTANT_DB` 指定路径）；刷新/服务正常重启后历史消息与审批卡片可恢复，**实时授权默认不跨重启恢复**，需要重新授权。业务投递/材料/审批仍由 `CAREERFLOW_STORAGE_BACKEND` 选择 MySQL 或内存，审批使用原有 MySQL 表 + `.runtime/workflows/checkpoint.db`。
+- 会话接口位于 `/api/assistant/sessions`（CRUD、消息 SSE、重试、取消、授权、可信上下文与发起审批），审批接口位于 `/api/approvals`（候选、查询、决定、恢复）。发送消息必须带 `request_id`；重复相同请求只重放已落库事件，不重复调用 Agent；同一会话同时只允许一轮生成。
+- 数据授权按“会话 × 5 个 scope”隔离：`resume`、`applications`、`recruitment_emails`、`schedule`、`material_generation`。`resume`/`material_generation` 绑定当前 `ConfirmedResume.confirmed_at`，重新确认简历或撤销后旧授权失效；`match_jobs`/`explain_job_match` 只认 `resume`，`generate_material` 只认 `material_generation`，工具执行前由后端 `ToolSessionState` 再次校验，不信任前端布尔值。
+- SSE 事件只包含关联 ID（会话/请求/消息）、真实工具开始/完成/失败、结构化业务结果、授权请求和终态；不转发模型内部思考。真实模型支持增量输出时发送 `assistant.delta`，否则发送完整 `assistant.message`。停止生成是协作式中止：在模型/工具边界停止后续步骤，不能撤回已发给模型的数据或已完成的业务操作。
+- 审批任务由用户在助手页“上下文与授权”中明确点击发起（Agent 没有创建/批准审批的工具权限），绑定真实 `application_id`、`material_id`、材料版本和确认快照指纹；决定与恢复复用 `ApplicationApprovalService` 的首次决定生效、业务回执唯一与检查点恢复逻辑。所有投递均为本地模拟，不向企业发送真实简历或邮件。
+- 本项目是本机单用户应用，无多用户登录/鉴权；会话 ID 不是身份认证。仅绑定 `127.0.0.1` 使用，不随意开放公网；默认无 CORS，开发使用 Vite 同源代理。可信简历/岗位由宿主通过 `trusted-resume` / `trusted-jobs` 写入当前会话内存，这些接口不是前端授权开关。
+- 本轮自动化：后端全量 916 项通过（skipped=26，均为既有真实 MySQL/外部开关项）；新增 11 项助手 API 回归；前端 `typecheck`、真实/Mock 生产构建通过；真实浏览器已走通真实模型回复、工具授权与续跑、结构化匹配结果、审批/回执、刷新/重启恢复、Mock 隔离与 Markdown 安全。
 
 ## 合成演示环境（P6-A）
 

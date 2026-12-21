@@ -4,6 +4,7 @@ import { CheckCircle2, ClipboardCheck, ShieldCheck, XCircle } from 'lucide-vue-n
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { formatClockTime } from '@/services/assistant'
+import { IS_MOCK_ASSISTANT } from '@/config/assistantMode'
 import type { ApprovalBlock } from '@/types/assistant'
 
 const props = defineProps<{
@@ -12,13 +13,20 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   decide: [decision: 'approved' | 'rejected']
+  resume: []
 }>()
 
 const statusMeta = computed(() => {
   if (props.block.status === 'pending') return { label: '待审批', variant: 'amber' as const }
-  if (props.block.status === 'approved') return { label: '已确认（演示）', variant: 'teal' as const }
+  if (props.block.status === 'approved') return { label: IS_MOCK_ASSISTANT ? '已确认（演示）' : '已确认（模拟）', variant: 'teal' as const }
   return { label: '已拒绝', variant: 'rose' as const }
 })
+
+const canDecide = computed(() =>
+  props.block.status === 'pending'
+  && (!props.block.taskStage || props.block.taskStage === 'awaiting_approval')
+  && !props.block.staleReason,
+)
 </script>
 
 <template>
@@ -28,7 +36,7 @@ const statusMeta = computed(() => {
         <ClipboardCheck :size="17" :stroke-width="1.8" />
       </span>
       <div class="min-w-0 flex-1">
-        <p class="approval-card__eyebrow">人工审批 · 演示操作</p>
+        <p class="approval-card__eyebrow">人工审批 · {{ IS_MOCK_ASSISTANT ? '演示操作' : '本地模拟' }}</p>
         <h3 class="approval-card__title">模拟投递申请</h3>
       </div>
       <Badge :variant="statusMeta.variant" class="shrink-0">{{ statusMeta.label }}</Badge>
@@ -51,14 +59,20 @@ const statusMeta = computed(() => {
         <dt>材料版本</dt>
         <dd>{{ block.materialVersion }}</dd>
       </div>
+      <div v-if="block.approvalKey">
+        <dt>审批任务 ID</dt>
+        <dd class="break-all">{{ block.approvalKey }}</dd>
+      </div>
     </dl>
 
     <div class="approval-card__notice">
       <ShieldCheck :size="15" :stroke-width="1.9" aria-hidden="true" />
-      <span>此操作不会向企业发送真实简历或邮件，仅记录当前演示会话中的审批结果。</span>
+      <span>此操作不会向企业发送真实简历或邮件，仅记录本地模拟投递审批结果。</span>
     </div>
 
-    <div v-if="block.status === 'pending'" class="approval-card__actions">
+    <p v-if="block.staleReason" class="approval-card__warning" role="alert">{{ block.staleReason }}</p>
+
+    <div v-if="canDecide" class="approval-card__actions">
       <Button class="h-9 rounded-[9px] px-4 text-[12.5px]" @click="emit('decide', 'approved')">
         确认模拟投递
       </Button>
@@ -71,13 +85,16 @@ const statusMeta = computed(() => {
       </Button>
     </div>
 
-    <div v-else class="approval-card__result" :class="{ 'is-rejected': block.status === 'rejected' }" role="status">
+    <div v-else-if="block.status !== 'pending' || block.resultNote" class="approval-card__result" :class="{ 'is-rejected': block.status === 'rejected' }" role="status">
       <CheckCircle2 v-if="block.status === 'approved'" :size="16" :stroke-width="1.9" aria-hidden="true" />
-      <XCircle v-else :size="16" :stroke-width="1.9" aria-hidden="true" />
+      <XCircle v-else-if="block.status === 'rejected'" :size="16" :stroke-width="1.9" aria-hidden="true" />
+      <ShieldCheck v-else :size="16" :stroke-width="1.9" aria-hidden="true" />
       <div class="min-w-0">
-        <p class="approval-card__result-title">{{ block.status === 'approved' ? '审批结果：已确认（演示）' : '审批结果：已拒绝' }}</p>
+        <p class="approval-card__result-title">{{ block.status === 'approved' ? (IS_MOCK_ASSISTANT ? '审批结果：已确认（演示）' : '审批结果：已确认（模拟）') : block.status === 'rejected' ? '审批结果：已拒绝' : '审批尚未完成' }}</p>
         <p class="approval-card__result-text">{{ block.resultNote }}</p>
         <p v-if="block.decidedAt" class="approval-card__result-time">记录时间：{{ formatClockTime(block.decidedAt) }} · 已完成审批，不可重复操作</p>
+        <p v-if="block.receiptChannel" class="approval-card__result-time">业务回执：{{ block.receiptChannel }}<span v-if="block.receiptSubmittedAt"> · {{ block.receiptSubmittedAt }}</span></p>
+        <Button v-if="block.canResume" size="sm" class="mt-2 h-8 rounded-[8px] px-3 text-[11.5px]" @click="emit('resume')">恢复执行</Button>
       </div>
     </div>
   </section>
@@ -166,6 +183,17 @@ const statusMeta = computed(() => {
 .approval-card__notice > svg {
   flex-shrink: 0;
   margin-top: 2px;
+}
+
+.approval-card__warning {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border: 1px solid #f0d8dc;
+  border-radius: 8px;
+  background: #fff7f8;
+  color: #8b444d;
+  font-size: 11.5px;
+  line-height: 1.55;
 }
 
 .approval-card__actions {

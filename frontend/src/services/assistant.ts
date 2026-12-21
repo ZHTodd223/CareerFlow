@@ -1,4 +1,5 @@
 import { DATA_SCOPE_META } from '@/data/assistant'
+import { IS_MOCK_ASSISTANT } from '@/config/assistantMode'
 import {
   cloneApprovalFixture,
   cloneJobMatchItems,
@@ -373,6 +374,8 @@ function blockSearchText(block: MessageBlock): string {
       return block.conflicts.map((item) => `${item.title} ${item.items.join(' ')} ${item.timeRange} ${item.suggestion}`).join(' ')
     case 'material_draft':
       return `${block.materialType} ${block.version} ${block.factualBasis.join(' ')} ${block.itemsToVerify.join(' ')} ${block.preview}`
+    case 'structured_result':
+      return `${block.title} ${block.items.map((item) => `${item.title} ${item.subtitle ?? ''} ${item.lines.join(' ')}`).join(' ')} ${block.note ?? ''}`
   }
 }
 
@@ -427,14 +430,14 @@ export function formatMessageAsText(message: ChatMessage, authorizations?: Autho
       case 'approval':
         sections.push([
           `【模拟投递审批】${block.jobTitle} · ${block.company}（${block.materialVersion}）`,
-          `状态：${block.status === 'pending' ? '待审批' : block.status === 'approved' ? '已确认（演示）' : '已拒绝'}`,
+          `状态：${block.status === 'pending' ? '待审批' : block.status === 'approved' ? (IS_MOCK_ASSISTANT ? '已确认（演示）' : '已确认（模拟）') : '已拒绝'}`,
           ...(block.resultNote ? [block.resultNote] : []),
           '提示：此操作不会向企业发送真实简历或邮件。',
         ].join('\n'))
         break
       case 'job_matches':
         sections.push([
-          '【岗位匹配结果（演示）】',
+          `【岗位匹配结果${IS_MOCK_ASSISTANT ? '（演示）' : ''}】`,
           ...block.items.map((item, index) => [
             `${index + 1}. ${item.title} · ${item.company} · ${item.location}`,
             `技能要求：${item.skills.join('、')}`,
@@ -445,7 +448,7 @@ export function formatMessageAsText(message: ChatMessage, authorizations?: Autho
         break
       case 'schedule_conflicts':
         sections.push([
-          '【日程冲突检查（演示）】',
+          `【日程冲突检查${IS_MOCK_ASSISTANT ? '（演示）' : ''}】`,
           ...block.conflicts.map((conflict) => [
             `${conflict.title}（${conflict.items.join(' / ')}）`,
             `时间区间：${conflict.timeRange}`,
@@ -453,15 +456,25 @@ export function formatMessageAsText(message: ChatMessage, authorizations?: Autho
           ].join('\n')),
         ].join('\n'))
         break
-      case 'material_draft':
+    case 'material_draft':
         sections.push([
-          '【材料草稿结果（演示）】',
+          `【材料草稿结果${IS_MOCK_ASSISTANT ? '（演示）' : ''}】`,
           `材料类型：${block.materialType}`,
           `版本：${block.version}`,
           `事实依据：${block.factualBasis.join('；')}`,
           `待核对：${block.itemsToVerify.join('；')}`,
           '',
           block.preview,
+        ].join('\n'))
+        break
+      case 'structured_result':
+        sections.push([
+          `【${block.title}】`,
+          ...block.items.map((item, index) => [
+            `${index + 1}. ${item.title}${item.subtitle ? ` · ${item.subtitle}` : ''}`,
+            ...item.lines,
+          ].join('\n')),
+          ...(block.note ? [block.note] : []),
         ].join('\n'))
         break
     }

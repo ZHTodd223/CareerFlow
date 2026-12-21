@@ -3,9 +3,11 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { Check, CircleAlert, Copy, LoaderCircle, RotateCcw, Sparkles, Square } from 'lucide-vue-next'
 import { copyText } from '@/lib/clipboard'
 import { formatMessageAsText, formatClockTime } from '@/services/assistant'
+import { IS_MOCK_ASSISTANT } from '@/config/assistantMode'
 import type { AuthorizationsByScope, ChatMessage, DataScope, TextBlock } from '@/types/assistant'
 import AuthorizationCard from './AuthorizationCard.vue'
 import HumanApprovalCard from './HumanApprovalCard.vue'
+import GenericResultCard from './GenericResultCard.vue'
 import JobMatchResultCard from './JobMatchResultCard.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import MaterialDraftResultCard from './MaterialDraftResultCard.vue'
@@ -21,6 +23,7 @@ const emit = defineEmits<{
   retry: [messageId: string]
   authorizationDecision: [scope: DataScope, decision: 'allow' | 'deny']
   approvalDecision: [messageId: string, blockId: string, decision: 'approved' | 'rejected']
+  approvalResume: [messageId: string, blockId: string]
 }>()
 
 const copyState = ref<'idle' | 'copied' | 'failed'>('idle')
@@ -61,14 +64,14 @@ onBeforeUnmount(() => {
     </button>
   </article>
 
-  <article v-else class="message message--assistant" aria-label="OfferPilot 演示回复" :aria-busy="message.status === 'generating'">
+  <article v-else class="message message--assistant" :aria-label="IS_MOCK_ASSISTANT ? 'OfferPilot 演示回复' : 'OfferPilot 真实 Agent 回复'" :aria-busy="message.status === 'generating'">
     <span class="assistant-avatar" aria-hidden="true">
       <Sparkles :size="14" :stroke-width="1.9" />
     </span>
     <div class="assistant-message__content">
       <header class="assistant-message__header">
         <span class="assistant-message__name">OfferPilot</span>
-        <span class="assistant-message__tag">演示回复</span>
+        <span class="assistant-message__tag">{{ IS_MOCK_ASSISTANT ? '演示回复' : '真实 Agent' }}</span>
         <time class="assistant-message__time" :datetime="message.createdAt">{{ clockTime }}</time>
       </header>
 
@@ -77,23 +80,24 @@ onBeforeUnmount(() => {
           <MarkdownContent v-if="block.type === 'text'" :content="block.content" />
           <ToolExecutionCard v-else-if="block.type === 'tool'" :block="block" />
           <AuthorizationCard v-else-if="block.type === 'authorization'" :authorization="authorizations[block.scope]" @decide="(decision) => emit('authorizationDecision', block.scope, decision)" />
-          <HumanApprovalCard v-else-if="block.type === 'approval'" :block="block" @decide="(decision) => emit('approvalDecision', message.id, block.id, decision)" />
+          <HumanApprovalCard v-else-if="block.type === 'approval'" :block="block" @decide="(decision) => emit('approvalDecision', message.id, block.id, decision)" @resume="emit('approvalResume', message.id, block.id)" />
           <JobMatchResultCard v-else-if="block.type === 'job_matches'" :block="block" />
           <ScheduleConflictResultCard v-else-if="block.type === 'schedule_conflicts'" :block="block" />
           <MaterialDraftResultCard v-else-if="block.type === 'material_draft'" :block="block" />
+          <GenericResultCard v-else-if="block.type === 'structured_result'" :block="block" />
         </template>
       </div>
 
       <div v-if="message.status === 'generating'" class="message-progress" role="status">
         <LoaderCircle :size="13" :stroke-width="2" class="animate-spin" aria-hidden="true" />
-        <span>正在生成演示回复…</span>
+        <span>{{ IS_MOCK_ASSISTANT ? '正在生成演示回复…' : '正在调用真实模型与工具…' }}</span>
       </div>
 
       <div v-else-if="message.status === 'failed'" class="message-notice is-failed" role="alert">
         <CircleAlert :size="16" :stroke-width="1.9" aria-hidden="true" />
         <div class="min-w-0 flex-1">
           <p class="message-notice__title">生成失败</p>
-          <p class="message-notice__text">{{ message.errorMessage || '演示回复生成失败，未产生业务结果。' }}</p>
+          <p class="message-notice__text">{{ message.errorMessage || (IS_MOCK_ASSISTANT ? '演示回复生成失败，未产生业务结果。' : '真实 Agent 未返回完整回复，请重试。') }}</p>
         </div>
         <button type="button" class="message-retry" @click="emit('retry', message.id)">
           <RotateCcw :size="13" :stroke-width="1.9" aria-hidden="true" />
@@ -105,7 +109,7 @@ onBeforeUnmount(() => {
         <Square :size="13" :stroke-width="1.9" aria-hidden="true" />
         <div class="min-w-0 flex-1">
           <p class="message-notice__title">已停止生成</p>
-          <p class="message-notice__text">你可以重新生成这条演示回复，或继续输入新的问题。</p>
+          <p class="message-notice__text">你可以重新生成这条回复，或继续输入新的问题。已完成的业务操作不会因停止生成而撤回。</p>
         </div>
         <button type="button" class="message-retry" @click="emit('retry', message.id)">
           <RotateCcw :size="13" :stroke-width="1.9" aria-hidden="true" />

@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DATA_SCOPE_META } from '@/data/assistant'
 import { dataScopeIconMap } from '@/lib/icons'
+import { IS_MOCK_ASSISTANT } from '@/config/assistantMode'
 import type { AuthorizationState } from '@/types/assistant'
 
 const props = defineProps<{
@@ -39,7 +40,7 @@ const statusMeta = computed(() => {
     </div>
 
     <p class="auth-card__lead">
-      为了继续当前演示任务，OfferPilot 需要读取这份数据。是否允许由你单独决定。
+      {{ IS_MOCK_ASSISTANT ? '为了继续当前演示任务，OfferPilot 需要读取这份数据。' : '为了继续当前任务，OfferPilot 需要读取或使用这份数据。' }}是否允许由你单独决定。
     </p>
 
     <div class="auth-card__details">
@@ -83,7 +84,7 @@ const statusMeta = computed(() => {
 
     <div v-else class="auth-card__result">
       <ShieldCheck :size="15" :stroke-width="1.9" aria-hidden="true" />
-      <span>这次授权请求已撤销。如需继续，请重新发起当前演示场景。</span>
+      <span>这次授权请求已撤销。如需继续，请重新发起当前任务。</span>
     </div>
   </section>
 </template>

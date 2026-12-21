@@ -195,6 +195,22 @@ class ApiDocsAndHealthTests(ApiTestBase):
             "/api/applications/{application_id}/status": {"patch"},
             "/api/favorites": {"get", "post"},
             "/api/favorites/{identity}": {"delete"},
+            "/api/assistant/sessions": {"get", "post"},
+            "/api/assistant/sessions/{session_id}": {"delete", "get", "patch"},
+            "/api/assistant/sessions/{session_id}/authorizations/{scope}": {"put"},
+            "/api/assistant/sessions/{session_id}/trusted-resume": {"put"},
+            "/api/assistant/sessions/{session_id}/trusted-jobs": {"post"},
+            "/api/assistant/sessions/{session_id}/messages": {"post"},
+            "/api/assistant/sessions/{session_id}/messages/{message_id}/retry": {"post"},
+            "/api/assistant/sessions/{session_id}/authorizations/{scope}/continue": {"post"},
+            "/api/assistant/sessions/{session_id}/requests/{request_id}/cancel": {"post"},
+            "/api/assistant/sessions/{session_id}/requests/{request_id}/events": {"get"},
+            "/api/assistant/sessions/{session_id}/approvals": {"post"},
+            "/api/approvals/candidates": {"get"},
+            "/api/approvals": {"get"},
+            "/api/approvals/{task_id}": {"get"},
+            "/api/approvals/{task_id}/decision": {"post"},
+            "/api/approvals/{task_id}/resume": {"post"},
         }
         actual = {
             path: {method for method in operations if method != "parameters"}
