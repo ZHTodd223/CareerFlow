@@ -1006,6 +1006,30 @@ class ApplicationService:
 - **两个邮件入口互斥**：直接登记走 `career.schedule.mail_service.create_mail_schedule`（业务写入入口，非仅 UI）：已有规划任务/登记记录则拒绝；`MySQLPlanningStore.add_task`/`create_planning_task_from_event` 检查直接来源则拒绝。MySQL 中 `create_mail_schedule` 与 `MySQLPlanningStore.add_task`/`set_task_link`/`record_direct_schedule`/`remove_direct_schedule_source` 均在各自事务中**先调用公共 `career.db.schedule_lock.acquire_schedule_write_lock(cursor)` 锁 `schedule_write_locks` 单例行**，再执行互斥检查与写入；不新增表结构。手动删除直接日程会删除来源关联（MySQL FK CASCADE/内存显式清理）后事件可重新进入；规划登记记录不随日程删除，旧检查点不会重建。
 - **页面/恢复**：规划页列出 `list_task_records` 的已有任务（新会话/重启可选），普通重跑不自动启动未启动任务；MySQL 模式经 `PlanningWorkflowService` 每次操作打开并关闭 `sqlite_checkpointer`（`planning:{task_id}` thread），不长期持有 SQLite 连接；memory 模式沿用会话内存检查点/仓储。
 
+### 5.10 P6-B 反馈、复盘与提醒（已实现）
+
+- **反馈实体**：`ApplicationFeedback(feedback_id, application_id, user_id, source, content, related_status, occurred_at, created_at)`，
+  `FeedbackSource` ∈ {`recruiter`, `self_review`, `unknown`}，正文上限 2000 字符。
+  反馈**不参与状态机**：写入不改变 `Application.status`/`updated_at`，也不写 `application_status_events`；
+  终态记录可继续补录。表 `application_feedback` 外键指向 `applications`，`seq` 自增列仅用于同刻稳定排序。
+- **新增只读仓储方法**：`ApplicationRepository.list_status_events(application_id, *, user_id="local") -> list[ApplicationStatusEvent]`，
+  按 `occurred_at` 升序、同刻保持写入顺序；记录不存在或不属于该用户时返回空列表。内存与 MySQL 行为一致。
+- **反馈服务**：`ApplicationFeedbackService.record / list_by_application / status_events / timeline / list_applications / get_application`；
+  `timeline` 把状态变化与反馈合并为 `TimelineEntry`，只影响展示顺序，不产生新事实。
+- **复盘契约**：`JobSearchReviewService.review(application_ids, *, resume=None, consented=False, user_id="local") -> JobSearchReview`。
+  `ReviewStatus` ∈ {`ok`, `needs_review`, `insufficient_data`, `failed`}；
+  `ReviewFinding` 必须带至少 1 条 `ReviewEvidenceRef`（引用对不上即被剔除）；
+  `ReviewHypothesis` **没有** evidence 字段，必须给出 `basis` 与 `how_to_verify`；
+  `ReviewStatistics` 由程序计算，与模型输出无关；
+  未授权抛 `ReviewConsentRequired`（发生在创建模型客户端之前），输入非法抛 `ReviewInputError`，
+  模型异常/结构非法返回 `failed` 而不抛出。
+- **搜索建议预填**：`build_prefill(...) -> SearchPrefill`，`as_query()` 用真实 `JobQuery` 校验；
+  `prefill_payload` 写入 `st.session_state[JOB_SEARCH_PREFILL_KEY]`，岗位搜索页只消费一次且**不发起查询**。
+- **提醒契约**：`ReminderService.summarize(*, window_hours=24) -> ReminderSummary`；
+  `ReminderGroup.available=False` 表示该数据源不可用（附 `message`），**不得渲染成"没有待办"**。
+  只读：不写任何表、不调用模型、不发通知、不执行提醒对应的业务动作。
+
+
 ---
 
 ## 6. 契约四：招聘邮件事件

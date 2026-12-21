@@ -52,6 +52,8 @@ class MemoryDatabase:
         self.applications: dict[str, Application] = {}
         self.application_jobs: dict[tuple[str, str, str], str] = {}
         self.status_events: dict[str, list[ApplicationStatusEvent]] = defaultdict(list)
+        # P6-B1 投递反馈：与 applications 同库同锁，但不参与状态机。
+        self.feedbacks: dict[str, object] = {}
         self.materials: dict[str, StoredMaterial] = {}
         self.favorites: dict[tuple[str, str, str], JobFavorite] = {}
         # L4-C 正式审批任务/模拟回执与 applications/materials 同属一个内存业务库。
@@ -197,10 +199,26 @@ class MemoryApplicationRepository(ApplicationRepository):
                 return None
             return self._db.applications[application_id].model_copy(deep=True)
 
-    # 仅测试/内部诊断可读事件；不进入公共 Repository 接口。
-    def _events_for(self, application_id: str) -> list[ApplicationStatusEvent]:
+    def list_status_events(
+        self, application_id: str, *, user_id: str = "local"
+    ) -> list[ApplicationStatusEvent]:
+        """按发生时间升序返回状态历史；记录不存在或不属于该用户时返回空列表。"""
         with self._lock:
-            return [event.model_copy(deep=True) for event in self._db.status_events[application_id]]
+            application = self._db.applications.get(application_id)
+            if application is None or application.user_id != user_id:
+                return []
+            events = [
+                event.model_copy(deep=True)
+                for event in self._db.status_events.get(application_id, [])
+            ]
+        # 只按发生时间稳定排序：同一时刻的多条事件保持写入顺序，与 MySQL 的
+        # ORDER BY occurred_at, event_id 一致（内存里没有 event_id，用插入顺序代替）。
+        events.sort(key=lambda event: event.occurred_at)
+        return events
+
+    # 仅测试/内部诊断可读事件；与 list_status_events 同一份数据。
+    def _events_for(self, application_id: str) -> list[ApplicationStatusEvent]:
+        return self.list_status_events(application_id)
 
 
 class MemoryMaterialRepository(MaterialRepository):

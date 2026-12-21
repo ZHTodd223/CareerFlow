@@ -13,6 +13,7 @@ from career.mail_page import render_mail_page
 from career.materials_page import render_materials_page
 from career.planning_page import planning_page
 from career.resume_page import render_resume_page
+from career.review_page import render_review_page
 from career.schedule import ScheduleService
 from career.schedule_page import get_schedule_repository, render_schedule_page
 from config import settings
@@ -332,6 +333,7 @@ def build_app_pages():
         st.Page(render_resume_page, title="简历管理", icon=":material/description:"),
         st.Page(render_materials_page, title="求职材料", icon=":material/article:"),
         st.Page(render_application_page, title="投递记录", icon=":material/send:"),
+        st.Page(render_review_page, title="求职复盘", icon=":material/insights:"),
         st.Page(render_mail_page, title="邮件", icon=":material/mail:"),
         st.Page(render_schedule_page, title="日程", icon=":material/calendar_month:"),
         planning_page(),

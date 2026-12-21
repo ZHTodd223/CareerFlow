@@ -259,6 +259,39 @@ class MySQLApplicationRepository(ApplicationRepository):
             row = cursor.fetchone()
             return _row_to_application(row) if row is not None else None
 
+    def list_status_events(
+        self, application_id: str, *, user_id: str = "local"
+    ) -> list[ApplicationStatusEvent]:
+        """只读状态历史；记录不存在或不属于该用户时返回空列表。"""
+        with self._db.transaction() as cursor:
+            cursor.execute(
+                "SELECT application_id FROM applications "
+                "WHERE application_id = %s AND user_id = %s",
+                (application_id, user_id),
+            )
+            if cursor.fetchone() is None:
+                return []
+            cursor.execute(
+                "SELECT application_id, from_status, to_status, reason, occurred_at "
+                "FROM application_status_events WHERE application_id = %s "
+                "ORDER BY occurred_at ASC, event_id ASC",
+                (application_id,),
+            )
+            return [
+                ApplicationStatusEvent(
+                    application_id=row["application_id"],
+                    from_status=(
+                        ApplicationStatus(row["from_status"])
+                        if row["from_status"]
+                        else None
+                    ),
+                    to_status=ApplicationStatus(row["to_status"]),
+                    reason=row["reason"],
+                    occurred_at=_utc_time(row["occurred_at"]),
+                )
+                for row in cursor.fetchall()
+            ]
+
 
 class MySQLMaterialRepository(MaterialRepository):
     def __init__(self, database: MySQLDatabase) -> None:
