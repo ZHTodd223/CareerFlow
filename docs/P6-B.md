@@ -72,18 +72,73 @@ prompts/job_review.txt         复盘提示词（10 条硬约束）
 
    1. 加载可信输入（投递、状态历史、反馈、岗位快照、可选简历）；
    2. **程序**计算客观统计 `ReviewStatistics`（与模型无关，失败时也返回）；
-   3. 证据不足（少于 1 条可核对依据）→ 直接返回 `insufficient_data`，**不调用模型**；
+   3. 证据不足 → 直接返回 `insufficient_data`，**不调用模型**（判定口径见 3.2.1）；
    4. 未授权 → 抛 `ReviewConsentRequired`，**在创建模型客户端之前**；
    5. 输入超长（> 60000 字符）→ 抛 `ReviewInputError`，不调用模型；
    6. 单次 `with_structured_output(ReviewAnalysis)` 调用；
    7. 模型异常 / 结构非法 → 返回 `failed`（不抛异常，页面可继续使用）；
    8. `validate_analysis` 逐条核对证据：引用对不上的 finding 被剔除并记入 `issues`；
       参数为空的搜索建议被剔除；假设不携带 evidence 字段；
-   9. 有剔除或存在未证实内容 → `needs_review`，否则 `ok`。
+      **只要发生剔除，模型原始 `summary` 就弃用，改由程序重建**（见 3.2.2）；
+   9. 有剔除或存在未证实内容 → `needs_review`，否则 `ok`；
+      没有任何结论类内容 → `failed`。
 
 3. 页面分区展示：客观统计 → 简历版本说明 → 有依据的发现 → **尚未证实的可能原因（假设）**
    → 简历建议 → 需补充的信息 → 搜索建议。
 4. 复盘不写任何表：投递、反馈、简历、偏好都不变（测试有前后比对）。
+
+#### 3.2.1 证据引用标识：每条投递的记录互不覆盖
+
+引用标识必须**全局唯一**。复盘多条投递时，如果继续用"状态历史下标""岗位字段名"
+"note"这类裸键，后一条投递的记录会覆盖前一条，导致模型引用了 A 的文本却通过 B 的核对。
+现在的取值规则是：
+
+| 来源 | reference 形式 | 示例 |
+|---|---|---|
+| `feedback` | 该条反馈的 `feedback_id`（本来就全局唯一） | `635731f1-…` |
+| `status_history` | `<application_id>#status-<该投递内下标>` | `352a2f43-…​#status-0` |
+| `job` | `<application_id>#job.<字段名>` | `352a2f43-…​#job.title` |
+| `application` | `<application_id>#note` | `352a2f43-…​#note` |
+| `resume` | 标准字段路径（简历只有一份，天然唯一） | `profile.skills` |
+
+投递 ID 是 UUID，不含 `#`，因此分隔符不会与局部键冲突。模型不需要自己拼接：
+提示词里直接给出每条记录对应的 `reference` / `note_reference` / `job.references`，
+模型照抄即可，**程序核对的就是它实际看到的那条记录**。页面展示时拆成"哪条投递 /
+哪个字段"，完整标识放在括号里便于核对。
+
+#### 3.2.2 摘要不能绕过依据校验
+
+`summary` 是自由文本，没有可核对的依据。如果发现被剔除后仍保留模型原始 summary，
+被剔除的虚构结论就能借摘要继续呈现给用户。因此：
+
+- 只要 `issues` 非空（发生了任何剔除），就**弃用**模型原始 summary，由程序按
+  "通过核对后还剩多少条"重建，并把"模型总结可能引用被剔除的内容，已由程序重建"
+  计入 `issues`（与 L2 匹配解释同一处理思想）；
+- `has_usable_content` 只看 `findings` / `hypotheses` / `resume_advice` /
+  `search_suggestions` 这些**结论类字段**，不看 `summary`，也不靠 `missing_information`
+  单独撑起成功；
+- 结论类字段全空 → `failed`，而不是把空分析当成功；
+- **不增加第二次模型审查调用**：重建完全由程序完成。
+
+需要明确：结构化输出与逐字引用核对只能保证"格式合法""这段文字确实在输入里出现过"，
+**不能保证模型推理正确**，也不能消除曲解、遗漏或把"了解"说成"精通"。页面仍要求人工核对。
+
+#### 3.2.3 数据不足的判定口径
+
+系统自动写入的状态原因**不是**招聘方反馈，也不是用户自己的复盘：
+
+- `页面手动推进（本地模拟）`（投递页状态推进按钮）；
+- `本地模拟投递审批通过（task_id=…）`（正式模拟投递审批）。
+
+`is_system_status_reason` 精确匹配这两个已知前缀（不做模糊包含判断，避免误伤用户
+自己写的真实原因）。这类事件：
+
+- **仍然**进入确定性统计（`status_change_count`、`status_counts`）与页面状态历史展示；
+- **不进入**证据索引（模型无法引用它当依据），发送时标 `usable_as_evidence=false`；
+- **不计入** `_count_evidence`。
+
+因此"只有流程日志、没有真实反馈"时返回 `insufficient_data` 且不调用模型。补一条真实反馈
+后即可正常复盘——判断的是"有没有真实素材"，不是"有没有记录"。
 
 ### 3.3 搜索建议预填（P6-B3）
 
@@ -112,8 +167,16 @@ prompts/job_review.txt         复盘提示词（10 条硬约束）
 
 2. 每次渲染即时计算，不缓存、不轮询、不写库、不发通知、不调用模型。
 3. 每个数据源独立 try/except：失败时该组 `available=False` 并显示"数据源不可用 + 原因"，
-   **绝不显示成"没有待办"**；单个规划任务读不到进度时，该组标记为部分不可用并说明条数。
+   **绝不显示成"没有待办"**。
 4. 已决定、已登记、已取消的事项不会出现在提醒里（它们不在等待/终态集合中）。
+5. **规划类优先使用当前 `run.target`**：重规划后目标标题与时段可能已更新，用原始任务目标
+   会显示过期信息；只有 `run.target` 缺失时才回退到 `task.target`。
+6. **扫描范围要如实说明**：审批与规划各最多扫描 50 条（`APPROVAL_SCAN_LIMIT` /
+   `PLANNING_SCAN_LIMIT`）。命中上限时该组 `message` 明确写"本次只扫描了最近 N 条，
+   更早的任务未纳入汇总，列表可能不完整"，**不把有限扫描结果描述成全部待办**。
+7. **部分失败同时展示**：单个规划任务 `inspect` 失败时，已成功读取的条目照常列出，
+   同时该组 `available=False` 并显示"另有 N 条任务读取进度失败，未计入本组；这不代表
+   它们没有待办"。页面用 warning 呈现部分不可用，不会因为"有内容"就把失败掩盖掉。
 
 ## 4. 核心接口
 
@@ -158,7 +221,7 @@ ReminderService.summarize(*, window_hours=24) -> ReminderSummary
 
 ## 6. 测试
 
-新增 `tests/test_p6b_feedback_review.py`（14 项，全部合成数据 + Fake Model）：
+新增 `tests/test_p6b_feedback_review.py`（首轮 14 项 + 整改轮 6 项 = 20 项，全部合成数据 + Fake Model）：
 
 | 测试 | 验证点 |
 |---|---|
@@ -181,14 +244,52 @@ MySQL 侧新增 1 项持久化验证（`tests/test_db_mysql.py`，
 `test_feedback_persistence_is_independent_of_status_machine`，`RUN_MYSQL_TESTS=1` 门控）：
 反馈落库、来源可区分、不写状态事件、外键拒绝不存在的投递。
 
-全量回归：`uv run python -m unittest discover -s tests`。
+全量回归：`uv run python -m unittest discover -s tests` →
+`Ran 905 tests / OK (skipped=26)`（整改轮基线 899 → +6；跳过项为可选真实模型测试
+与需真实库的 MySQL 专项测试）。
+
+### 6.1 整改轮补充的关键回归（+6 项，共 20 项）
+
+| 测试 | 验证点 |
+|---|---|
+| `test_two_applications_have_distinct_evidence_records` | 同时复盘两条不同岗位/备注/状态的投递：状态历史、岗位字段、备注的引用键全部唯一；各自能独立核对通过；跨记录引用被拒绝；旧的裸键（`note`、`title`）不再被接受 |
+| `test_evidence_index_matches_what_the_model_actually_sees` | 索引内容与实际外发内容一致；超长反馈被截断后，原记录尾部（模型没看到）不能通过核对，原记录本身不被截断 |
+| `test_summary_is_rebuilt_when_findings_are_dropped` | 发生剔除后不采用模型原始 summary，改由程序重建；只剩 `missing_information` 不算有有效内容 |
+| `test_review_fails_when_only_summary_survives` | 模型只给摘要 + 一条被剔除的发现 → `failed`，不把空分析当成功 |
+| `test_only_system_reasons_returns_insufficient_data_without_model` | 只有"页面手动推进""审批通过"这类流程日志 → `insufficient_data` 且 0 次模型调用；状态历史仍计入统计；补真实反馈后可复盘 |
+| `test_planning_reminders_prefer_current_target_and_flag_scan_limits` | 规划提醒优先用 `run.target`、缺失才回退；命中扫描上限提示"可能不完整"；部分失败时同时展示已读条目与不可用警告 |
+
+### 6.2 真实 MySQL 验收（2026-12-21，Asia/Shanghai）
+
+使用**隔离测试实例**（独立 data 目录、端口 3399、`--initialize-insecure` 新建），不触碰任何既有业务库：
+
+1. **专用测试库**：新建 `careerflow_p6b_test`，只运行本次新增的
+   `tests.test_db_mysql.MySQLRepositoryTests.test_feedback_persistence_is_independent_of_status_machine`，
+   结果 `Ran 1 test / OK`。验证了建表（`application_feedback` 出现在 `SHOW TABLES` 中）、
+   反馈写入与读取、来源可区分（`recruiter` / `self_review`）、顺序稳定、
+   投递状态与状态事件数量在写入反馈前后完全不变、外键拒绝不存在的投递。
+   未重复运行历史全部 MySQL 专项测试。
+2. **既有库接入不丢数据**：另建一次性库 `careerflow_p6b_migration_test`，先只执行原有
+   `schema.sql` 并写入既有业务记录（1 条投递 + 1 条状态事件），再执行
+   `feedback_schema.sql`（**连续执行两次**验证幂等）。结果：
+   - 表集合只新增 `application_feedback`，其余四张表不变；
+   - `applications` 1 条、`application_status_events` 1 条，前后一致；
+   - 升级后补录反馈成功，投递状态仍为 `submitted`，事件数不变；
+   - 验证完成后只删除本次创建的临时库。
+3. 验收结束已关闭隔离实例（端口 3399 不再监听）。真实业务数据库未被清理或修改。
 
 ## 7. 已知限制
 
 - 复盘只基于本地记录；**本地模拟投递不代表真实招聘结果**，页面与结果里都有这句声明。
 - 复盘质量取决于反馈与状态历史的丰富程度；数据少时会明确返回"数据不足"而不是编造。
+- **逐字核对不等于推理正确**：结构化输出与引用核对只能证明"这段文字在给定记录里出现过"，
+  不能证明结论正确，也不能消除曲解、遗漏或把"了解"说成"精通"；界面保留人工核对。
 - 提醒窗口固定为 24 小时（服务支持 1–168，页面用默认值），不做长期待办管理、不做提醒去重与已读状态。
 - 提醒不覆盖"邮件里尚未处理的新邮件"：本阶段没有把邮件模块接进提醒，避免与 B 组件的识别授权耦合。
+- 提醒的审批/规划扫描各有 50 条上限；命中上限时只提示"可能不完整"，不做分页或全量扫描。
 - 搜索建议只映射岗位搜索页已有的三个字段（关键词、城市、招聘类型），
   不写长期偏好、不记忆"排除项"（一次拒绝不等于永久排除）。
-- MySQL 专项测试需要真实库，本机 MySQL 服务未启动，该项在默认回归中跳过。
+- 系统流程日志的识别依赖两个已知前缀（页面手动推进、审批通过）。若将来新增其它
+  自动写入原因，需要同步补充到 `SYSTEM_STATUS_REASON_PREFIXES`。
+- MySQL 专项测试需要真实库，默认回归中跳过；本轮已在隔离实例上单独验收（见 6.2），
+  但未在本机常驻 MySQL 服务上长期验证。

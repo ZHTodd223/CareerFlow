@@ -33,15 +33,21 @@ from career.review.models import (
     ReviewStatus,
 )
 from career.review.prompts import (
-    MAX_FEEDBACK_CHARS_IN_PROMPT,
     MAX_REVIEW_INPUT_CHARS,
     build_review_messages,
 )
 from career.review.rules import (
+    JOB_EVIDENCE_FIELDS,
     ReviewInput,
+    application_note_reference,
     build_evidence_index,
     build_statistics,
     has_usable_content,
+    is_system_status_reason,
+    job_reference,
+    prompt_feedback_text,
+    prompt_note_text,
+    status_reference,
     validate_analysis,
 )
 from career.schemas import ConfirmedResume
@@ -60,8 +66,9 @@ OK_MESSAGE = (
     "AI 复盘已通过结构与依据核对。这不代表结论一定正确，请结合自己的判断核对后使用。"
 )
 INSUFFICIENT_MESSAGE = (
-    "当前数据不足以做出有依据的复盘：所选投递既没有状态变化原因，也没有反馈内容。"
-    "请先补充真实反馈（没有反馈可以留空），或改选有记录的投递。"
+    "当前数据不足以做出有依据的复盘：所选投递只有系统自动写入的流程记录"
+    "（例如页面手动推进、审批通过），没有招聘方的真实反馈，也没有你自己写的复盘。"
+    "请先在投递记录页补充真实反馈（没有反馈可以留空），或改选有记录的投递。"
 )
 
 # 至少要有这么多个"可引用依据"，才认为数据足够复盘。
@@ -81,11 +88,14 @@ def _prompt_payload(input_data: ReviewInput) -> dict:
     status_history = []
     feedbacks = []
     for application in input_data.applications:
+        application_id = application.application_id
         selected.append(
             {
-                "application_id": application.application_id,
+                "application_id": application_id,
                 "status": application.status.value,
-                "note": application.note,
+                # reference 与证据索引一致：备注属于这条投递，不能共用一个裸键。
+                "note_reference": application_note_reference(application_id),
+                "note": prompt_note_text(application.note),
                 "job": {
                     "source": application.job.source,
                     "source_job_id": application.job.source_job_id,
@@ -93,6 +103,11 @@ def _prompt_payload(input_data: ReviewInput) -> dict:
                     "company": application.job.company,
                     "cities": list(application.job.cities),
                     "source_url": application.job.source_url,
+                    # 岗位字段的引用标识同样带投递 ID：不同投递的同名字段互不覆盖。
+                    "references": {
+                        field_name: job_reference(application_id, field_name)
+                        for field_name in JOB_EVIDENCE_FIELDS
+                    },
                 },
                 "created_at": application.created_at.isoformat(),
                 "updated_at": application.updated_at.isoformat(),
@@ -108,26 +123,31 @@ def _prompt_payload(input_data: ReviewInput) -> dict:
         ):
             status_history.append(
                 {
-                    "index": position,
+                    # reference 与证据索引使用同一个标识，模型照抄即可，
+                    # 程序核对的就是它实际看到的这条记录。
+                    "reference": status_reference(
+                        application.application_id, position
+                    ),
                     "application_id": application.application_id,
                     "from_status": (
                         event.from_status.value if event.from_status is not None else None
                     ),
                     "to_status": event.to_status.value,
                     "reason": event.reason,
+                    # 系统流程日志照实发送（它是真实发生的状态变化），但明确标注
+                    # 不能当作分析依据：否则模型会把它当成招聘方反馈引用。
+                    "usable_as_evidence": not is_system_status_reason(event.reason),
                     "occurred_at": event.occurred_at.isoformat(),
                 }
             )
         for feedback in input_data.feedbacks.get(application.application_id, []):
-            content = feedback.content
-            if len(content) > MAX_FEEDBACK_CHARS_IN_PROMPT:
-                content = content[:MAX_FEEDBACK_CHARS_IN_PROMPT] + "…（已截断）"
             feedbacks.append(
                 {
                     "feedback_id": feedback.feedback_id,
                     "application_id": feedback.application_id,
                     "source": feedback.source.value,
-                    "content": content,
+                    # 截断规则与证据索引共用同一个函数：模型没看到的尾部不能通过核对。
+                    "content": prompt_feedback_text(feedback.content),
                     "related_status": (
                         feedback.related_status.value
                         if feedback.related_status is not None
@@ -174,14 +194,19 @@ def _prompt_payload(input_data: ReviewInput) -> dict:
 
 
 def _count_evidence(input_data: ReviewInput) -> int:
-    """可引用依据的条数：非空状态原因 + 反馈 + 非空备注。"""
+    """可分析依据的条数：真实状态原因 + 反馈 + 非空备注。
+
+    "页面手动推进（本地模拟）"这类系统流程日志**不计入**：它不是招聘方反馈，
+    也不是用户自己写的复盘，拿它当素材只会让复盘看起来有内容。
+    备注也要求是真的写过的内容，而不是流程占位文本。
+    """
     total = 0
     for application in input_data.applications:
         for event in input_data.status_history.get(application.application_id, []):
-            if event.reason.strip():
+            if not is_system_status_reason(event.reason):
                 total += 1
         total += len(input_data.feedbacks.get(application.application_id, []))
-        if application.note.strip():
+        if prompt_note_text(application.note):
             total += 1
     return total
 
@@ -283,7 +308,8 @@ class JobSearchReviewService:
                 status=ReviewStatus.INSUFFICIENT_DATA,
                 message=INSUFFICIENT_MESSAGE,
                 issues=[
-                    "所选投递没有可引用的状态原因、反馈或备注。"
+                    "所选投递没有可分析的真实反馈、用户复盘或备注；"
+                    "系统自动写入的状态推进原因不计入分析素材。"
                     "缺少足够数据时不做强行结论。"
                 ],
                 **base,

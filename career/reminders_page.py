@@ -57,14 +57,18 @@ def build_reminder_service() -> ReminderService:
 
 def _render_group(group: ReminderGroup) -> None:
     label = GROUP_LABELS[group.kind]
-    if not group.available:
+    if not group.available and not group.items:
+        # 完全读不到：只报不可用，不假装"暂无"。
         st.warning(f"{label}：数据源不可用 —— {md(group.message)}")
         return
+    if not group.available:
+        # 部分失败：已成功读取的条目照常展示，同时保留不可用警告。
+        st.warning(f"{label}：部分数据源不可用 —— {md(group.message)}")
     if not group.items:
         st.caption(f"{label}：暂无（{md(group.message)}）")
         return
     st.markdown(f"**{label}（{group.count}）**")
-    if group.message:
+    if group.message and group.available:
         st.caption(md(group.message))
     for item in group.items:
         icon = "🔴" if item.severity is ReminderSeverity.ATTENTION else "🔵"

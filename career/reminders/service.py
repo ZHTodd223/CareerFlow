@@ -10,6 +10,10 @@
 | 等待招聘方回复的规划任务 | 同上 | waiting_type = recruiter_reply |
 | 需要人工介入处理的规划任务 | 同上 | outcome ∈ {manual_review, invalid} |
 
+规划类提醒的时间与标题优先取本次 ``run.target``（重规划后可能已更新），
+只有它缺失时才回退到原始任务目标。审批与规划各最多扫描 50 条，
+命中上限时 message 会明确说明"列表可能不完整"，不把有限结果说成全部待办。
+
 严格只读：本模块没有写仓储、没有定时任务、没有轮询、不发通知、不调用模型，
 也不执行任何提醒对应的业务动作。任何一类数据源读取失败都返回
 ``available=False`` 与失败原因，**不把它显示成"没有待办"**。
@@ -30,6 +34,10 @@ from career.workflows.planning_state import PlanningOutcome, WaitingType
 from career.workflows.state import RunStage
 
 DEFAULT_WINDOW_HOURS = 24
+# 单次汇总最多扫描的任务条数（规划与审批各自独立）。命中上限时页面会明确说明
+# "只扫描了最近 N 条、可能不完整"，不把有限结果描述成全部待办。
+PLANNING_SCAN_LIMIT = 50
+APPROVAL_SCAN_LIMIT = 50
 # 提醒只看未来窗口；已结束/已取消/已删除的事项不会出现在这里，因为它们要么不在
 # 日程快照里（已删除），要么不在等待/终态集合里（已决定、已登记、已拒绝）。
 INTERVIEW_KINDS = (ScheduleKind.INTERVIEW, ScheduleKind.EXAM)
@@ -110,7 +118,7 @@ def _pending_approvals(approval_service) -> ReminderGroup:
     if approval_service is None:
         return _unavailable(kind, "未接入模拟投递审批服务，无法读取待审批任务。")
     try:
-        views = approval_service.list_task_views(limit=50)
+        views = approval_service.list_task_views(limit=APPROVAL_SCAN_LIMIT)
     except Exception as exc:
         return _unavailable(kind, f"读取审批任务失败（{type(exc).__name__}）：{exc}")
 
@@ -138,10 +146,17 @@ def _pending_approvals(approval_service) -> ReminderGroup:
             )
         )
     reminders.sort(key=lambda item: item.due_at or datetime.min.replace(tzinfo=timezone.utc))
+    message = "等待你人工批准或拒绝的模拟投递任务。"
+    if len(views) >= APPROVAL_SCAN_LIMIT:
+        # 命中扫描上限：可能还有更早的待审批任务没被读到，必须说明。
+        message += (
+            f"（本次只扫描了最近 {APPROVAL_SCAN_LIMIT} 条审批任务，"
+            "更早的任务未纳入汇总，列表可能不完整。）"
+        )
     return ReminderGroup(
         kind=kind,
         available=True,
-        message="等待你人工批准或拒绝的模拟投递任务。",
+        message=message,
         items=reminders,
     )
 
@@ -157,7 +172,7 @@ def _planning_groups(planning_store, planning_workflow) -> list[ReminderGroup]:
         message = "未接入日程规划服务，无法读取规划任务状态。"
         return [_unavailable(kind, message) for kind in kinds]
     try:
-        records = planning_store.list_task_records(limit=50)
+        records = planning_store.list_task_records(limit=PLANNING_SCAN_LIMIT)
     except Exception as exc:
         message = f"读取规划任务失败（{type(exc).__name__}）：{exc}"
         return [_unavailable(kind, message) for kind in kinds]
@@ -174,8 +189,11 @@ def _planning_groups(planning_store, planning_workflow) -> list[ReminderGroup]:
             # 单个任务读不到进度时跳过它，但整组仍标记为"部分不可用"。
             inspect_failures += 1
             continue
-        title = task.target.title
-        target_start = task.target.time_range.start
+        # 优先使用本次 run 记录的目标：重规划后 target 可能已更新，
+        # 用原始任务目标会显示过期的时间与标题。缺失时才回退。
+        target = run.target if run.target is not None else task.target
+        title = target.title
+        target_start = target.time_range.start
         if run.waiting_type in PLANNING_CONFIRMATION_WAITING:
             confirmation.append(
                 ReminderItem(
@@ -228,15 +246,26 @@ def _planning_groups(planning_store, planning_workflow) -> list[ReminderGroup]:
             )
 
     def group(kind: ReminderKind, message: str, items: list[ReminderItem]) -> ReminderGroup:
-        if inspect_failures:
-            message = (
-                message
-                + f"（有 {inspect_failures} 条任务读取进度失败，未计入本组；"
-                "这不代表它们没有待办。）"
+        notes: list[str] = []
+        if len(records) >= PLANNING_SCAN_LIMIT:
+            # 扫描有上限：命中了上限就说明可能还有没读到的任务，
+            # 不能把这一批结果说成"全部待办"。
+            notes.append(
+                f"本次只扫描了最近 {PLANNING_SCAN_LIMIT} 条规划任务，"
+                "更早的任务未纳入汇总，列表可能不完整。"
             )
+        if inspect_failures:
+            notes.append(
+                f"另有 {inspect_failures} 条任务读取进度失败，未计入本组；"
+                "这不代表它们没有待办。"
+            )
+        if notes:
+            message = message + "（" + " ".join(notes) + "）"
         items.sort(key=lambda item: item.due_at or datetime.min.replace(tzinfo=timezone.utc))
         return ReminderGroup(
             kind=kind,
+            # 部分失败时仍然展示已成功读取的条目，同时标记为部分不可用：
+            # 两者都要，不能因为"有内容"就把失败掩盖掉。
             available=inspect_failures == 0,
             message=message,
             items=items,

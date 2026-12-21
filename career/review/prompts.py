@@ -20,6 +20,8 @@ JOB_REVIEW_PROMPT_FILE = "job_review.txt"
 MAX_REVIEW_INPUT_CHARS = 60_000
 # 单条反馈在提示词中的截断长度（原记录不受影响，只影响外发内容）。
 MAX_FEEDBACK_CHARS_IN_PROMPT = 800
+# 截断后追加的标记。证据索引按同一规则处理，保证"模型没看到的尾部"不能通过核对。
+TRUNCATION_MARK = "…（已截断）"
 
 
 def load_job_review_prompt() -> str:
@@ -39,6 +41,7 @@ __all__ = [
     "JOB_REVIEW_PROMPT_FILE",
     "MAX_FEEDBACK_CHARS_IN_PROMPT",
     "MAX_REVIEW_INPUT_CHARS",
+    "TRUNCATION_MARK",
     "build_review_messages",
     "load_job_review_prompt",
 ]

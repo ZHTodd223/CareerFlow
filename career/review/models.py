@@ -67,9 +67,14 @@ class ReviewEvidenceRef(BaseModel):
         min_length=1,
         max_length=200,
         description=(
-            "feedback：feedback_id；status_history：状态历史下标（从 0 开始）；"
-            "job：title/company/cities/description/requirements；"
-            "resume：profile.skills 等标准字段路径；application：note"
+            "必须原样照抄输入数据里给出的标识，不要自己拼接："
+            "feedback 用该条反馈的 feedback_id；"
+            "status_history 用 status_history 条目里的 reference"
+            "（形如 <application_id>#status-<下标>，下标只在该投递内部有效）；"
+            "job 用该投递 job.references 里的值（形如 <application_id>#job.title）；"
+            "resume 用 profile.skills / profile.projects / profile.work_experience_years；"
+            "application 用该投递的 note_reference（形如 <application_id>#note）。"
+            "不同投递的同名字段是不同记录，不能混用。"
         ),
     )
     quote: str = Field(

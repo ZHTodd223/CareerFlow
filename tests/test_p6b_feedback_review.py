@@ -354,6 +354,334 @@ class ReviewAnalysisTests(unittest.TestCase):
         self.assertTrue(result.issues)
 
 
+class MultiApplicationEvidenceTests(unittest.TestCase):
+    """验收 1：多条投递的证据必须各自独立核对，不能跨记录错误引用。"""
+
+    def test_two_applications_have_distinct_evidence_records(self) -> None:
+        from career.review.rules import (
+            ReviewInput,
+            build_evidence_index,
+            validate_evidence_ref,
+        )
+        from career.review.models import ReviewEvidenceRef, ReviewEvidenceSource
+
+        services = build_business_services()
+        first_job = make_job("p6b-multi-1")
+        second_job = make_job("p6b-multi-2").model_copy(
+            update={"title": "数据分析实习生", "company": "远山数据科技"}
+        )
+        first = services.applications.create(first_job, note="备注一：已核对 JD 要求")
+        second = services.applications.create(second_job, note="备注二：通过内推渠道")
+        for application, reason in (
+            (first, "招聘方邮件：岗位已招满"),
+            (second, "面试反馈：更看重统计背景"),
+        ):
+            services.applications.transition(
+                application.application_id,
+                ApplicationStatus.SUBMITTED,
+                reason=reason,
+            )
+            services.applications.transition(
+                application.application_id,
+                ApplicationStatus.REJECTED,
+                reason=reason,
+            )
+
+        applications = [
+            services.applications.get(first.application_id),
+            services.applications.get(second.application_id),
+        ]
+        input_data = ReviewInput(
+            applications=applications,
+            status_history={
+                item.application_id: services.feedbacks.status_events(
+                    item.application_id
+                )
+                for item in applications
+            },
+            feedbacks={},
+        )
+        index = build_evidence_index(input_data)
+
+        # 同一来源下的引用键必须全局唯一：以前两条投递都用 "0"/"note"/"title"，
+        # 后一条会覆盖前一条。
+        for source in (
+            ReviewEvidenceSource.STATUS_HISTORY,
+            ReviewEvidenceSource.JOB,
+            ReviewEvidenceSource.APPLICATION,
+        ):
+            keys = list(index[source])
+            self.assertEqual(len(keys), len(set(keys)), source)
+
+        first_id = first.application_id
+        second_id = second.application_id
+
+        # 两条投递的岗位字段各自指向自己的文本，不会串到对方。
+        self.assertEqual(
+            index[ReviewEvidenceSource.JOB][f"{first_id}#job.title"],
+            [first_job.title],
+        )
+        self.assertEqual(
+            index[ReviewEvidenceSource.JOB][f"{second_id}#job.title"],
+            [second_job.title],
+        )
+        self.assertEqual(
+            index[ReviewEvidenceSource.APPLICATION][f"{first_id}#note"],
+            ["备注一：已核对 JD 要求"],
+        )
+        self.assertEqual(
+            index[ReviewEvidenceSource.APPLICATION][f"{second_id}#note"],
+            ["备注二：通过内推渠道"],
+        )
+
+        def check(source, reference, quote):
+            return validate_evidence_ref(
+                ReviewEvidenceRef(
+                    source=source, reference=reference, quote=quote
+                ),
+                index,
+            )
+
+        # 各自的记录都能独立核对通过。
+        self.assertEqual(
+            check(ReviewEvidenceSource.JOB, f"{first_id}#job.title", first_job.title),
+            "",
+        )
+        self.assertEqual(
+            check(
+                ReviewEvidenceSource.JOB,
+                f"{second_id}#job.title",
+                second_job.title,
+            ),
+            "",
+        )
+        self.assertEqual(
+            check(
+                ReviewEvidenceSource.APPLICATION,
+                f"{first_id}#note",
+                "已核对 JD",
+            ),
+            "",
+        )
+        # 跨记录错误引用被拒绝：第二条的备注不能挂到第一条上。
+        self.assertNotEqual(
+            check(
+                ReviewEvidenceSource.APPLICATION,
+                f"{first_id}#note",
+                "通过内推渠道",
+            ),
+            "",
+        )
+        self.assertNotEqual(
+            check(ReviewEvidenceSource.JOB, f"{second_id}#job.title", first_job.title),
+            "",
+        )
+        # 旧的裸键不再被接受：避免"看起来能过、实际指向别人的记录"。
+        self.assertNotEqual(
+            check(ReviewEvidenceSource.APPLICATION, "note", "已核对 JD"), ""
+        )
+        self.assertNotEqual(check(ReviewEvidenceSource.JOB, "title", first_job.title), "")
+
+        # 状态历史同理：同一下标在两条投递里是不同记录。
+        self.assertEqual(
+            check(
+                ReviewEvidenceSource.STATUS_HISTORY,
+                f"{first_id}#status-0",
+                "岗位已招满",
+            ),
+            "",
+        )
+        self.assertNotEqual(
+            check(
+                ReviewEvidenceSource.STATUS_HISTORY,
+                f"{first_id}#status-0",
+                "更看重统计背景",
+            ),
+            "",
+        )
+
+    def test_evidence_index_matches_what_the_model_actually_sees(self) -> None:
+        """截断之后模型看不到的尾部，不能通过核对。"""
+        from career.review.prompts import (
+            MAX_FEEDBACK_CHARS_IN_PROMPT,
+            TRUNCATION_MARK,
+        )
+        from career.review.rules import (
+            ReviewInput,
+            build_evidence_index,
+            prompt_feedback_text,
+            validate_evidence_ref,
+        )
+
+        services = build_business_services()
+        application = services.applications.create(make_job("p6b-truncate"))
+        head = "A" * (MAX_FEEDBACK_CHARS_IN_PROMPT - 5)
+        tail = "TAIL_MARKER_XYZ"
+        feedback = services.feedbacks.record(
+            application.application_id,
+            content=head + tail,
+            source=FeedbackSource.RECRUITER,
+        )
+        input_data = ReviewInput(
+            applications=[services.applications.get(application.application_id)],
+            status_history={},
+            feedbacks={application.application_id: [feedback]},
+        )
+        index = build_evidence_index(input_data)
+        indexed = index[ReviewEvidenceSource.FEEDBACK][feedback.feedback_id][0]
+
+        # 索引内容 == 实际发送给模型的内容（含截断标记）。
+        self.assertEqual(indexed, prompt_feedback_text(feedback.content))
+        self.assertIn(TRUNCATION_MARK, indexed)
+        self.assertLess(len(indexed), len(feedback.content))
+        # 原记录未被截断。
+        self.assertEqual(len(feedback.content), len(head + tail))
+
+        def check(quote):
+            return validate_evidence_ref(
+                ReviewEvidenceRef(
+                    source=ReviewEvidenceSource.FEEDBACK,
+                    reference=feedback.feedback_id,
+                    quote=quote,
+                ),
+                index,
+            )
+
+        self.assertEqual(check("AAAA"), "")
+        # 模型没看到的部分（原记录的尾部）不能作为依据。
+        self.assertNotEqual(check(tail), "")
+
+
+class SummaryRebuildTests(unittest.TestCase):
+    """验收 2：摘要不能绕过依据校验。"""
+
+    def test_summary_is_rebuilt_when_findings_are_dropped(self) -> None:
+        from career.review.rules import (
+            ReviewInput,
+            build_evidence_index,
+            has_usable_content,
+            validate_analysis,
+        )
+
+        services, application = seeded_services()
+        feedback = services.feedbacks.record(
+            application.application_id,
+            content="招聘方邮件说明岗位已招满",
+            source=FeedbackSource.RECRUITER,
+        )
+        input_data = ReviewInput(
+            applications=[services.applications.get(application.application_id)],
+            status_history={
+                application.application_id: services.feedbacks.status_events(
+                    application.application_id
+                )
+            },
+            feedbacks={application.application_id: [feedback]},
+        )
+        index = build_evidence_index(input_data)
+        analysis = ReviewAnalysis(
+            summary="模型原始总结，引用了被剔除的虚构结论",
+            findings=[
+                ReviewFinding(
+                    statement="你的技术能力不足",
+                    evidence=[
+                        ReviewEvidenceRef(
+                            source=ReviewEvidenceSource.FEEDBACK,
+                            reference=feedback.feedback_id,
+                            quote="这条引用在反馈里根本不存在",
+                        )
+                    ],
+                )
+            ],
+            missing_information=["投递时的具体日期"],
+        )
+        checked = validate_analysis(analysis, index)
+
+        # 发生剔除后不再采用模型原始总结，改由程序重建。
+        self.assertNotEqual(checked.analysis.summary, analysis.summary)
+        self.assertIn("由程序按核对结果生成", checked.analysis.summary)
+        self.assertTrue(
+            any("模型总结可能引用被剔除的内容" in issue for issue in checked.issues)
+        )
+        # 只剩 missing_information 时不算"有有效内容"：摘要不能单独撑起一次复盘。
+        self.assertFalse(has_usable_content(checked.analysis))
+
+    def test_review_fails_when_only_summary_survives(self) -> None:
+        """模型只给摘要（外加一条被剔除的发现）时必须返回 failed。"""
+        services, application = seeded_services()
+        feedback = services.feedbacks.record(
+            application.application_id,
+            content="招聘方邮件说明岗位已招满",
+            source=FeedbackSource.RECRUITER,
+        )
+        analysis = ReviewAnalysis(
+            summary="这段过程看起来还不错，建议继续努力。",
+            findings=[
+                ReviewFinding(
+                    statement="招聘方认为你不够主动",
+                    evidence=[
+                        ReviewEvidenceRef(
+                            source=ReviewEvidenceSource.FEEDBACK,
+                            reference=feedback.feedback_id,
+                            quote="数据里没有这句话",
+                        )
+                    ],
+                )
+            ],
+        )
+        model = FakeReviewModel(analysis)
+        result = review_service(services, model).review(
+            [application.application_id], resume=make_resume(), consented=True
+        )
+        self.assertEqual(model.calls, 1)
+        self.assertEqual(result.status, ReviewStatus.FAILED)
+        self.assertIsNone(result.analysis)
+        self.assertTrue(result.issues)
+
+
+class SystemReasonTests(unittest.TestCase):
+    """验收 3：系统流程日志不算真实反馈，不能撑起一次复盘。"""
+
+    def test_only_system_reasons_returns_insufficient_data_without_model(self) -> None:
+        services = build_business_services()
+        application = services.applications.create(make_job("p6b-system-only"))
+        # 完全复刻页面按钮与审批服务写入的原因。
+        services.applications.transition(
+            application.application_id,
+            ApplicationStatus.SUBMITTED,
+            reason="本地模拟投递审批通过（task_id=p6b-task-1）",
+        )
+        services.applications.transition(
+            application.application_id,
+            ApplicationStatus.INTERVIEWING,
+            reason="页面手动推进（本地模拟）",
+        )
+        model = FakeReviewModel(ReviewAnalysis(summary="不应被调用"))
+        result = review_service(services, model).review(
+            [application.application_id], resume=make_resume(), consented=True
+        )
+
+        self.assertEqual(model.calls, 0)
+        self.assertEqual(result.status, ReviewStatus.INSUFFICIENT_DATA)
+        self.assertIn("系统自动写入的流程记录", result.message)
+        # 状态历史仍然进入确定性统计与展示，只是不作为分析素材。
+        self.assertEqual(result.statistics.status_change_count, 2)
+        self.assertEqual(result.statistics.status_counts, {"interviewing": 1})
+
+        # 补一条真实反馈后就能复盘：判断的是"有没有真实素材"，不是"有没有记录"。
+        services.feedbacks.record(
+            application.application_id,
+            content="招聘方邮件说明岗位已招满",
+            source=FeedbackSource.RECRUITER,
+        )
+        self.assertGreater(
+            review_service(services, FakeReviewModel(full_analysis("x"))).review(
+                [application.application_id], consented=True
+            ).statistics.feedback_count,
+            0,
+        )
+
+
 class ReviewFailureTests(unittest.TestCase):
     """验收 6：复盘失败不破坏原有投递记录与反馈。"""
 
@@ -900,6 +1228,126 @@ class ReminderTests(unittest.TestCase):
         # 提醒只读：审批服务没有被要求做任何决定。
         self.assertEqual(len(service.views), 3)
 
+
+    def test_planning_reminders_prefer_current_target_and_flag_scan_limits(self) -> None:
+        """重规划后使用 run.target；命中扫描上限或部分失败时明确说明。"""
+        from types import SimpleNamespace
+
+        from career.reminders.service import PLANNING_SCAN_LIMIT
+        from career.workflows.planning_state import (
+            PlanningOutcome,
+            PlanningRun,
+            PlanningTask,
+            PlanningTaskRecord,
+            TargetSchedule,
+            WaitingType,
+        )
+
+        now = datetime(2026, 12, 21, 2, 0, tzinfo=timezone.utc)
+
+        def record(task_id: str, title: str) -> PlanningTaskRecord:
+            original = TimeRange(
+                start=now + timedelta(hours=30), end=now + timedelta(hours=31)
+            )
+            task = PlanningTask(
+                task_id=task_id,
+                target=TargetSchedule(title=title, time_range=original),
+                candidate_windows=[original],
+            )
+            return PlanningTaskRecord(task=task, created_at=now, updated_at=now)
+
+        # 重规划后 run.target 与原始任务目标不同：提醒必须用新的那个。
+        moved_range = TimeRange(
+            start=now + timedelta(hours=48), end=now + timedelta(hours=49)
+        )
+        runs = {
+            "task-moved": PlanningRun(
+                task_id="task-moved",
+                waiting_type=WaitingType.CANDIDATE_SELECTION,
+                plan_version=2,
+                target=TargetSchedule(title="A 公司面试（已改期）", time_range=moved_range),
+            ),
+            # 没有 run.target 时回退到原始任务目标。
+            "task-fallback": PlanningRun(
+                task_id="task-fallback",
+                waiting_type=WaitingType.RECRUITER_REPLY,
+                plan_version=1,
+            ),
+        }
+
+        class Store:
+            def __init__(self, records):
+                self.records = records
+
+            def list_task_records(self, *, limit=50):
+                return self.records[:limit]
+
+        class Workflow:
+            def __init__(self, runs, failing=()):
+                self.runs = runs
+                self.failing = set(failing)
+
+            def inspect(self, task_id):
+                if task_id in self.failing:
+                    raise RuntimeError("synthetic inspect failure")
+                return self.runs[task_id]
+
+        records = [record("task-moved", "A 公司面试"), record("task-fallback", "B 公司一面")]
+        summary = ReminderService(
+            planning_store=Store(records),
+            planning_workflow=Workflow(runs),
+            clock=lambda: now,
+        ).summarize()
+        groups = {group.kind: group for group in summary.groups}
+
+        confirmation = groups[ReminderKind.PLANNING_CONFIRMATION]
+        self.assertTrue(confirmation.available)
+        self.assertEqual(len(confirmation.items), 1)
+        self.assertIn("已改期", confirmation.items[0].title)
+        self.assertEqual(confirmation.items[0].due_at, moved_range.start)
+
+        reply = groups[ReminderKind.RECRUITER_REPLY]
+        self.assertEqual(len(reply.items), 1)
+        # 回退到原始任务目标（30 小时后）。
+        self.assertEqual(reply.items[0].due_at, now + timedelta(hours=30))
+
+        # 命中扫描上限：必须说明"只扫描了最近 N 条、可能不完整"。
+        many = [record(f"task-{index}", f"任务 {index}") for index in range(PLANNING_SCAN_LIMIT)]
+        many_runs = {
+            item.task.task_id: PlanningRun(
+                task_id=item.task.task_id,
+                waiting_type=WaitingType.CANDIDATE_SELECTION,
+                plan_version=1,
+            )
+            for item in many
+        }
+        capped = ReminderService(
+            planning_store=Store(many),
+            planning_workflow=Workflow(many_runs),
+            clock=lambda: now,
+        ).summarize()
+        capped_group = next(
+            group
+            for group in capped.groups
+            if group.kind is ReminderKind.PLANNING_CONFIRMATION
+        )
+        self.assertIn(f"最近 {PLANNING_SCAN_LIMIT} 条", capped_group.message)
+        self.assertIn("可能不完整", capped_group.message)
+
+        # 部分失败：已读取的条目照常展示，同时标记部分不可用并说明条数。
+        partial = ReminderService(
+            planning_store=Store(records),
+            planning_workflow=Workflow(runs, failing={"task-fallback"}),
+            clock=lambda: now,
+        ).summarize()
+        partial_confirmation = next(
+            group
+            for group in partial.groups
+            if group.kind is ReminderKind.PLANNING_CONFIRMATION
+        )
+        self.assertFalse(partial_confirmation.available)
+        self.assertEqual(len(partial_confirmation.items), 1)
+        self.assertIn("读取进度失败", partial_confirmation.message)
 
     def test_reminder_failure_is_reported_not_hidden(self) -> None:
         class BrokenSchedule:

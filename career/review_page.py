@@ -22,7 +22,11 @@ from career.review.models import (
     ReviewEvidenceSource,
     ReviewStatus,
 )
-from career.review.rules import feedback_source_label, status_label
+from career.review.rules import (
+    feedback_source_label,
+    split_reference,
+    status_label,
+)
 from career.review.search_prefill import (
     JOB_SEARCH_PREFILL_KEY,
     SearchPrefillError,
@@ -77,10 +81,27 @@ def _service() -> JobSearchReviewService:
 
 
 def _render_evidence(ref) -> str:
+    """展示一条依据：来源 + 该记录的可读定位 + 逐字引用。
+
+    引用标识里带投递 ID（形如 <application_id>#job.title）。直接把整串 UUID
+    铺在页面上没有可读性，因此拆成"哪条投递 + 哪个字段"展示；完整标识仍保留
+    在括号里，便于核对具体是哪条记录。
+    """
+    application_id, local = split_reference(ref.reference)
+    if application_id:
+        location = f"{_short_id(application_id)} / {md(local)}"
+    else:
+        # 简历类引用没有投递 ID，局部键就是字段路径。
+        location = md(ref.reference)
     return (
-        f"{EVIDENCE_SOURCE_LABELS[ref.source]} / {md(ref.reference)}："
-        f"“{md(ref.quote)}”"
+        f"{EVIDENCE_SOURCE_LABELS[ref.source]} / {location}："
+        f"“{md(ref.quote)}”（记录 {md(ref.reference)}）"
     )
+
+
+def _short_id(application_id: str) -> str:
+    """投递 ID 的短展示：前 8 位足以在本次复盘的几条记录中区分。"""
+    return md(application_id[:8])
 
 
 def _render_statistics(review: JobSearchReview) -> None:

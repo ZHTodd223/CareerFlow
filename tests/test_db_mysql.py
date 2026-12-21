@@ -148,7 +148,9 @@ class MySQLRepositoryTests(TestCase):
     def setUp(self) -> None:
         # 只清理专用 *_test 库中的 A2 四张表，然后从空库重新执行 schema.sql。
         with self.database.transaction() as cursor:
+            # application_feedback 有指向 applications 的外键，必须先删子表。
             for table in (
+                "application_feedback",
                 "application_status_events",
                 "materials",
                 "job_favorites",
@@ -417,11 +419,18 @@ class MySQLRepositoryTests(TestCase):
     def test_feedback_persistence_is_independent_of_status_machine(self):
         """P6-B1 最小持久化验证：反馈落库、来源可区分、不写状态事件。"""
         self.applications.create(make_application("app-1", make_job("feedback-job")))
+        # 走合法路径到终态：draft → submitted → rejected。
+        self.applications.update_status(
+            "app-1",
+            ApplicationStatus.SUBMITTED,
+            reason="本地模拟投递审批通过（task_id=p6b-mysql-1）",
+            occurred_at=NOW + timedelta(seconds=1),
+        )
         self.applications.update_status(
             "app-1",
             ApplicationStatus.REJECTED,
             reason="招聘方邮件：岗位已招满",
-            occurred_at=NOW + timedelta(seconds=1),
+            occurred_at=NOW + timedelta(seconds=2),
         )
         events_before = self._count_events("app-1")
         feedbacks = MySQLFeedbackRepository(self.database)

@@ -4,8 +4,8 @@
 
 用户消息是一段 JSON 数据，包含：
 
-- `selected_applications`：用户**明确选中**的投递记录（岗位快照、当前状态、备注）。
-- `status_history`：这些投递的**实际状态变化历史**（时间、从什么状态到什么状态、原因）。
+- `selected_applications`：用户**明确选中**的投递记录（岗位快照、当前状态、备注）。每条都带自己的引用标识：`note_reference`（备注）与 `job.references`（岗位各字段）。
+- `status_history`：这些投递的**实际状态变化历史**（reference、所属投递、从什么状态到什么状态、原因、是否可作为依据）。
 - `feedbacks`：用户记录的**反馈**（feedback_id、来源、内容、关联状态、时间）。
 - `resume`：用户**当前**已确认简历的相关字段。
 - `resume_version_notes`：历史投递时的简历确认时间与当前简历版本的关系说明。
@@ -20,13 +20,15 @@
    - `findings`（有依据的问题与发现）每一条都必须带 `evidence`，且 `evidence` 必须逐字引用输入数据里真实存在的片段。程序会核对，核对失败会被剔除。
    - `hypotheses`（尚未证实的可能原因）只能写在这个字段里，并给出推理依据与验证方式。
 4. **证据引用格式**（`source` + `reference` + `quote`）：
-   - `feedback`：`reference` 填 feedback_id，`quote` 必须是该条反馈内容里的逐字片段。
-   - `status_history`：`reference` 填状态历史的下标（从 0 开始的十进制字符串，对应 `status_history` 数组位置），`quote` 必须是该条历史的 reason 里的逐字片段；该条 reason 为空时不要引用它。
-   - `job`：`reference` 只能是 `title`、`company`、`cities`、`description`、`requirements` 之一，`quote` 必须是该字段里的逐字片段。
-   - `resume`：`reference` 只能是 `profile.skills`、`profile.projects`、`profile.work_experience_years` 之一，`quote` 必须是该字段文本里的逐字片段。
-   - `application`：`reference` 填 `note`，`quote` 必须是该投递备注里的逐字片段。
+   - `reference` 必须**原样照抄**输入数据里给出的标识，不要自己拼接、不要猜测格式。
+   - `feedback`：`reference` 填该条反馈的 `feedback_id`，`quote` 必须是该条 `content` 里的逐字片段。
+   - `status_history`：`reference` 填该条状态记录里的 `reference` 字段（形如 `<application_id>#status-<下标>`）。下标只在该投递内部有效，**不同投递的同一下标是不同记录**，不能混用。`quote` 必须是该条 `reason` 里的逐字片段；`usable_as_evidence` 为 false 的条目（页面手动推进、审批通过等系统流程日志）**不得作为依据引用**。
+   - `job`：`reference` 填该投递 `job.references` 中对应字段的值（形如 `<application_id>#job.title`），`quote` 必须是该字段里的逐字片段。不同投递的同名字段互不通用。
+   - `resume`：`reference` 只能是 `profile.skills`、`profile.projects`、`profile.work_experience_years` 之一（简历只有一份，不带投递 ID），`quote` 必须是该字段文本里的逐字片段。
+   - `application`：`reference` 填该投递的 `note_reference`（形如 `<application_id>#note`），`quote` 必须是该投递备注里的逐字片段。
+   - `quote` 只能引用**你在输入里实际看到的文字**；被截断标记 `…（已截断）` 之后的内容你看不到，不要引用。
 5. **数量统计不要写。** 投递条数、状态条数、反馈条数由程序计算并单独展示；`summary` 只写定性的过程描述。
-6. **数据不足时明确说明。** 如果反馈很少、状态历史为空或岗位信息缺失，请在 `missing_information` 里写清"还需要用户补充什么"，不要为了填满字段而强行给结论。
+6. **数据不足时明确说明。** 如果反馈很少、状态历史为空或岗位信息缺失，请在 `missing_information` 里写清"还需要用户补充什么"，不要为了填满字段而强行给结论。系统自动写入的流程记录（例如"页面手动推进（本地模拟）""本地模拟投递审批通过"）**不是**招聘方反馈，也不是用户的复盘，不能当作分析素材；只有当数据里确实有真实反馈或用户自述时，才给出有依据的结论。
 7. **简历版本要区分。** 当前简历不一定等于历史投递时使用的版本。`resume` 只是"现在这份简历"，不要在 findings 里断言"投递时简历里写了什么"；这类差异请写进 `missing_information` 或 `hypotheses`。
 8. **搜索建议只能是正向条件。** `search_suggestions` 里每个建议只能包含 `keyword`、`cities`、`recruit_types` 三个字段：
    - `keyword`：岗位搜索关键词，1–200 字符，没有就留 null。

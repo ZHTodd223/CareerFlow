@@ -13,7 +13,7 @@
 | 远端 | `https://github.com/ZHTodd223/CareerFlow.git`，`origin/main` 与本地一致 |
 | 语言与工具 | Python 3.12.13、`uv`、`unittest`（**不是 pytest**） |
 | 全量测试 | `ed1b430` 上为 `Ran 273 tests` → 268 通过、5 项跳过（`test_resume_live` 2 项、`test_manual_job_live` 3 项，均为可选真实模型测试）。**这是历史记录，不是永久基线**：回归基准始终是最新 `main` |
-| 最新全量回归 | P6-B 分支 `feat/p6b-feedback-review`（基线 `origin/main @ 775d813`）上为 `Ran 899 tests` → 全部通过、26 项跳过（可选真实模型测试、真实 MySQL 专项测试）。**这是历史记录，不是永久基线**：回归基准始终是最新 `main` |
+| 最新全量回归 | P6-B 分支 `feat/p6b-feedback-review`（基线 `origin/main @ 775d813`）上为 `Ran 905 tests` → 全部通过、26 项跳过（可选真实模型测试、真实 MySQL 专项测试）。**这是历史记录，不是永久基线**：回归基准始终是最新 `main` |
 | 页面 | `app.py` 注册 4 个 `st.Page`：对话、岗位搜索、导入岗位、简历管理 |
 | 已装依赖 | `langchain 1.3.14`、`langchain-core 1.5.3`、`langchain-openai 1.4.2`、`pydantic 2.13.4`、`pydantic-settings 2.15.0`、`streamlit 1.61.1`、`httpx 0.28.1`、`apscheduler 3.11.3`、`jobsearchradar 3.0.0`、`pypdf 6.15.0`、`langgraph 1.2.10`（**传递依赖，未在 `pyproject.toml` 声明**） |
 | **未装依赖** | `fastapi`、`sqlalchemy`、`pymysql`、`langgraph-checkpoint-sqlite`、`pytest`。`uvicorn 0.52.1` 仅作为 `chromadb` 的传递依赖出现在锁文件里，`pyproject.toml` 未声明。组员 A 的 FastAPI/MySQL 任务必须先由负责人批准并加入依赖，不能自行 `pip install` 后提交 |

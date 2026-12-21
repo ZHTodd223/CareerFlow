@@ -1023,10 +1023,27 @@ class ApplicationService:
   `ReviewStatistics` 由程序计算，与模型输出无关；
   未授权抛 `ReviewConsentRequired`（发生在创建模型客户端之前），输入非法抛 `ReviewInputError`，
   模型异常/结构非法返回 `failed` 而不抛出。
+- **证据引用标识（全局唯一）**：`feedback` 用 `feedback_id`；`status_history` 用
+  `<application_id>#status-<该投递内下标>`；`job` 用 `<application_id>#job.<字段名>`；
+  `application` 用 `<application_id>#note`；`resume` 用 `profile.skills` 等标准字段路径。
+  裸键（`note`、`title`、`0`）不再被接受。证据索引按**实际外发内容**构建（反馈按
+  `prompt_feedback_text` 截断），模型没看到的截断部分无法通过核对。
+- **摘要不得绕过核对**：只要发生任何剔除，模型原始 `summary` 弃用并由程序重建
+  （`_rebuilt_summary`），重建说明计入 `issues`；`has_usable_content` 只看结论类字段
+  （findings/hypotheses/resume_advice/search_suggestions），结论全空返回 `failed`；
+  **不增加第二次模型审查调用**。
+- **数据不足判定**：`is_system_status_reason` 精确匹配系统自动写入的原因前缀
+  （`页面手动推进`、`本地模拟投递审批通过`）。这类事件仍进入确定性统计与页面展示，
+  但不进入证据索引、发送时标 `usable_as_evidence=false`、不计入 `_count_evidence`；
+  只有流程日志时返回 `insufficient_data` 且不调用模型。
 - **搜索建议预填**：`build_prefill(...) -> SearchPrefill`，`as_query()` 用真实 `JobQuery` 校验；
   `prefill_payload` 写入 `st.session_state[JOB_SEARCH_PREFILL_KEY]`，岗位搜索页只消费一次且**不发起查询**。
 - **提醒契约**：`ReminderService.summarize(*, window_hours=24) -> ReminderSummary`；
-  `ReminderGroup.available=False` 表示该数据源不可用（附 `message`），**不得渲染成"没有待办"**。
+  `ReminderGroup.available=False` 表示该数据源不可用（附 `message`），**不得渲染成"没有待办"**；
+  部分失败时仍返回已成功读取的 `items`，同时 `available=False`。
+  规划类优先使用 `run.target`，缺失才回退 `task.target`。审批与规划各最多扫描
+  `APPROVAL_SCAN_LIMIT` / `PLANNING_SCAN_LIMIT`（50）条，命中上限时 `message` 必须说明
+  "列表可能不完整"。
   只读：不写任何表、不调用模型、不发通知、不执行提醒对应的业务动作。
 
 
