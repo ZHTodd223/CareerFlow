@@ -7,6 +7,7 @@ from datetime import datetime
 from career.db.models import (
     Application,
     ApplicationStatus,
+    ApplicationStatusEvent,
     JobFavorite,
     StoredMaterial,
 )
@@ -43,6 +44,18 @@ class ApplicationRepository(ABC):
 
     @abstractmethod
     def find_by_job(self, job_identity: str, *, user_id: str = "local") -> Application | None: ...
+
+    @abstractmethod
+    def list_status_events(
+        self, application_id: str, *, user_id: str = "local"
+    ) -> list[ApplicationStatusEvent]:
+        """按发生时间升序读取状态历史（只读）。
+
+        P6-B1 新增的读取入口：反馈页面需要展示"状态变化时间及原因"。
+        它只读 ``application_status_events``，不新增写入路径 —— 状态事件仍只由
+        ``update_status`` 与正式模拟投递审批事务写入。记录不存在或不属于该用户时
+        返回空列表，由调用方区分"没有历史"与"记录不存在"。
+        """
 
 
 class MaterialRepository(ABC):

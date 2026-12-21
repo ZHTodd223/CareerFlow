@@ -141,6 +141,7 @@ class I1IntegrationTests(unittest.TestCase):
                 "简历管理",
                 "求职材料",
                 "投递记录",
+                "求职复盘",
                 "邮件",
                 "日程",
                 "日程规划",

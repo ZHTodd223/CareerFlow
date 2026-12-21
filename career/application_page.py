@@ -17,8 +17,15 @@ from career.business_state import (
 from career.db.errors import RepositoryError
 from career.db.memory_repository import ALLOWED_TRANSITIONS
 from career.db.models import ApplicationSource, ApplicationStatus
+from career.feedback.models import (
+    MAX_FEEDBACK_CONTENT_CHARS,
+    FeedbackSource,
+    FeedbackValidationError,
+)
+from career.feedback.service import TimelineKind
 from career.jobs.models import Job
 from career.materials.models import MaterialType
+from career.reminders_page import render_reminder_summary
 from career.ui import md
 from career.workflows.state import ApprovalDecision, RunStage, WorkflowOutcome
 
@@ -70,6 +77,17 @@ DECISION_LABELS = {
     ApprovalDecision.APPROVED: "已批准",
     ApprovalDecision.REJECTED: "已拒绝",
 }
+FEEDBACK_SOURCE_LABELS = {
+    FeedbackSource.RECRUITER: "招聘方明确反馈",
+    FeedbackSource.SELF_REVIEW: "我的自行复盘",
+    FeedbackSource.UNKNOWN: "来源未知",
+}
+FEEDBACK_VERSION_KEY = "a6_feedback_form_version"
+
+
+def _feedback_version_key(application_id: str) -> str:
+    """每条投递各自一个表单版本号：保存后只清空该条记录的表单。"""
+    return f"{FEEDBACK_VERSION_KEY}_{application_id}"
 
 
 def _fmt_dt(value: datetime | None) -> str:
@@ -135,6 +153,147 @@ def _approval_material_label(material) -> str:
         f"{MATERIAL_TYPE_LABELS[material.material_type]} · 版本 {material.revision} · "
         f"{material.material_id[:8]} · 确认于 {stamp}"
     )
+
+
+def _render_status_history(services, application) -> None:
+    """只读状态历史：状态、时间与当时填写的原因。"""
+    try:
+        events = services.feedbacks.status_events(application.application_id)
+    except (RepositoryError, ValueError) as exc:
+        st.error(f"读取状态历史失败：{exc}")
+        return
+    with st.expander(f"投递状态历史（{len(events)}）", expanded=False):
+        if not events:
+            st.caption(
+                "该投递还没有状态变化记录。创建草稿本身不写状态事件；"
+                "推进状态（含正式模拟投递审批）才会记录。"
+            )
+            return
+        for event in events:
+            from_label = (
+                STATUS_LABELS[event.from_status]
+                if event.from_status is not None
+                else "（创建）"
+            )
+            st.markdown(
+                f"**{_fmt_dt(event.occurred_at)}** ｜ {from_label} → "
+                f"{STATUS_LABELS[event.to_status]}"
+            )
+            st.caption(f"原因：{md(event.reason) if event.reason else '未填写原因'}")
+
+
+def _render_feedback_history(services, application) -> None:
+    """只读反馈列表：来源与内容分开显示，没有反馈时不伪造内容。"""
+    try:
+        feedbacks = services.feedbacks.list_by_application(application.application_id)
+    except (RepositoryError, ValueError) as exc:
+        st.error(f"读取反馈失败：{exc}")
+        return
+    with st.expander(f"已记录的反馈（{len(feedbacks)}）", expanded=False):
+        if not feedbacks:
+            st.caption(
+                "还没有记录反馈。没有真实反馈时可以留空，不需要编造原因；"
+                "已结束的投递同样可以随时补充。"
+            )
+            return
+        for feedback in feedbacks:
+            st.markdown(
+                f"**{FEEDBACK_SOURCE_LABELS[feedback.source]}** ｜ "
+                f"{_fmt_dt(feedback.occurred_at)}"
+            )
+            st.text(feedback.content)
+            if feedback.related_status is not None:
+                st.caption(
+                    f"关联状态：{STATUS_LABELS[feedback.related_status]}"
+                    "（只是展示标签，不代表状态因此改变）"
+                )
+
+
+def _render_feedback_form(services, application) -> None:
+    """补录反馈。**不推进状态**：终态记录同样可补充真实反馈。"""
+    version_key = _feedback_version_key(application.application_id)
+    version = st.session_state.get(version_key, 0)
+    if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+        version = 0
+    with st.expander("补充反馈（不改变投递状态）", expanded=False):
+        st.caption(
+            "记录你真实收到的反馈或自己的复盘。留空表示暂不记录，不需要编造原因；"
+            "这里不会推进状态，也不会修改状态历史。"
+        )
+        source = st.selectbox(
+            "反馈来源",
+            options=list(FeedbackSource),
+            format_func=lambda item: FEEDBACK_SOURCE_LABELS[item],
+            key=f"a6_feedback_source_{application.application_id}_{version}",
+        )
+        related_options: list[ApplicationStatus | None] = [None, *STATUS_ORDER]
+        related = st.selectbox(
+            "关联状态（可选）",
+            options=related_options,
+            format_func=lambda item: "不关联" if item is None else STATUS_LABELS[item],
+            index=related_options.index(application.status),
+            key=f"a6_feedback_related_{application.application_id}_{version}",
+        )
+        content = st.text_area(
+            "反馈内容",
+            key=f"a6_feedback_content_{application.application_id}_{version}",
+            max_chars=MAX_FEEDBACK_CONTENT_CHARS,
+            height=90,
+            placeholder="例如：招聘方邮件说明岗位已招满（招聘方明确反馈）",
+        )
+        if st.button(
+            "保存反馈（不改变投递状态）",
+            key=f"a6_feedback_save_{application.application_id}",
+        ):
+            try:
+                services.feedbacks.record(
+                    application.application_id,
+                    content=content,
+                    source=source,
+                    related_status=related,
+                )
+            except (RepositoryError, FeedbackValidationError, ValueError) as exc:
+                st.session_state[ERROR_KEY] = f"保存反馈失败：{exc}"
+            else:
+                st.session_state[NOTICE_KEY] = (
+                    f"已记录一条反馈（{FEEDBACK_SOURCE_LABELS[source]}）；"
+                    "投递状态与状态历史均未改变。"
+                )
+                st.session_state[version_key] = version + 1
+            st.rerun()
+
+
+def _render_feedback_timeline(services, application) -> None:
+    """状态变化与反馈合并后的只读时间线。"""
+    try:
+        entries = services.feedbacks.timeline(application.application_id)
+    except (RepositoryError, ValueError) as exc:
+        st.error(f"读取反馈时间线失败：{exc}")
+        return
+    with st.expander(f"反馈与状态时间线（{len(entries)}）", expanded=False):
+        if not entries:
+            st.caption("暂无状态变化与反馈记录。")
+            return
+        for entry in entries:
+            stamp = _fmt_dt(entry.occurred_at)
+            if entry.kind is TimelineKind.STATUS_CHANGE:
+                from_label = (
+                    STATUS_LABELS[entry.from_status]
+                    if entry.from_status is not None
+                    else "（创建）"
+                )
+                st.markdown(
+                    f"**{stamp}** 状态变化：{from_label} → "
+                    f"{STATUS_LABELS[entry.to_status]}"
+                )
+                if entry.reason:
+                    st.caption(f"原因：{md(entry.reason)}")
+            else:
+                st.markdown(
+                    f"**{stamp}** 反馈（"
+                    f"{FEEDBACK_SOURCE_LABELS[entry.feedback_source]}）"
+                )
+                st.text(entry.feedback_content)
 
 
 def _apply_approval_decision(approvals, task_id: str, decision: ApprovalDecision) -> None:
@@ -346,6 +505,10 @@ def _render_application_card(services, application) -> None:
 
         _render_linked_materials(services, application.application_id)
         _render_approval_section(services, application)
+        _render_status_history(services, application)
+        _render_feedback_history(services, application)
+        _render_feedback_timeline(services, application)
+        _render_feedback_form(services, application)
 
         allowed = ALLOWED_TRANSITIONS.get(application.status, frozenset())
         direct_targets = [
@@ -401,6 +564,7 @@ def render_application_page() -> None:
     error = st.session_state.pop(ERROR_KEY, None)
     if error:
         st.error(error)
+    render_reminder_summary(title="投递与日程待办提醒（只读）")
 
     with st.container(border=True):
         st.subheader("创建投递记录（本地模拟）")

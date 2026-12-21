@@ -33,6 +33,12 @@ from career.db.repositories import (
     MaterialRepository,
 )
 from career.db.service import ApplicationService, MaterialRecordService
+from career.feedback.repository import (
+    FeedbackRepository,
+    MemoryFeedbackRepository,
+    MySQLFeedbackRepository,
+)
+from career.feedback.service import ApplicationFeedbackService
 from career.jobs.models import Job
 from career.materials.service import MaterialService
 from career.workflows.application_approval import ApplicationApprovalService
@@ -80,6 +86,7 @@ class BusinessServices:
     materials: MaterialRecordService
     favorites: FavoriteService
     approvals: ApplicationApprovalService | None = None
+    feedbacks: ApplicationFeedbackService | None = None
 
 
 def _normalize_storage_backend(value: str | None) -> str:
@@ -116,7 +123,15 @@ def _repositories_for(
     backend: str,
     *,
     mysql_config: MySQLConfig | None,
-) -> tuple[object, tuple[ApplicationRepository, MaterialRepository, FavoriteRepository]]:
+) -> tuple[
+    object,
+    tuple[
+        ApplicationRepository,
+        MaterialRepository,
+        FavoriteRepository,
+        FeedbackRepository,
+    ],
+]:
     if backend == "memory":
         database = MemoryDatabase()
         return (
@@ -125,6 +140,7 @@ def _repositories_for(
                 MemoryApplicationRepository(database),
                 MemoryMaterialRepository(database),
                 MemoryFavoriteRepository(database),
+                MemoryFeedbackRepository(database),
             ),
         )
 
@@ -146,6 +162,7 @@ def _repositories_for(
             MySQLApplicationRepository(database),
             MySQLMaterialRepository(database),
             MySQLFavoriteRepository(database),
+            MySQLFeedbackRepository(database),
         ),
     )
 
@@ -164,7 +181,12 @@ def build_business_services(
         raw_backend = storage_backend
     backend = _normalize_storage_backend(raw_backend)
     database, repositories = _repositories_for(backend, mysql_config=mysql_config)
-    application_repository, material_repository, favorite_repository = repositories
+    (
+        application_repository,
+        material_repository,
+        favorite_repository,
+        feedback_repository,
+    ) = repositories
     approval_store = (
         MemoryApprovalStore(database)
         if backend == "memory"
@@ -183,6 +205,9 @@ def build_business_services(
         ),
         favorites=FavoriteService(favorite_repository),
         approvals=approval_service,
+        feedbacks=ApplicationFeedbackService(
+            feedback_repository, application_repository
+        ),
     )
 
 

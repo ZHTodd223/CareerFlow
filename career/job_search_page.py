@@ -14,6 +14,7 @@ from career.jobs import (
 )
 from career.jobs.service import SOURCE_LABELS
 from career.jobs.snapshot_update import SnapshotStatus, read_snapshot_status
+from career.review.search_prefill import JOB_SEARCH_PREFILL_KEY
 from career.ui import FRESHNESS_LABELS, STATUS_LABELS, TYPE_LABELS, md, render_link, valid_web_url
 
 SOURCE_OPTIONS = ("job_radar", "offerdao")
@@ -34,6 +35,8 @@ RESULT_STATUS_LABELS = {
 BADGE_COLORS = {"job_radar": "blue", "offerdao": "green"}
 UPDATE_LABELS = {"success": "更新成功", "no_update": "无需更新", "failed": "更新失败"}
 DEFAULT_PER_SOURCE_LIMIT = 20
+# 复盘页一次性预填表单后留下的提示；读取一次即清除，普通 rerun 不再覆盖用户输入。
+PREFILL_NOTICE_KEY = "p6b_job_search_prefill_notice"
 
 
 @dataclass
@@ -211,6 +214,8 @@ def _render_form(service) -> None:
     ):
         st.session_state.setdefault(key, default)
 
+    _apply_review_prefill_once()
+
     with st.form("job_search_filters"):
         left, right = st.columns(2)
         with left:
@@ -284,6 +289,41 @@ def _render_form(service) -> None:
     )
 
 
+def _apply_review_prefill_once() -> None:
+    """消费一次来自复盘页的搜索建议预填参数。
+
+    **只消费一次**：读到后立即从 session_state 删除，并把值写进表单 widget 的
+    当前值。之后用户在表单里改了什么，普通 rerun 都不会再被覆盖 —— 因为待应用
+    参数已经不存在了。
+
+    这里不发起任何查询：是否搜索仍由用户点击表单里的“搜索”决定。
+    """
+    prefill = st.session_state.pop(JOB_SEARCH_PREFILL_KEY, None)
+    if not isinstance(prefill, dict):
+        return
+    keyword = prefill.get("keyword")
+    cities_text = prefill.get("cities_text")
+    recruit_types = prefill.get("recruit_types")
+    if isinstance(keyword, str):
+        st.session_state["job_keyword_input"] = keyword
+    if isinstance(cities_text, str):
+        st.session_state["job_cities_input"] = cities_text
+    if isinstance(recruit_types, list):
+        allowed = {item.value for item in TYPE_OPTIONS}
+        st.session_state["job_types_input"] = [
+            item for item in recruit_types if isinstance(item, str) and item in allowed
+        ]
+    st.session_state[PREFILL_NOTICE_KEY] = (
+        "已填入复盘建议的搜索参数（来自 {suggestion}）：关键词“{keyword}”、"
+        "城市“{cities}”、招聘类型 {types}。**未自动搜索**：请核对后手动点击“搜索”。"
+    ).format(
+        suggestion=prefill.get("suggestion_id") or "复盘建议",
+        keyword=keyword or "（空）",
+        cities=cities_text or "（空）",
+        types="、".join(recruit_types) if recruit_types else "（空）",
+    )
+
+
 def _render_radar_status() -> None:
     """只读本地状态；刷新、重跑和展开不会检查远端版本或启动更新。"""
     try:
@@ -314,6 +354,13 @@ def _render_radar_status() -> None:
         st.caption("页面只读取本地快照与更新记录，不检查远端、不下载。下载时间不等于岗位观测时间；定时任务仅在独立调度进程运行时生效。")
 
 
+def _render_prefill_notice() -> None:
+    """显示一次"已预填、未自动搜索"的提示；显示后立即清除。"""
+    notice = st.session_state.pop(PREFILL_NOTICE_KEY, None)
+    if isinstance(notice, str) and notice:
+        st.info(notice)
+
+
 def render_job_search_page() -> None:
     """岗位搜索入口：表单提交只发起一次搜索，展示和展开仅读 session_state。"""
     st.session_state.setdefault("job_search_state", None)
@@ -341,6 +388,7 @@ def render_job_search_page() -> None:
     _render_radar_status()
 
     _render_form(service)
+    _render_prefill_notice()
     state = st.session_state.job_search_state
     if state is None:
         st.info("尚无已提交的查询。填写上方条件并点击“搜索”。")

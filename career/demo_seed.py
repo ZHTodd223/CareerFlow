@@ -50,6 +50,7 @@ DEMO_SCHEMA_FILES = (
     ROOT / "career" / "db" / "schema.sql",
     ROOT / "career" / "db" / "approval_schema.sql",
     ROOT / "career" / "db" / "planning_schema.sql",
+    ROOT / "career" / "db" / "feedback_schema.sql",
 )
 _OWNED_DB_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 

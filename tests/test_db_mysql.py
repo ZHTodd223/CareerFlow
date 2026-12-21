@@ -36,6 +36,8 @@ from career.db.mysql_repository import (
 )
 from career.db.service import ApplicationService, MaterialRecordService
 from career.db.session import MySQLConfig, MySQLDatabase
+from career.feedback.models import ApplicationFeedback, FeedbackSource
+from career.feedback.repository import MySQLFeedbackRepository
 from career.jobs.models import Job, RecruitType
 from career.materials import (
     MaterialConfirmationRequired,
@@ -52,11 +54,23 @@ from career.schemas import ConfirmedResume, EvidenceFact, JobPreferences, Resume
 MYSQL = os.environ.get("RUN_MYSQL_TESTS") == "1"
 NOW = datetime(2026, 12, 18, 4, 0, 0, tzinfo=timezone.utc)
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "career" / "db" / "schema.sql"
+FEEDBACK_SCHEMA_PATH = (
+    Path(__file__).resolve().parents[1] / "career" / "db" / "feedback_schema.sql"
+)
 
 
 def _schema_statements() -> list[str]:
     lines = [
         line for line in SCHEMA_PATH.read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("--")
+    ]
+    return [part.strip() for part in "\n".join(lines).split(";") if part.strip()]
+
+
+def _feedback_schema_statements() -> list[str]:
+    lines = [
+        line
+        for line in FEEDBACK_SCHEMA_PATH.read_text(encoding="utf-8").splitlines()
         if not line.lstrip().startswith("--")
     ]
     return [part.strip() for part in "\n".join(lines).split(";") if part.strip()]
@@ -134,7 +148,9 @@ class MySQLRepositoryTests(TestCase):
     def setUp(self) -> None:
         # 只清理专用 *_test 库中的 A2 四张表，然后从空库重新执行 schema.sql。
         with self.database.transaction() as cursor:
+            # application_feedback 有指向 applications 的外键，必须先删子表。
             for table in (
+                "application_feedback",
                 "application_status_events",
                 "materials",
                 "job_favorites",
@@ -142,6 +158,8 @@ class MySQLRepositoryTests(TestCase):
             ):
                 cursor.execute(f"DROP TABLE IF EXISTS {table}")
             for statement in self.schema:
+                cursor.execute(statement)
+            for statement in _feedback_schema_statements():
                 cursor.execute(statement)
         self.applications = MySQLApplicationRepository(self.database)
         self.materials = MySQLMaterialRepository(self.database)
@@ -163,7 +181,13 @@ class MySQLRepositoryTests(TestCase):
             tables = {next(iter(row.values())) for row in cursor.fetchall()}
         self.assertEqual(
             tables,
-            {"applications", "application_status_events", "materials", "job_favorites"},
+            {
+                "applications",
+                "application_status_events",
+                "materials",
+                "job_favorites",
+                "application_feedback",
+            },
         )
 
         job_upper = make_job("Case-Job")
@@ -391,6 +415,75 @@ class MySQLRepositoryTests(TestCase):
         self.assertEqual([item.job.source_job_id for item in self.favorites.list_by_user()], ["case-job"])
         with self.assertRaises(ValueError):
             self.favorites.remove("not-an-identity")
+
+    def test_feedback_persistence_is_independent_of_status_machine(self):
+        """P6-B1 最小持久化验证：反馈落库、来源可区分、不写状态事件。"""
+        self.applications.create(make_application("app-1", make_job("feedback-job")))
+        # 走合法路径到终态：draft → submitted → rejected。
+        self.applications.update_status(
+            "app-1",
+            ApplicationStatus.SUBMITTED,
+            reason="本地模拟投递审批通过（task_id=p6b-mysql-1）",
+            occurred_at=NOW + timedelta(seconds=1),
+        )
+        self.applications.update_status(
+            "app-1",
+            ApplicationStatus.REJECTED,
+            reason="招聘方邮件：岗位已招满",
+            occurred_at=NOW + timedelta(seconds=2),
+        )
+        events_before = self._count_events("app-1")
+        feedbacks = MySQLFeedbackRepository(self.database)
+        first = feedbacks.add(
+            ApplicationFeedback(
+                feedback_id="fb-1",
+                application_id="app-1",
+                source=FeedbackSource.RECRUITER,
+                content="招聘方邮件说明岗位已招满",
+                related_status=ApplicationStatus.REJECTED,
+                occurred_at=NOW + timedelta(seconds=2),
+                created_at=NOW + timedelta(seconds=2),
+            )
+        )
+        feedbacks.add(
+            ApplicationFeedback(
+                feedback_id="fb-2",
+                application_id="app-1",
+                source=FeedbackSource.SELF_REVIEW,
+                content="复盘：投递时间偏晚",
+                occurred_at=NOW + timedelta(seconds=3),
+                created_at=NOW + timedelta(seconds=3),
+            )
+        )
+        stored = MySQLFeedbackRepository(self.database).list_by_application("app-1")
+        self.assertEqual([row.feedback_id for row in stored], ["fb-1", "fb-2"])
+        self.assertEqual(
+            [row.source for row in stored],
+            [FeedbackSource.RECRUITER, FeedbackSource.SELF_REVIEW],
+        )
+        self.assertEqual(stored[0], first)
+        self.assertIsNone(stored[1].related_status)
+
+        # 反馈不改变投递状态，也不写状态事件。
+        self.assertEqual(
+            self.applications.get("app-1").status, ApplicationStatus.REJECTED
+        )
+        self.assertEqual(self._count_events("app-1"), events_before)
+        # 反馈必须属于已存在的投递记录。
+        with self.assertRaises(ApplicationNotFoundError):
+            feedbacks.add(
+                ApplicationFeedback(
+                    feedback_id="fb-3",
+                    application_id="missing-app",
+                    source=FeedbackSource.UNKNOWN,
+                    content="不存在的投递",
+                    occurred_at=NOW,
+                    created_at=NOW,
+                )
+            )
+        with self.database.transaction() as cursor:
+            cursor.execute("SELECT COUNT(*) AS n FROM application_feedback")
+            self.assertEqual(int(cursor.fetchone()["n"]), 2)
 
     def test_business_acceptance_create_material_confirm_submit_interview(self):
         application_service = ApplicationService(
