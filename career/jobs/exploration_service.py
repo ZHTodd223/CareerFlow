@@ -23,6 +23,7 @@ from career.jobs.exploration_models import (
     JobExplorationSearchRequest,
     JobExplorationSearchResponse,
     JobMatchItem,
+    JobReference,
     ManualImportConfirmRequest,
     ManualImportDraftRequest,
     ManualImportExtractRequest,
@@ -31,19 +32,26 @@ from career.jobs.exploration_models import (
     MatchBatchResponse,
     SourceSearchStatus,
     TrustedJobHandoffRequest,
+    TrustedJobHandoffResponse,
     TrustedJobRecord,
     job_snapshot_hash,
 )
 from career.jobs.manual_job_models import ImportRecord
 from career.jobs.manual_job_service import ManualJobService
-from career.jobs.models import Job, JobQuery, JobSearchStatus
+from career.jobs.models import Job, JobFreshness, JobQuery, JobSearchStatus
 from career.jobs.service import JobService
-from career.matching.models import MatchVerdict
+from career.matching.models import CriterionKind, MatchVerdict
 from career.matching.service import MatchingService
 from career.schemas import ConfirmedResume
 from config import ROOT
 
 OFFERDAO_MAX_CITIES = 8
+# 简历模型没有招聘类型偏好字段，recruit_type 的 UNKNOWN 属于“系统无对应判断能力”，
+# 不单独把岗位推入“存在待核对项”，但仍保留真实 UNKNOWN 结论与解释。
+UNVERIFIABLE_CRITERIA = frozenset({CriterionKind.RECRUIT_TYPE})
+ACTIONABLE_UNKNOWN_CRITERIA = frozenset({
+    CriterionKind.DEGREE, CriterionKind.GRAD_YEAR, CriterionKind.STATUS, CriterionKind.DEADLINE,
+})
 MAX_TRUSTED_RECORDS = 500
 MAX_IMPORT_RECORDS = 50
 MAX_MATCH_BATCHES = 20
@@ -81,6 +89,88 @@ def extract_skill_tags(job: Job) -> list[str]:
     return tags
 
 
+def job_risk_flags(job: Job) -> list[str]:
+    """数据时效与招聘状态风险独立展示，不等同于简历匹配程度。"""
+    flags: list[str] = []
+    if job.freshness is JobFreshness.STALE:
+        flags.append("数据可能迟滞，请核实是否仍在招聘")
+    elif job.freshness is JobFreshness.NOT_SEEN:
+        flags.append("最近一次采集未重现，请核实是否仍在招聘")
+    if job.status.value == "unknown":
+        flags.append("来源未确认招聘状态")
+    if job.validity_note:
+        flags.append(f"来源有效期说明：{job.validity_note}")
+    return flags
+
+
+def skill_evidence_count(job: Job, resume: ConfirmedResume) -> int:
+    """计算岗位原文技能词与已确认简历技能的真实交集数量；不推断用户未体现的技能。"""
+    tags = extract_skill_tags(job)
+    resume_skills = {s.name.strip().casefold() for s in resume.profile.skills if s.name.strip()}
+    return sum(1 for tag in tags if tag.casefold() in resume_skills)
+
+
+def preference_alignment(match, resume: ConfirmedResume) -> int:
+    """按简历已声明的意向城市/目标岗位计算真实偏好符合维度数（0–2，非百分比）。"""
+    mismatched = {item.kind.value for item in match.preference_mismatches}
+    aligned = 0
+    if resume.preferences.target_cities and "city" not in mismatched:
+        aligned += 1
+    if resume.preferences.target_roles and "target_role" not in mismatched:
+        aligned += 1
+    return aligned
+
+
+def classify_match(match, resume: ConfirmedResume) -> dict:
+    """按后端真实判定语义分类，区分无判断能力、待核对资格、偏好差异与数据风险。"""
+    has_fail = any(item.verdict is MatchVerdict.FAIL for item in match.criteria)
+    actionable_unknown = [
+        item for item in match.criteria
+        if item.verdict is MatchVerdict.UNKNOWN and item.kind in ACTIONABLE_UNKNOWN_CRITERIA
+    ]
+    unverifiable = [
+        item for item in match.criteria
+        if item.verdict is MatchVerdict.UNKNOWN and item.kind in UNVERIFIABLE_CRITERIA
+    ]
+    if has_fail:
+        category = "hard_mismatch"
+    elif actionable_unknown:
+        category = "needs_review"
+    else:
+        category = "condition_match"
+    notes: list[str] = []
+    if unverifiable:
+        kinds = "、".join(item.kind.value for item in unverifiable)
+        notes.append(f"{kinds}：当前简历模型无对应判断字段，保留 UNKNOWN，未计为待核对或满足")
+    if match.preference_mismatches:
+        notes.append("存在求职偏好差异，仅影响排序与提示，不判定为硬性不符")
+    risk_flags = job_risk_flags(match.job)
+    if category == "condition_match":
+        notes.append("条件匹配不代表仍在招聘，请核对来源状态与时效")
+    return {
+        "category": category,
+        "label": MATCH_CATEGORY_LABELS[category],
+        "review_criteria_count": len(actionable_unknown),
+        "unverifiable_criteria_count": len(unverifiable),
+        "classification_note": "；".join(notes),
+        "risk_flags": risk_flags,
+    }
+
+
+CATEGORY_RANK = {"condition_match": 0, "needs_review": 1, "hard_mismatch": 2, "unmatched": 3}
+
+
+def match_sort_key(match: JobMatchItem, original_index: int) -> tuple:
+    """同类内按真实偏好符合、技能依据、有效条件通过数、待核对数及原始顺序稳定排序。"""
+    return (
+        CATEGORY_RANK[match.category],
+        -match.preference_alignment,
+        -match.skill_evidence_count,
+        -match.pass_criteria_count,
+        match.review_criteria_count,
+        original_index,
+    )
+
 class TrustedJobRegistry:
     """服务端唯一的可信岗位记录表：来源、身份、快照摘要、写入时间与有效性。
 
@@ -91,6 +181,8 @@ class TrustedJobRegistry:
     def __init__(self, path: Path | str | None = None):
         self.path = Path(path) if path is not None else ROOT / ".runtime" / "job_exploration_trusted_jobs.json"
         self._records: OrderedDict[str, TrustedJobRecord] = OrderedDict()
+        # 会话 → 精确目标岗位绑定 (job_identity, snapshot_hash)，不依赖自然语言名称。
+        self._session_targets: dict[str, tuple[str, str]] = {}
         self._load()
 
     def _load(self) -> None:
@@ -163,7 +255,29 @@ class TrustedJobRegistry:
             source_message=source_message,
             recorded_at=record.recorded_at,
             skill_tags=extract_skill_tags(record.job),
+            trusted=True,
+            risk_flags=job_risk_flags(record.job),
         )
+
+    def bind_session_target(self, session_id: str, identity: str, snapshot_hash: str) -> None:
+        """服务端保存本次交接的精确目标岗位引用。"""
+        self._session_targets[session_id] = (identity, snapshot_hash)
+
+    def session_target(self, session_id: str) -> dict:
+        """返回会话的目标岗位绑定与当前有效性。"""
+        bound = self._session_targets.get(session_id)
+        if bound is None:
+            raise JobReferenceNotFoundError(f"会话 {session_id} 没有岗位探索交接的目标岗位引用。")
+        identity, snapshot_hash = bound
+        record = self.get(identity)
+        is_current = record is not None and record.snapshot_hash == snapshot_hash
+        return {
+            "session_id": session_id,
+            "job_identity": identity,
+            "snapshot_hash": snapshot_hash,
+            "is_current": is_current,
+            "message": "" if is_current else "目标岗位快照已变化，请从岗位探索页面重新交接。",
+        }
 
     def get(self, identity: str) -> TrustedJobRecord | None:
         record = self._records.get(identity)
@@ -322,7 +436,16 @@ class JobExplorationService:
             snapshot_time=self._snapshot_time(),
         )
 
+    def add_favorite_by_reference(self, ref: JobReference) -> JobExplorationItem:
+        """新页面收藏只接受可信岗位引用，服务端解析真实岗位后写入既有收藏仓储。"""
+        if self.favorite_service is None:
+            raise JobExplorationInvalidRequestError("收藏服务未装配。")
+        record = self.registry.require(ref.job_identity, ref.snapshot_hash)
+        self.favorite_service.add(record.job)
+        return self.registry.to_item(record, source_status="saved")
+
     def list_favorites(self, limit: int = 100) -> list[JobExplorationItem]:
+        """历史收藏仍可查看；缺少可信来源记录时绝不自动升级为可信岗位。"""
         if self.favorite_service is None:
             raise JobExplorationInvalidRequestError("收藏服务未装配。")
         favorites = self.favorite_service.list_by_user(limit=limit)
@@ -334,7 +457,7 @@ class JobExplorationService:
             if record is not None and record.snapshot_hash == job_snapshot_hash(record.job):
                 items.append(self.registry.to_item(record, source_status="saved"))
                 continue
-            # 收藏仓储只保存 JobSnapshot 白名单字段；重建时不推断缺失字段。
+            # 只展示收藏摘要，不写入可信登记表；快照摘要为空，后续匹配/交接必然被拒。
             job = Job(
                 source=snapshot.source,
                 source_job_id=snapshot.source_job_id,
@@ -343,31 +466,23 @@ class JobExplorationService:
                 cities=list(snapshot.cities),
                 source_url=snapshot.source_url,
             )
-            items.extend(
-                self.registry.record_jobs(
-                    [job],
-                    origin="favorite",
-                    source_label=SOURCE_LABELS.get(snapshot.source, snapshot.source),
-                    snapshot_kind="historical_snapshot",
-                    source_status="saved",
-                    source_message="来自已保存收藏的岗位摘要，详情可能不完整；重新搜索可更新快照。",
-                )
-            )
+            items.append(JobExplorationItem(
+                job=job,
+                snapshot_hash="",
+                origin="favorite",
+                source_label=SOURCE_LABELS.get(snapshot.source, snapshot.source),
+                snapshot_kind="historical_snapshot",
+                source_status="saved",
+                source_message="历史收藏缺少可信来源记录，请重新搜索或人工核验导入后再匹配/分析。",
+                recorded_at=favorite.created_at,
+                skill_tags=[],
+                trusted=False,
+                risk_flags=["历史收藏缺少可信快照，不可直接匹配或进入 Agent 上下文"],
+            ))
         return items
 
-    @staticmethod
-    def _category(match) -> tuple[str, str]:
-        has_fail = any(item.verdict is MatchVerdict.FAIL for item in match.criteria)
-        has_unknown = any(item.verdict is MatchVerdict.UNKNOWN for item in match.criteria)
-        has_stale = any(gap.startswith("[数据时效]") for gap in match.gaps)
-        if has_fail:
-            return "hard_mismatch", MATCH_CATEGORY_LABELS["hard_mismatch"]
-        if has_unknown or match.preference_mismatches or has_stale:
-            return "needs_review", MATCH_CATEGORY_LABELS["needs_review"]
-        return "condition_match", MATCH_CATEGORY_LABELS["condition_match"]
-
     def match_batch(self, payload: JobExplorationMatchRequest) -> MatchBatchResponse:
-        """用户主动确认后对明确范围内的服务端可信岗位做确定性规则匹配。"""
+        """用户主动确认后对明确范围内的服务端可信岗位做确定性规则匹配与稳定排序。"""
         if payload.confirmed is not True:
             raise JobExplorationInvalidRequestError("请先确认使用当前已生效简历后再匹配。")
         resume = self._active_resume()
@@ -378,23 +493,32 @@ class JobExplorationService:
         by_identity = {record.identity: record for record in records}
         matched_at = batch.matches[0].matched_at if batch.matches else datetime.now(timezone.utc)
         matches: list[JobMatchItem] = []
-        for match in batch.matches:
-            category, label = self._category(match)
+        for original_index, match in enumerate(batch.matches):
+            info = classify_match(match, resume)
             item = self.registry.to_item(by_identity[match.job.identity])
-            item.match_category = category
-            item.match_label = label
+            item.match_category = info["category"]
+            item.match_label = info["label"]
+            item.risk_flags = info["risk_flags"]
             matches.append(JobMatchItem(
                 item=item,
                 hard_pass=match.hard_pass,
                 criteria=match.criteria,
                 preference_mismatches=match.preference_mismatches,
                 gaps=match.gaps,
-                category=category,
-                label=label,
+                category=info["category"],
+                label=info["label"],
                 matched_at=match.matched_at,
                 pass_criteria_count=sum(1 for c in match.criteria if c.verdict is MatchVerdict.PASS),
                 unknown_criteria_count=sum(1 for c in match.criteria if c.verdict is MatchVerdict.UNKNOWN),
+                review_criteria_count=info["review_criteria_count"],
+                unverifiable_criteria_count=info["unverifiable_criteria_count"],
+                preference_alignment=preference_alignment(match, resume),
+                skill_evidence_count=skill_evidence_count(match.job, resume),
+                classification_note=info["classification_note"],
+                risk_flags=info["risk_flags"],
+                original_index=original_index,
             ))
+        matches.sort(key=lambda m: match_sort_key(m, m.original_index))
         counts = {key: 0 for key in MATCH_CATEGORY_LABELS}
         for match in matches:
             counts[match.category] += 1
@@ -407,6 +531,7 @@ class JobExplorationService:
             matched_at=matched_at,
             counts=counts,
             matches=matches,
+            job_refs=list(payload.job_refs),
         )
         hashes = {ref.job_identity: ref.snapshot_hash for ref in payload.job_refs}
         self._match_batches[batch_id] = (response, hashes)
@@ -436,21 +561,27 @@ class JobExplorationService:
             current.stale_reason = " ".join(reasons)
         return current
 
-    def handoff_job(self, payload: TrustedJobHandoffRequest) -> dict:
-        """把服务端可信岗位写入指定助手会话；前端只传查找键。"""
+    def handoff_job(self, payload: TrustedJobHandoffRequest) -> TrustedJobHandoffResponse:
+        """把服务端可信岗位写入指定助手会话，并保存精确目标岗位引用。"""
         if self.assistant_service is None:
             raise JobExplorationInvalidRequestError("助手服务未装配，无法建立可信上下文。")
         record = self.registry.require(payload.job_identity, payload.snapshot_hash)
         result = self.assistant_service.set_trusted_jobs(payload.session_id, [record.job])
-        return {
-            "session_id": payload.session_id,
-            "job_identity": record.identity,
-            "snapshot_hash": record.snapshot_hash,
-            "origin": record.origin,
-            "source_label": record.source_label,
-            "stored_count": result["storedCount"],
-            "session_job_count": result["sessionJobCount"],
-        }
+        self.registry.bind_session_target(payload.session_id, record.identity, record.snapshot_hash)
+        return TrustedJobHandoffResponse(
+            session_id=payload.session_id,
+            job_identity=record.identity,
+            snapshot_hash=record.snapshot_hash,
+            target_prompt_ref=f"identity={record.identity}, snapshot_hash={record.snapshot_hash[:16]}",
+            origin=record.origin,
+            source_label=record.source_label,
+            stored_count=result["storedCount"],
+            session_job_count=result["sessionJobCount"],
+            message="目标岗位已按服务端可信快照绑定；发送与简历授权仍需用户主动确认。",
+        )
+
+    def get_handoff_target(self, session_id: str) -> dict:
+        return self.registry.session_target(session_id)
 
     def _get_import_record(self, record_id: str) -> ImportRecord:
         record = self._import_records.get(record_id)

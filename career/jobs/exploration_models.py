@@ -73,6 +73,8 @@ class JobExplorationItem(BaseModel):
     skill_tags: list[str] = Field(default_factory=list)
     match_category: str = "unmatched"
     match_label: str = "尚未匹配"
+    trusted: bool = True
+    risk_flags: list[str] = Field(default_factory=list)
 
 
 class SourceSearchStatus(BaseModel):
@@ -155,6 +157,13 @@ class JobMatchItem(BaseModel):
     matched_at: datetime
     pass_criteria_count: int
     unknown_criteria_count: int
+    review_criteria_count: int = 0
+    unverifiable_criteria_count: int = 0
+    preference_alignment: int = 0
+    skill_evidence_count: int = 0
+    classification_note: str = ""
+    risk_flags: list[str] = Field(default_factory=list)
+    original_index: int = 0
 
 
 class JobExplorationMatchRequest(BaseModel):
@@ -176,6 +185,7 @@ class MatchBatchResponse(BaseModel):
     matched_at: datetime
     counts: dict[str, int]
     matches: list[JobMatchItem]
+    job_refs: list[JobReference] = Field(default_factory=list)
     is_current: bool = True
     stale_reason: str | None = None
 
@@ -186,6 +196,23 @@ class TrustedJobHandoffRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=200)
     job_identity: str = Field(min_length=1, max_length=320)
     snapshot_hash: str = Field(min_length=64, max_length=64, pattern=r"^[a-f0-9]{64}$")
+
+
+class TrustedJobHandoffResponse(BaseModel):
+    """服务端保存的目标岗位交接结果；前端只按 identity 与 hash 引用。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str
+    job_identity: str
+    snapshot_hash: str
+    target_prompt_ref: str
+    origin: str
+    source_label: str
+    stored_count: int
+    session_job_count: int
+    is_current: bool = True
+    message: str = ""
 
 
 class ManualImportDraftRequest(BaseModel):

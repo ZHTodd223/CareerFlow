@@ -1,5 +1,5 @@
-/** 岗位探索纯展示辅助：仅格式化来源事实，不推断缺失字段、不重判匹配分类。 */
-import type { Job, JobItem, MatchCategory, MatchBatchResponse, SortMode } from "../types/jobs";
+/** 岗位探索纯展示辅助：格式化来源事实与中文文案，不重判后端匹配分类。 */
+import type { Job, JobItem, MatchCategory, SortMode } from "../types/jobs";
 
 export const MATCH_CATEGORY_ORDER: MatchCategory[] = [
   "condition_match", "needs_review", "hard_mismatch", "unmatched",
@@ -27,6 +27,28 @@ export const RECRUIT_TYPE_LABELS: Record<string, string> = {
   part_time: "兼职",
   other: "其他",
 };
+
+export const JOB_STATUS_LABELS: Record<string, string> = {
+  listed: "来源仍登记",
+  closed: "来源已关闭",
+  expired: "来源已过期",
+  unknown: "来源状态未知",
+};
+
+export const CRITERION_KIND_LABELS: Record<string, string> = {
+  status: "招聘状态",
+  recruit_type: "招聘类型",
+  degree: "学历要求",
+  grad_year: "毕业届次",
+  deadline: "截止日期",
+};
+
+/** 招聘类型只展示中文用户文案，避免英文枚举与中文来源标签重复。 */
+export function displayRecruitLabels(job: Job): string[] {
+  const labels = job.recruit_labels.map((label) => label.trim()).filter(Boolean);
+  const source = labels.length ? labels : job.recruit_types;
+  return [...new Set(source.map((label) => RECRUIT_TYPE_LABELS[label.toLowerCase()] ?? label))];
+}
 
 /** 只从来源原文中逐字提取显式薪资行；缺失时返回 null，不推测。 */
 export function displaySalary(job: Job): string | null {
@@ -65,30 +87,29 @@ export function snapshotKindLabel(kind: JobItem["snapshot_kind"]): string {
   }
 }
 
-/** 匹配优先排序：类别优先，同类别内用后端 PASS 数、待确认数与原始索引保持稳定排序。 */
+/** 匹配优先时直接采用后端排序，前端只按类别与原始顺序兜底，避免语义分叉。 */
 export function sortJobItems(
   items: JobItem[],
   mode: SortMode,
-  matchDetails?: Record<string, { pass_criteria_count: number; unknown_criteria_count: number }>,
+  priorityOrder?: string[],
 ): JobItem[] {
   if (mode === "original") return [...items];
+  if (priorityOrder?.length) {
+    const rank = new Map(priorityOrder.map((id, index) => [id, index]));
+    return [...items].sort((a, b) => {
+      const ra = rank.get(`${a.job.source}:${a.job.source_job_id}`) ?? Number.MAX_SAFE_INTEGER;
+      const rb = rank.get(`${b.job.source}:${b.job.source_job_id}`) ?? Number.MAX_SAFE_INTEGER;
+      return ra - rb;
+    });
+  }
   return items.map((item, index) => ({ item, index })).sort((left, right) => {
     const rank = MATCH_PRIORITY[left.item.match_category] - MATCH_PRIORITY[right.item.match_category];
-    if (rank !== 0) return rank;
-    const l = matchDetails?.[`${left.item.job.source}:${left.item.job.source_job_id}`];
-    const r = matchDetails?.[`${right.item.job.source}:${right.item.job.source_job_id}`];
-    if (l && r) {
-      const pass = r.pass_criteria_count - l.pass_criteria_count;
-      if (pass !== 0) return pass;
-      const unknown = l.unknown_criteria_count - r.unknown_criteria_count;
-      if (unknown !== 0) return unknown;
-    }
-    return left.index - right.index;
+    return rank !== 0 ? rank : left.index - right.index;
   }).map((entry) => entry.item);
 }
 
-export function matchCounts(batch: MatchBatchResponse | null, items: JobItem[]): Record<MatchCategory, number> {
-  if (batch) return batch.counts;
+/** 计数始终基于当前范围，切换标签页时不会出现旧范围数字。 */
+export function matchCounts(items: JobItem[]): Record<MatchCategory, number> {
   const counts: Record<MatchCategory, number> = { condition_match: 0, needs_review: 0, hard_mismatch: 0, unmatched: 0 };
   for (const item of items) counts[item.match_category] += 1;
   return counts;

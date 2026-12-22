@@ -8,6 +8,7 @@ import type {
   ManualImportRecord,
   MatchBatchResponse,
   ResultTab,
+  TrustedJobHandoffResponse,
 } from "../types/jobs";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
@@ -91,9 +92,12 @@ export const jobsApi = {
     return requestJson<JobItem[]>("/api/jobs/favorites?limit=100");
   },
   async addFavorite(item: JobItem): Promise<void> {
-    await requestJson("/api/favorites", {
+    if (!item.trusted || !item.snapshot_hash) {
+      throw new JobsApiError(409, "job_trust_required", "历史收藏缺少可信来源记录，请重新搜索或人工核验导入后再收藏/匹配。");
+    }
+    await requestJson("/api/jobs/favorites", {
       method: "POST",
-      body: JSON.stringify({ job: item.job }),
+      body: JSON.stringify({ job_identity: jobIdentity(item), snapshot_hash: item.snapshot_hash }),
     });
   },
   async removeFavorite(identity: string): Promise<void> {
@@ -157,11 +161,14 @@ export const jobsApi = {
     session_id: string;
     job_identity: string;
     snapshot_hash: string;
-  }): Promise<void> {
-    await requestJson("/api/jobs/trusted-handoff", {
+  }): Promise<TrustedJobHandoffResponse> {
+    return requestJson<TrustedJobHandoffResponse>("/api/jobs/trusted-handoff", {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  },
+  async getHandoffTarget(sessionId: string): Promise<{ job_identity: string; snapshot_hash: string; is_current: boolean; message: string }> {
+    return requestJson(`/api/jobs/trusted-handoff/${encodeURIComponent(sessionId)}`);
   },
 };
 

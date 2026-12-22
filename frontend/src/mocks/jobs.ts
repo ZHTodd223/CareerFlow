@@ -67,6 +67,8 @@ function mockItem(
     skill_tags: skills,
     match_category: "unmatched",
     match_label: "尚未匹配",
+    trusted: true,
+    risk_flags: [],
   };
 }
 
@@ -195,13 +197,13 @@ function mockCriteria(item: JobItem): CriterionResult[] {
 }
 
 export function mockMatchBatch(scope: ResultTab, items: JobItem[]): MatchBatchResponse {
-  const matches: JobMatchItem[] = items.map((item) => {
+  const matches: JobMatchItem[] = items.map((item, index) => {
     const criteria = mockCriteria(item);
     const hardPass = !criteria.some((criterion) => criterion.verdict === "fail");
     const cityMismatch = MOCK_RESUME.target_cities.length > 0
       && !item.job.cities.some((city) => MOCK_RESUME.target_cities.includes(city));
     const preference_mismatches = cityMismatch ? [{ kind: "city", preference: MOCK_RESUME.target_cities.join("、"), actual: item.job.cities.join("、") }] : [];
-    const hasUnknown = criteria.some((criterion) => criterion.verdict === "unknown");
+    const hasUnknown = criteria.some((criterion) => criterion.verdict === "unknown" && criterion.kind !== "recruit_type");
     const category = !hardPass ? "hard_mismatch" : (hasUnknown || preference_mismatches.length) ? "needs_review" : "condition_match";
     const label = category === "hard_mismatch" ? "硬性条件不符" : category === "needs_review" ? "存在待核对项" : "条件匹配";
     return {
@@ -218,6 +220,13 @@ export function mockMatchBatch(scope: ResultTab, items: JobItem[]): MatchBatchRe
       matched_at: "2026-12-20T09:05:00Z",
       pass_criteria_count: criteria.filter((c) => c.verdict === "pass").length,
       unknown_criteria_count: criteria.filter((c) => c.verdict === "unknown").length,
+      review_criteria_count: criteria.filter((c) => c.verdict === "unknown" && c.kind !== "recruit_type").length,
+      unverifiable_criteria_count: criteria.filter((c) => c.verdict === "unknown" && c.kind === "recruit_type").length,
+      preference_alignment: cityMismatch ? 0 : 1,
+      skill_evidence_count: 0,
+      classification_note: "Mock 合成分类",
+      risk_flags: [],
+      original_index: index,
     };
   });
   const counts = {
@@ -234,6 +243,7 @@ export function mockMatchBatch(scope: ResultTab, items: JobItem[]): MatchBatchRe
     matched_at: "2026-12-20T09:05:00Z",
     counts,
     matches,
+    job_refs: items.map((item) => ({ job_identity: `${item.job.source}:${item.job.source_job_id}`, snapshot_hash: item.snapshot_hash })),
     is_current: true,
     stale_reason: null,
   };

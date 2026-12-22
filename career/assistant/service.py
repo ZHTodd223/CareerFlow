@@ -1132,8 +1132,20 @@ class AssistantService:
                                         )
                                         blocks.append(block)
                                         tool_blocks[call_id] = block
-                                    block["status"] = "completed" if success else "failed"
-                                    block["summary"] = result["summary"] or ("工具执行完成。" if success else "工具执行失败。")
+                                    if result_status == "denied":
+                                        block["status"] = "denied"
+                                        scope = TOOL_SCOPE.get(name)
+                                        if scope:
+                                            block["scope"] = scope
+                                        auth_status = (
+                                            self.store.get_authorization_rows(active.session_id).get(scope, {}).get("status")
+                                            if scope else None
+                                        )
+                                        block["authorizationState"] = auth_status or "pending"
+                                        block["summary"] = result["summary"] or "等待授权，工具未执行。"
+                                    else:
+                                        block["status"] = "completed" if success else "failed"
+                                        block["summary"] = result["summary"] or ("工具执行完成。" if success else "工具执行失败。")
                                     block["resultStatus"] = result_status
                                     if not success and result["message"]:
                                         block["error"] = result["message"]

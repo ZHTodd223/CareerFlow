@@ -11,6 +11,7 @@ import type {
   ManualImportRecord,
   MatchBatchResponse,
   ResultTab,
+  TrustedJobHandoffResponse,
 } from "../types/jobs";
 
 function messageOf(error: unknown): string {
@@ -149,17 +150,25 @@ export function useRealJobExploration(): JobExplorationController {
     }
   }
 
-  async function handoffToAssistant(sessionId: string, item: JobItem): Promise<boolean> {
+  async function validateMatchBatch(batchId: string): Promise<MatchBatchResponse | null> {
     try {
-      await jobsApi.trustedHandoff({
+      return await jobsApi.getMatchBatch(batchId);
+    } catch (err: unknown) {
+      error.value = `匹配结果有效性校验失败：${messageOf(err)}`;
+      return null;
+    }
+  }
+
+  async function handoffToAssistant(sessionId: string, item: JobItem): Promise<TrustedJobHandoffResponse | null> {
+    try {
+      return await jobsApi.trustedHandoff({
         session_id: sessionId,
         job_identity: jobIdentity(item),
         snapshot_hash: item.snapshot_hash,
       });
-      return true;
     } catch (err: unknown) {
       error.value = `建立可信岗位上下文失败：${messageOf(err)}`;
-      return false;
+      return null;
     }
   }
 
@@ -176,6 +185,7 @@ export function useRealJobExploration(): JobExplorationController {
     toggleFavorite,
     favoriteIdentities: () => new Set(favorites.value),
     matchBatch,
+    validateMatchBatch,
     prepareImport,
     extractImport,
     saveLocalDraft,

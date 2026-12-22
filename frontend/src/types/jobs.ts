@@ -40,6 +40,8 @@ export interface JobItem {
   skill_tags: string[];
   match_category: MatchCategory;
   match_label: string;
+  trusted: boolean;
+  risk_flags: string[];
 }
 
 export interface SourceSearchStatus {
@@ -94,6 +96,13 @@ export interface JobMatchItem {
   matched_at: string;
   pass_criteria_count: number;
   unknown_criteria_count: number;
+  review_criteria_count: number;
+  unverifiable_criteria_count: number;
+  preference_alignment: number;
+  skill_evidence_count: number;
+  classification_note: string;
+  risk_flags: string[];
+  original_index: number;
 }
 
 export interface MatchBatchResponse {
@@ -104,8 +113,27 @@ export interface MatchBatchResponse {
   matched_at: string;
   counts: Record<MatchCategory, number>;
   matches: JobMatchItem[];
+  job_refs: JobReference[];
   is_current: boolean;
   stale_reason: string | null;
+}
+
+export interface JobReference {
+  job_identity: string;
+  snapshot_hash: string;
+}
+
+export interface TrustedJobHandoffResponse {
+  session_id: string;
+  job_identity: string;
+  snapshot_hash: string;
+  target_prompt_ref: string;
+  origin: string;
+  source_label: string;
+  stored_count: number;
+  session_job_count: number;
+  is_current: boolean;
+  message: string;
 }
 
 export interface JobQueryState {
@@ -171,6 +199,7 @@ export interface JobExplorationController {
   extractImport: (recordId: string, consented: boolean) => Promise<ManualImportRecord | null>;
   saveLocalDraft: (recordId: string, draft: ManualDraftPayload) => Promise<ManualImportRecord | null>;
   confirmImport: (payload: { record_id: string; draft: ManualDraftPayload; title: string; company: string; origin: string; source_url: string | null; acknowledged: boolean }) => Promise<ManualImportRecord | null>;
-  handoffToAssistant: (sessionId: string, item: JobItem) => Promise<boolean>;
+  validateMatchBatch: (batchId: string) => Promise<MatchBatchResponse | null>;
+  handoffToAssistant: (sessionId: string, item: JobItem) => Promise<TrustedJobHandoffResponse | null>;
   clearFeedback: () => void;
 }

@@ -11,6 +11,7 @@ import type {
   ManualImportRecord,
   MatchBatchResponse,
   ResultTab,
+  TrustedJobHandoffResponse,
 } from "../types/jobs";
 
 export function useMockJobExploration(): JobExplorationController {
@@ -158,15 +159,32 @@ export function useMockJobExploration(): JobExplorationController {
       skill_tags: [],
       match_category: "unmatched",
       match_label: "尚未匹配",
+      trusted: true,
+      risk_flags: ["Mock 合成手动岗位"],
     };
     imported.value = [job, ...imported.value];
     lastImport = { ...lastImport, confirmed_item: job };
     return lastImport;
   }
 
-  async function handoffToAssistant(_sessionId: string, item: JobItem): Promise<boolean> {
+  async function validateMatchBatch(batchId: string): Promise<MatchBatchResponse | null> {
+    return batchId === "mock-batch" ? { ...mockMatchBatch("search", MOCK_JOBS), is_current: true } : null;
+  }
+
+  async function handoffToAssistant(sessionId: string, item: JobItem): Promise<TrustedJobHandoffResponse | null> {
     notice.value = `Mock 模式：已模拟绑定可信岗位 ${item.job.title}（不写真实助手上下文）。`;
-    return true;
+    return {
+      session_id: sessionId,
+      job_identity: `${item.job.source}:${item.job.source_job_id}`,
+      snapshot_hash: item.snapshot_hash,
+      target_prompt_ref: `identity=${item.job.source}:${item.job.source_job_id}`,
+      origin: "search",
+      source_label: item.source_label,
+      stored_count: 1,
+      session_job_count: 1,
+      is_current: true,
+      message: "Mock 合成交接",
+    };
   }
 
   return reactive({
@@ -182,6 +200,7 @@ export function useMockJobExploration(): JobExplorationController {
     toggleFavorite,
     favoriteIdentities: () => new Set(favorites.value),
     matchBatch,
+    validateMatchBatch,
     prepareImport,
     extractImport,
     saveLocalDraft,

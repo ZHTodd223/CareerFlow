@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Check, ChevronDown, CircleAlert, LoaderCircle } from 'lucide-vue-next'
+import { Check, ChevronDown, CircleAlert, LoaderCircle, ShieldAlert } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
 import { assistantIconMap } from '@/lib/icons'
 import { IS_MOCK_ASSISTANT } from '@/config/assistantMode'
@@ -8,6 +8,7 @@ import type { ToolRunBlock } from '@/types/assistant'
 
 const props = defineProps<{
   block: ToolRunBlock
+  authorizationStatus?: string
 }>()
 
 const expanded = ref(false)
@@ -15,6 +16,12 @@ const expanded = ref(false)
 const statusMeta = computed(() => {
   if (props.block.status === 'running') {
     return { label: '执行中', variant: 'brand' as const }
+  }
+  if (props.block.status === 'denied') {
+    const state = props.authorizationStatus ?? props.block.authorizationState
+    if (state === 'denied') return { label: '已拒绝 · 未执行', variant: 'rose' as const }
+    if (state === 'authorized') return { label: '已授权 · 上次未执行', variant: 'amber' as const }
+    return { label: '等待授权 · 未执行', variant: 'amber' as const }
   }
   if (props.block.status === 'failed') {
     return { label: '失败', variant: 'rose' as const }
@@ -38,6 +45,7 @@ const statusMeta = computed(() => {
       <span class="tool-card__title">{{ block.name }}</span>
       <Badge :variant="statusMeta.variant" class="tool-card__status">
         <LoaderCircle v-if="block.status === 'running'" :size="11" class="animate-spin" aria-hidden="true" />
+        <ShieldAlert v-else-if="block.status === 'denied'" :size="11" aria-hidden="true" />
         <CircleAlert v-else-if="block.status === 'failed'" :size="11" aria-hidden="true" />
         <Check v-else :size="11" :stroke-width="2.2" aria-hidden="true" />
         {{ statusMeta.label }}
@@ -71,6 +79,15 @@ const statusMeta = computed(() => {
 
 .tool-card.is-failed {
   border-color: #f0d6da;
+}
+
+.tool-card.is-denied {
+  border-color: #f3d9b1;
+}
+
+.tool-card.is-denied .tool-card__icon {
+  background: #fff8ec;
+  color: #b26a16;
 }
 
 .tool-card__header {

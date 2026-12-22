@@ -16,6 +16,8 @@ from career.jobs.exploration_models import (
     ManualImportRecordResponse,
     MatchBatchResponse,
     TrustedJobHandoffRequest,
+    TrustedJobHandoffResponse,
+    JobReference,
 )
 from career.jobs.exploration_models import JobExplorationItem
 
@@ -34,7 +36,15 @@ def search_jobs(
     return service.search(payload)
 
 
-@router.get("/favorites", response_model=list[JobExplorationItem], summary="查询已收藏岗位的完整可信快照")
+@router.post("/favorites", response_model=JobExplorationItem, summary="按服务端可信岗位引用收藏岗位")
+def add_favorite_job(
+    payload: JobReference,
+    service=Depends(get_job_exploration_service),
+):
+    return service.add_favorite_by_reference(payload)
+
+
+@router.get("/favorites", response_model=list[JobExplorationItem], summary="查询收藏岗位（区分可信记录与历史摘要）")
 def list_favorite_jobs(
     limit: int = Query(default=100, ge=1, le=100),
     service=Depends(get_job_exploration_service),
@@ -58,7 +68,7 @@ def get_match_batch(
     return service.get_match_batch(batch_id)
 
 
-@router.post("/trusted-handoff", summary="按服务端可信岗位引用绑定助手会话上下文")
+@router.post("/trusted-handoff", response_model=TrustedJobHandoffResponse, summary="按服务端可信岗位引用绑定助手会话上下文")
 def trusted_job_handoff(
     payload: TrustedJobHandoffRequest,
     service=Depends(get_job_exploration_service),
@@ -96,6 +106,14 @@ def confirm_import_draft(
     service=Depends(get_job_exploration_service),
 ):
     return service.confirm_import(payload)
+
+
+@router.get("/trusted-handoff/{session_id}", summary="查询会话精确目标岗位绑定与有效性")
+def get_trusted_handoff_target(
+    session_id: str,
+    service=Depends(get_job_exploration_service),
+):
+    return service.get_handoff_target(session_id)
 
 
 __all__ = ["router"]

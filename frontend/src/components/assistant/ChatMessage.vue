@@ -78,7 +78,11 @@ onBeforeUnmount(() => {
       <div class="assistant-blocks">
         <template v-for="block in message.blocks" :key="block.id">
           <MarkdownContent v-if="block.type === 'text'" :content="block.content" />
-          <ToolExecutionCard v-else-if="block.type === 'tool'" :block="block" />
+          <ToolExecutionCard
+            v-else-if="block.type === 'tool'"
+            :block="block"
+            :authorization-status="block.status === 'denied' && block.scope ? authorizations[block.scope]?.status : block.authorizationState"
+          />
           <AuthorizationCard v-else-if="block.type === 'authorization'" :authorization="authorizations[block.scope]" @decide="(decision) => emit('authorizationDecision', block.scope, decision)" />
           <HumanApprovalCard v-else-if="block.type === 'approval'" :block="block" @decide="(decision) => emit('approvalDecision', message.id, block.id, decision)" @resume="emit('approvalResume', message.id, block.id)" />
           <JobMatchResultCard v-else-if="block.type === 'job_matches'" :block="block" />

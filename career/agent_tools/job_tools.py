@@ -662,8 +662,10 @@ def make_explain_job_match_tool(
         status_label = EXPLANATION_STATUS_LABELS[result.status]
 
         if result.status is ExplanationStatus.FAILED:
+            detail = "；".join(result.issues[:3]) if result.issues else result.message
             return ToolResult.failed(
-                f"AI 匹配解释失败（{status_label}）：{result.message}",
+                f"AI 匹配解释未展示结论：{detail}。"
+                "这是事实依据校验的正常拦截，未伪造解释；确定性规则匹配结果未改变。",
                 reason=ToolReason.EXPLANATION_FAILED,
                 data=data,
             ).as_dict()
