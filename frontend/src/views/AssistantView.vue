@@ -2,7 +2,7 @@
 import { nextTick, onMounted, ref, watch } from 'vue'
 import { ArrowDown, CircleAlert, FlaskConical, LoaderCircle, PanelLeftOpen, RotateCcw, ShieldCheck, Sparkles } from 'lucide-vue-next'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
-import { takePendingAssistantPrompt } from '@/composables/useAssistantHandoff'
+import { takePendingAssistantContext, takePendingAssistantPrompt } from '@/composables/useAssistantHandoff'
 import { useAssistantSession } from '@/composables/useAssistantSession'
 import { useClock } from '@/composables/useClock'
 import { ASSISTANT_MODE_LABEL, IS_MOCK_ASSISTANT } from '@/config/assistantMode'
@@ -46,9 +46,21 @@ const {
 } = useAssistantSession()
 const scopeCount = DATA_SCOPE_ORDER.length
 
-const handoffPrompt = takePendingAssistantPrompt()
+const handoffContext = takePendingAssistantContext()
+const handoffPrompt = handoffContext?.prompt ?? takePendingAssistantPrompt()
 const draft = ref('')
 if (handoffPrompt) draft.value = handoffPrompt
+
+// 岗位探索交接的目标会话 ID 明确传递，加载完成后直接切换到该会话。
+watch(
+  () => state.conversations.length,
+  () => {
+    if (handoffContext && state.conversations.some((item) => item.id === handoffContext.sessionId)) {
+      selectConversation(handoffContext.sessionId)
+    }
+  },
+  { immediate: true },
+)
 
 const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null)
 const scrollRef = ref<HTMLDivElement | null>(null)

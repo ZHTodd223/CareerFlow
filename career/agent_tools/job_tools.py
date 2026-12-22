@@ -53,10 +53,33 @@ SEARCH_STATUS_LABELS = {
     JobSearchStatus.UNAVAILABLE: "当前不可用",
 }
 
+# 给模型与用户的中文展示标签；工具数据里的原始枚举（recruit_types / freshness / verdict）
+# 保持不变，证据仍可逐字核对。
+RECRUIT_TYPE_LABELS = {
+    "intern": "实习",
+    "campus": "校招",
+    "social": "社招",
+    "full_time": "全职",
+    "part_time": "兼职",
+    "other": "其他",
+}
+FRESHNESS_LABELS = {
+    "recent": "近期仍在招聘",
+    "stale": "招聘信息可能已过期",
+    "not_seen": "最近一次采集未重现，可能已过期",
+    "unknown": "时效未知",
+}
+JOB_STATUS_LABELS = {
+    "listed": "来源仍登记",
+    "closed": "来源已关闭",
+    "expired": "来源已过期",
+    "unknown": "来源未说明",
+}
+
 VERDICT_LABELS = {
     MatchVerdict.PASS: "通过",
     MatchVerdict.FAIL: "明确不符合",
-    MatchVerdict.UNKNOWN: "待确认",
+    MatchVerdict.UNKNOWN: "信息不足，待核实",
 }
 
 EXPLANATION_STATUS_LABELS = {
@@ -105,6 +128,19 @@ def _require_session(
             reason=ToolReason.NO_SESSION_CONTEXT,
         )
     return store.for_session(session_id), None
+
+
+def handoff_target_failure(state: ToolSessionState) -> ToolResult | None:
+    """岗位探索交接的目标引用在执行前是否仍有效；失效时明确要求重新交接。"""
+    target = state.handoff_target
+    if target is None or state.handoff_target_is_current():
+        return None
+    return ToolResult.unavailable(
+        "岗位探索交接的目标岗位快照已失效（岗位信息可能已更新）。未用旧快照执行本次分析，"
+        "请回到岗位探索页重新搜索并重新交接该岗位后再试。",
+        reason=ToolReason.HANDOFF_TARGET_INVALID,
+        data={"job_identity": target.identity},
+    )
 
 
 def _confirmed_resume(
@@ -157,8 +193,11 @@ def _job_summary(job: Job) -> dict:
         "source": job.source,
         "source_label": SOURCE_LABELS.get(job.source, job.source),
         "recruit_types": [item.value for item in job.recruit_types],
+        "recruit_type_labels": [RECRUIT_TYPE_LABELS.get(item.value, item.value) for item in job.recruit_types],
         "status": job.status.value,
+        "status_label": JOB_STATUS_LABELS.get(job.status.value, job.status.value),
         "freshness": job.freshness.value,
+        "freshness_label": FRESHNESS_LABELS.get(job.freshness.value, job.freshness.value),
         "deadline": job.deadline.isoformat() if job.deadline else None,
         "degree_min": job.degree_min,
         "grad_year": job.grad_year,
@@ -405,7 +444,9 @@ def make_search_jobs_tool(
         status = _aggregate_status(results)
         sources = [_source_summary(results[source]) for source in response.sources]
         # 只有成功来源的岗位才进入会话存储；失败来源没有任何岗位可存。
+        preserved_before = state.handoff_snapshot_preserved
         remembered = state.remember_jobs(response.jobs) if response.jobs else []
+        preserved_count = state.handoff_snapshot_preserved - preserved_before
         data = {
             "query": {
                 "keyword": query.keyword,
@@ -419,6 +460,7 @@ def make_search_jobs_tool(
             "job_count": len(remembered),
             "session_job_count": state.job_count,
             "dropped_job_count": state.dropped,
+            "handoff_snapshot_preserved_count": preserved_count,
             "is_partial": any(
                 item["status"] in (JobSearchStatus.FAILED.value, JobSearchStatus.UNAVAILABLE.value)
                 for item in sources
@@ -431,6 +473,11 @@ def make_search_jobs_tool(
                 f"共查询 {len(sources)} 个来源，取得 {len(remembered)} 条岗位；"
                 "岗位 identity 可直接用于 match_jobs 或 explain_job_match。"
             )
+            if preserved_count:
+                summary += (
+                    " 已交接的目标岗位继续使用交接时的服务端可信快照，本次搜索没有覆盖它；"
+                    "如需更新快照，请让用户回到岗位探索页重新交接。"
+                )
             if data["is_partial"]:
                 return ToolResult(
                     status=ToolStatus.OK,
@@ -475,11 +522,13 @@ def make_match_jobs_tool(
     """
 
     @tool
-    def match_jobs(job_identities: list[str], runtime: ToolRuntime = None) -> dict:
+    def match_jobs(job_identities: list[str] | None = None, runtime: ToolRuntime = None) -> dict:
         """对当前对话已查询到的岗位做硬条件筛选与偏好判定。
 
         参数是 search_jobs 返回的 identity 列表（形如 ``job_radar:12345``），
-        不是岗位对象。只做确定性判定，不调用大模型，不返回完整 JD。
+        不是岗位对象。如果本会话已从岗位探索页交接了目标岗位，可以省略
+        job_identities，工具会直接使用服务端绑定的目标岗位及其可信快照（无需重新搜索）。
+        只做确定性判定，不调用大模型，不返回完整 JD。
         hard_pass=True 只表示"未发现明确不符合的硬条件"，不代表完全匹配。
         需要用户已在界面上授权使用简历画像，否则返回 denied。
         """
@@ -487,8 +536,17 @@ def make_match_jobs_tool(
         if failure is not None:
             return failure.as_dict()
 
-        # 顺序：参数校验 → 有无画像 → 授权 → 读取并使用画像。
+        # 顺序：参数校验 → 有无画像 → 授权 → 目标有效性 → 读取并使用画像。
         # 前三步都不读画像内容，所以不会把画像信息带进未授权的返回值。
+        target = state.handoff_target
+        if job_identities is None:
+            # 岗位探索交接：目标身份来自服务端可信上下文，不依赖模型理解提示词。
+            if target is None:
+                return ToolResult.failed(
+                    "当前会话没有岗位探索交接的目标岗位；请传入 search_jobs 返回的岗位 identity 列表。",
+                    reason=ToolReason.INVALID_ARGUMENT,
+                ).as_dict()
+            job_identities = [target.identity]
         if not isinstance(job_identities, (list, tuple)) or isinstance(job_identities, str):
             return ToolResult.failed(
                 "job_identities 必须是岗位 identity 字符串列表。",
@@ -522,6 +580,11 @@ def make_match_jobs_tool(
                 "请在对话页勾选授权后再试。",
                 reason=ToolReason.CONSENT_REQUIRED,
             ).as_dict()
+
+        if target is not None and target.identity in identities:
+            target_failure = handoff_target_failure(state)
+            if target_failure is not None:
+                return target_failure.as_dict()
 
         # 逐个按身份取真实岗位。任何不存在的身份都明确报告，不做模糊匹配、
         # 不用同名岗位顶替，也不静默跳过。
@@ -597,25 +660,36 @@ def make_explain_job_match_tool(
     """
 
     @tool
-    def explain_job_match(job_identity: str, runtime: ToolRuntime = None) -> dict:
+    def explain_job_match(job_identity: str | None = None, runtime: ToolRuntime = None) -> dict:
         """对当前对话中的一个岗位做 AI 匹配解释与技能差距分析。
 
-        参数是 search_jobs 返回的单个 identity。会把简历画像与岗位内容发送给
-        外部模型，因此必须先由用户在界面上明确授权；未授权时返回 denied 且不
-        调用模型、不返回画像信息。存在明确不符合的硬条件时默认不分析。
+        参数是 search_jobs 返回的单个 identity。如果本会话已从岗位探索页交接了
+        目标岗位，可以省略 job_identity，工具会直接使用服务端绑定的目标岗位
+        及其可信快照（无需重新搜索）。会把简历画像与岗位内容发送给外部模型，
+        因此必须先由用户在界面上明确授权；未授权时返回 denied 且不调用模型、
+        不返回画像信息。存在明确不符合的硬条件时默认不分析。
         """
         state, failure = _require_session(runtime, store, "AI 匹配解释")
         if failure is not None:
             return failure.as_dict()
 
-        # 顺序：参数校验 → 有无画像 → 授权 → 读取并使用画像。
+        # 顺序：参数校验 → 有无画像 → 授权 → 目标有效性 → 读取并使用画像。
         # 前三步都不读画像内容，因此未授权时返回值里没有任何画像信息。
-        if not isinstance(job_identity, str) or not job_identity.strip():
-            return ToolResult.failed(
-                "job_identity 必须是非空字符串，来自 search_jobs 的返回结果。",
-                reason=ToolReason.INVALID_ARGUMENT,
-            ).as_dict()
-        identity = job_identity.strip()
+        if job_identity is None:
+            target = state.handoff_target
+            if target is None:
+                return ToolResult.failed(
+                    "job_identity 必须是非空字符串，来自 search_jobs 的返回结果。",
+                    reason=ToolReason.INVALID_ARGUMENT,
+                ).as_dict()
+            identity = target.identity
+        else:
+            if not isinstance(job_identity, str) or not job_identity.strip():
+                return ToolResult.failed(
+                    "job_identity 必须是非空字符串，来自 search_jobs 的返回结果。",
+                    reason=ToolReason.INVALID_ARGUMENT,
+                ).as_dict()
+            identity = job_identity.strip()
 
         resume, failure = _confirmed_resume(state, "AI 匹配解释")
         if failure is not None:
@@ -629,6 +703,11 @@ def make_explain_job_match_tool(
                 "也未返回任何画像信息。请在对话页勾选授权后再试。",
                 reason=ToolReason.CONSENT_REQUIRED,
             ).as_dict()
+
+        if state.handoff_target is not None and identity == state.handoff_target.identity:
+            target_failure = handoff_target_failure(state)
+            if target_failure is not None:
+                return target_failure.as_dict()
 
         job = state.job(identity)
         if job is None:
@@ -662,8 +741,10 @@ def make_explain_job_match_tool(
         status_label = EXPLANATION_STATUS_LABELS[result.status]
 
         if result.status is ExplanationStatus.FAILED:
+            detail = "；".join(result.issues[:3]) if result.issues else result.message
             return ToolResult.failed(
-                f"AI 匹配解释失败（{status_label}）：{result.message}",
+                f"AI 匹配解释未展示结论：{detail}。"
+                "这是事实依据校验的正常拦截，未伪造解释；确定性规则匹配结果未改变。",
                 reason=ToolReason.EXPLANATION_FAILED,
                 data=data,
             ).as_dict()

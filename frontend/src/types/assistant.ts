@@ -40,7 +40,7 @@ export interface TextBlock {
   content: string
 }
 
-export type ToolRunStatus = 'running' | 'completed' | 'failed'
+export type ToolRunStatus = 'running' | 'completed' | 'failed' | 'denied'
 
 export interface ToolRunBlock {
   id: string
@@ -53,6 +53,9 @@ export interface ToolRunBlock {
   error?: string
   toolCallId?: string
   resultStatus?: string
+  authorizationState?: string
+  /** Authorisation scope required by this tool, used to show the current decision. */
+  scope?: DataScope
 }
 
 export interface AuthorizationBlock {

@@ -11,6 +11,7 @@ from career.business_services import (
 from career.api.errors import TrustedMaterialContextMissingError
 from career.api.schemas import MaterialGenerateRequest
 from career.api.trusted_inputs import TrustedMaterialContext, TrustedMaterialContextProvider
+from career.jobs.exploration_service import JobExplorationService
 from career.db.service import ApplicationService, MaterialRecordService
 from career.db.errors import ApplicationNotFoundError
 from career.resume_workspace import ResumeWorkspaceService
@@ -62,6 +63,13 @@ def get_resume_workspace(request: Request) -> ResumeWorkspaceService:
     service = getattr(request.app.state, "resume_workspace", None)
     if service is None:
         raise RuntimeError("应用未装配简历工作区服务")
+    return service
+
+
+def get_job_exploration_service(request: Request) -> JobExplorationService:
+    service = getattr(request.app.state, "job_exploration_service", None)
+    if service is None:
+        raise RuntimeError("应用未装配岗位探索服务")
     return service
 
 

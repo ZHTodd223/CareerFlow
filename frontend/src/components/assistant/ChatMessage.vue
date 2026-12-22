@@ -38,6 +38,14 @@ const userText = computed(() => props.message.blocks
 
 const canCopy = computed(() => !isAssistant.value || (props.message.status !== 'generating' && props.message.status !== 'failed'))
 
+/** 等待用户授权时并没有在调用模型：不能显示“正在调用”。 */
+const isAwaitingUserAuthorization = computed(() => {
+  if (props.message.status !== 'generating') return false
+  return props.message.blocks.some(
+    (block) => block.type === 'authorization' && props.authorizations[block.scope]?.status === 'pending',
+  )
+})
+
 async function copyMessage() {
   const text = isAssistant.value ? formatMessageAsText(props.message, props.authorizations) : userText.value
   if (!text) return
@@ -78,7 +86,11 @@ onBeforeUnmount(() => {
       <div class="assistant-blocks">
         <template v-for="block in message.blocks" :key="block.id">
           <MarkdownContent v-if="block.type === 'text'" :content="block.content" />
-          <ToolExecutionCard v-else-if="block.type === 'tool'" :block="block" />
+          <ToolExecutionCard
+            v-else-if="block.type === 'tool'"
+            :block="block"
+            :authorization-status="block.status === 'denied' && block.scope ? authorizations[block.scope]?.status : block.authorizationState"
+          />
           <AuthorizationCard v-else-if="block.type === 'authorization'" :authorization="authorizations[block.scope]" @decide="(decision) => emit('authorizationDecision', block.scope, decision)" />
           <HumanApprovalCard v-else-if="block.type === 'approval'" :block="block" @decide="(decision) => emit('approvalDecision', message.id, block.id, decision)" @resume="emit('approvalResume', message.id, block.id)" />
           <JobMatchResultCard v-else-if="block.type === 'job_matches'" :block="block" />
@@ -90,7 +102,7 @@ onBeforeUnmount(() => {
 
       <div v-if="message.status === 'generating'" class="message-progress" role="status">
         <LoaderCircle :size="13" :stroke-width="2" class="animate-spin" aria-hidden="true" />
-        <span>{{ IS_MOCK_ASSISTANT ? '正在生成演示回复…' : '正在调用真实模型与工具…' }}</span>
+        <span>{{ isAwaitingUserAuthorization ? '等待你的授权后继续（当前未调用模型）' : IS_MOCK_ASSISTANT ? '正在生成演示回复…' : '正在调用真实模型与工具…' }}</span>
       </div>
 
       <div v-else-if="message.status === 'failed'" class="message-notice is-failed" role="alert">

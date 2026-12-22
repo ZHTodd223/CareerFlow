@@ -7,7 +7,9 @@ from fastapi import FastAPI
 
 from career.api.deps import ApiServices, build_services
 from career.api.errors import register_exception_handlers
-from career.api.routers import applications, approvals, assistant, favorites, health, materials, resumes
+from career.api.routers import applications, approvals, assistant, favorites, health, jobs_exploration, materials, resumes
+from career.jobs.exploration_service import JobExplorationService
+from career.jobs.snapshot_update import read_snapshot_status
 from career.assistant.service import AssistantService
 from career.assistant.store import AssistantStore
 from career.resume_service import ResumeService
@@ -29,6 +31,7 @@ TAGS_METADATA = [
     {"name": "求职材料", "description": "服务端材料草稿与确认快照"},
     {"name": "投递记录", "description": "本地模拟投递记录与状态机"},
     {"name": "岗位收藏", "description": "岗位收藏的幂等增删查"},
+    {"name": "岗位探索", "description": "真实岗位搜索、可信岗位登记、规则批量匹配与手动导入"},
     {"name": "AI 助手", "description": "真实 Agent 会话、SSE、实时授权与可信上下文"},
     {"name": "人工审批", "description": "正式本地模拟投递审批任务、决定、恢复与回执"},
 ]
@@ -100,6 +103,12 @@ def create_app(
             confirmed_resume_provider=resume_store.get_active_confirmed if canonical_resume_enabled else None,
         )
     app.state.trusted_material_provider = trusted_material_provider
+    app.state.job_exploration_service = JobExplorationService(
+        favorite_service=services.favorites,
+        assistant_service=assistant_service,
+        confirmed_resume_provider=resume_store.get_active_confirmed,
+        snapshot_status_reader=read_snapshot_status,
+    )
     register_exception_handlers(app)
     app.include_router(health.router)
     app.include_router(resumes.router)
@@ -108,6 +117,7 @@ def create_app(
     app.include_router(favorites.router)
     app.include_router(assistant.router)
     app.include_router(approvals.router)
+    app.include_router(jobs_exploration.router)
     return app
 
 

@@ -7,6 +7,12 @@ from pydantic import ValidationError
 
 from career.api.schemas import ErrorResponse
 from career.api.trusted_inputs import TrustedHostRequiredError
+from career.jobs.exploration_errors import (
+    JobExplorationInvalidRequestError,
+    JobImportError,
+    JobReferenceNotFoundError,
+    JobSnapshotStaleError,
+)
 from career.db.errors import (
     ApplicationDuplicateError,
     ApplicationNotFoundError,
@@ -79,6 +85,10 @@ ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     RepositoryError: (409, "repository_conflict"),
     TrustedMaterialContextMissingError: (409, "trusted_material_context_missing"),
     TrustedHostRequiredError: (403, "trusted_host_required"),
+    JobExplorationInvalidRequestError: (400, "job_exploration_invalid_request"),
+    JobImportError: (400, "job_import_invalid"),
+    JobReferenceNotFoundError: (404, "job_reference_not_found"),
+    JobSnapshotStaleError: (409, "job_snapshot_stale"),
     AssistantSessionNotFoundError: (404, "assistant_session_not_found"),
     AssistantMessageNotFoundError: (404, "assistant_message_not_found"),
     AssistantRequestNotFoundError: (404, "assistant_request_not_found"),

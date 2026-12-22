@@ -4,6 +4,7 @@ import AssistantView from '@/views/AssistantView.vue'
 import DashboardView from '@/views/DashboardView.vue'
 import PlaceholderView from '@/views/PlaceholderView.vue'
 import ResumeView from '@/views/ResumeView.vue'
+import JobsView from '@/views/JobsView.vue'
 import { placeholderDefinitions } from '@/data/navigation'
 
 const placeholderRoutes: RouteRecordRaw[] = Object.values(placeholderDefinitions)
@@ -33,10 +34,16 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'AI 助手', code: 'Assistant / 02', fullHeight: true },
       },
       {
-        path: 'resume',
-        name: 'resume',
-        component: ResumeView,
-        meta: { title: '我的简历', code: 'Resume / 03' },
+       path: 'resume',
+       name: 'resume',
+       component: ResumeView,
+       meta: { title: '我的简历', code: 'Resume / 03' },
+     },
+      {
+        path: 'jobs',
+        name: 'jobs',
+        component: JobsView,
+        meta: { title: '岗位探索', code: 'Jobs / 04', fullHeight: true },
       },
       ...placeholderRoutes,
     ],

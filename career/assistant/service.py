@@ -524,6 +524,53 @@ class AssistantService:
                 self._context_versions[session_id] = self._context_versions.get(session_id, 0) + 1
         return {"sessionId": session_id, "storedCount": len(jobs), "sessionJobCount": state.job_count}
 
+    def bind_handoff_target(
+        self,
+        session_id: str,
+        identity: str,
+        snapshot_hash: str,
+        *,
+        is_current: Callable[[str, str], bool] | None = None,
+    ) -> dict:
+        """绑定岗位探索页交接的精确目标；摘要校验由应用层注入，模型无法写入。
+
+        只有岗位探索服务会在通过可信登记表校验后调用。绑定后该岗位的会话快照
+        不会被后续搜索覆盖；``is_current`` 用于工具执行前确认目标引用仍有效。
+        """
+        self._require_session(session_id)
+        state = self.session_store.for_session(session_id)
+        with self._auth_lock:
+            try:
+                state.bind_handoff_target(identity, snapshot_hash, validator=is_current)
+            except ValueError as exc:
+                raise AssistantInvalidRequestError(str(exc)) from None
+            self._context_versions[session_id] = self._context_versions.get(session_id, 0) + 1
+        return {
+            "sessionId": session_id,
+            "handoffIdentity": identity,
+            "handoffSnapshotHash": snapshot_hash,
+        }
+
+    def _trusted_target_note(self, session_id: str) -> str:
+        """给模型的运行时上下文说明：交接目标由服务端保存，不让模型索要 identity/hash。"""
+        state = self.session_store.for_session(session_id)
+        target = state.handoff_target
+        if target is None:
+            return ""
+        job = state.job(target.identity)
+        if job is None:
+            return ""
+        location = " · " + "、".join(job.cities) if job.cities else ""
+        return (
+            "\n\n[服务端可信上下文｜岗位探索交接]\n"
+            f"本会话已绑定用户从岗位探索页交接的目标岗位：{job.title} · {job.company}{location}。\n"
+            "该岗位的可信快照已保存在服务端会话状态中，可直接调用 match_jobs（省略 job_identities）、"
+            "explain_job_match（省略 job_identity）或 generate_material（省略 identity）；"
+            "不要为了取得 identity 或核对快照先调用 search_jobs，也不要向用户索要 identity 或快照摘要。"
+            "工具会在执行前校验交接引用是否仍有效；若工具提示已失效，请让用户回到岗位探索页重新交接。"
+            "若用户还要求搜索或比较其他岗位，仍可调用 search_jobs 并把多个已有 identity 传给 match_jobs。"
+        )
+
     # ---- 实时授权决定 --------------------------------------------------
 
     def update_authorization(self, session_id: str, scope: str, decision: str) -> dict:
@@ -1004,7 +1051,8 @@ class AssistantService:
                     active.cancel_event,
                     authorization_changed=lambda: self._run_context_changed(active),
                 )
-                messages = [*active.history, {"role": "user", "content": active.prompt}]
+                model_prompt = active.prompt + self._trusted_target_note(active.session_id)
+                messages = [*active.history, {"role": "user", "content": model_prompt}]
                 invoke_config = {
                     "recursion_limit": 16,
                     "configurable": {SESSION_CONFIG_KEY: active.session_id},
@@ -1132,8 +1180,20 @@ class AssistantService:
                                         )
                                         blocks.append(block)
                                         tool_blocks[call_id] = block
-                                    block["status"] = "completed" if success else "failed"
-                                    block["summary"] = result["summary"] or ("工具执行完成。" if success else "工具执行失败。")
+                                    if result_status == "denied":
+                                        block["status"] = "denied"
+                                        scope = TOOL_SCOPE.get(name)
+                                        if scope:
+                                            block["scope"] = scope
+                                        auth_status = (
+                                            self.store.get_authorization_rows(active.session_id).get(scope, {}).get("status")
+                                            if scope else None
+                                        )
+                                        block["authorizationState"] = auth_status or "pending"
+                                        block["summary"] = result["summary"] or "等待授权，工具未执行。"
+                                    else:
+                                        block["status"] = "completed" if success else "failed"
+                                        block["summary"] = result["summary"] or ("工具执行完成。" if success else "工具执行失败。")
                                     block["resultStatus"] = result_status
                                     if not success and result["message"]:
                                         block["error"] = result["message"]

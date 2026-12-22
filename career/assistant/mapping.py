@@ -5,6 +5,27 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+RECRUIT_TYPE_LABELS = {
+    "intern": "实习",
+    "campus": "校招",
+    "social": "社招",
+    "full_time": "全职",
+    "part_time": "兼职",
+    "other": "其他",
+}
+FRESHNESS_LABELS = {
+    "recent": "近期观测",
+    "stale": "招聘信息可能已过期",
+    "not_seen": "最近一次采集未重现",
+    "unknown": "时效未知",
+}
+JOB_STATUS_LABELS = {
+    "listed": "来源仍登记",
+    "closed": "来源已关闭",
+    "expired": "来源已过期",
+    "unknown": "来源未说明",
+}
+
 TOOL_META: dict[str, dict[str, str]] = {
     "search_jobs": {
         "label": "岗位搜索",
@@ -101,6 +122,17 @@ def _location(job_lookup: Callable[[str], Any] | None, identity: str) -> str:
     return "、".join(str(city) for city in cities) if cities else ""
 
 
+def _criterion_requirement(item: dict) -> str:
+    """展示用的岗位要求；招聘类型的枚举值译成中文，原文仍在原始工具返回中。"""
+    requirement = str(item.get("requirement") or item.get("kind") or "").strip()
+    if str(item.get("kind") or "") == "recruit_type" and requirement:
+        parts = requirement.replace("，", "、").replace(",", "、").split("、")
+        mapped = [RECRUIT_TYPE_LABELS.get(part.strip(), part.strip()) for part in parts if part.strip()]
+        if mapped:
+            requirement = "、".join(mapped)
+    return requirement
+
+
 def _match_item(
     match: dict,
     *,
@@ -110,28 +142,35 @@ def _match_item(
 ) -> dict:
     criteria = match.get("criteria") or []
     requirements = _unique([
-        str(item.get("requirement") or item.get("kind") or "").strip()
+        _criterion_requirement(item)
         for item in criteria
     ])
     basis: list[str] = []
     checks: list[str] = []
     for item in criteria:
         verdict = item.get("verdict")
-        requirement = str(item.get("requirement") or item.get("kind") or "").strip()
+        requirement = _criterion_requirement(item)
         reason = str(item.get("reason") or "").strip()
         text = f"{requirement}：{reason}" if reason else requirement
         if verdict == "pass":
             if text:
                 basis.append(text)
         else:
-            label = item.get("verdict_label") or ("待确认" if verdict == "unknown" else "明确不符合")
+            label = item.get("verdict_label") or ("信息不足，待核实" if verdict == "unknown" else "明确不符合")
             checks.append(f"{label}：{text}" if text else str(label))
     hard_note = str(match.get("hard_pass_note") or "").strip()
     if hard_note:
         basis.insert(0, hard_note)
     for item in match.get("gaps") or []:
-        if item:
-            checks.append(str(item))
+        text = str(item or "").strip()
+        if not text:
+            continue
+        # criteria 已经逐项展示过的 UNKNOWN / FAIL 解释不重复显示；保留数据时效等其他提示。
+        if text.startswith("[待确认] ") or text.startswith("[明确不符合] "):
+            continue
+        if text.startswith("[数据时效]"):
+            text = "招聘信息时效：" + text[len("[数据时效]"):].strip()
+        checks.append(text)
     for item in match.get("preference_mismatches") or []:
         preference = str(item.get("preference") or "").strip()
         actual = str(item.get("actual") or "").strip()
@@ -179,7 +218,7 @@ def _job_matches_block(
         "badge": f"{len(items)} 个岗位 · 存在硬性不符" if hard_fail else f"{len(items)} 个岗位 · 未发现硬性不符",
         "badgeVariant": "rose" if hard_fail else "teal",
         "items": items,
-        "note": "以上为确定性匹配工具返回的真实依据；hard_pass 仅表示未发现明确不符合的硬条件，不代表完全匹配。",
+        "note": "以上为确定性匹配工具返回的真实依据；「未发现明确不符合的硬条件」不代表完全匹配。",
     }
 
 
@@ -196,8 +235,16 @@ def _search_block(block_id: str, result: dict) -> dict | None:
         if job.get("cities"):
             lines.append("城市：" + "、".join(str(city) for city in job["cities"]))
         if job.get("recruit_types"):
-            lines.append("招聘类型：" + "、".join(str(item) for item in job["recruit_types"]))
-        lines.append(f"状态：{job.get('status') or '未提供'} · 数据时效：{job.get('freshness') or '未提供'}")
+            lines.append(
+                "招聘类型："
+                + "、".join(RECRUIT_TYPE_LABELS.get(str(item), str(item)) for item in job["recruit_types"])
+            )
+        status_code = str(job.get("status") or "")
+        freshness_code = str(job.get("freshness") or "")
+        lines.append(
+            f"状态：{JOB_STATUS_LABELS.get(status_code, status_code or '未提供')}"
+            f" · 数据时效：{FRESHNESS_LABELS.get(freshness_code, freshness_code or '未提供')}"
+        )
         if job.get("deadline"):
             lines.append(f"截止日期：{job['deadline']}")
         items.append({

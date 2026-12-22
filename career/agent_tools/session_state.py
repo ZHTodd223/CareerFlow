@@ -41,14 +41,25 @@ B4 邮件页对单封邮件的识别授权，也不与简历/材料/日程授权
 """
 
 from collections import OrderedDict
+from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Callable
 
+from career.jobs.exploration_models import job_snapshot_hash
 from career.jobs.models import Job
 from career.schemas import ConfirmedResume
 
 # 单对话保留的岗位上限。一个对话里的匹配/解释都只针对最近查到的岗位，
 # 再多的岗位既用不上，也会让内存与摘要体积失控。
 MAX_SESSION_JOBS = 50
+
+
+@dataclass(frozen=True)
+class HandoffTarget:
+    """从岗位探索页交接的目标岗位；快照摘要是服务端绑定的引用键，不接受模型提供。"""
+
+    identity: str
+    snapshot_hash: str
 
 
 class ToolSessionState:
@@ -65,6 +76,10 @@ class ToolSessionState:
         # 插入顺序即最近一次查询结果的顺序，超出上限时先丢最早的。
         self._jobs: OrderedDict[str, Job] = OrderedDict()
         self.dropped = 0
+        # 岗位探索页的精确交接目标。绑定的岗位快照不容普通搜索覆盖。
+        self._handoff_target: HandoffTarget | None = None
+        self._handoff_target_validator: Callable[[str, str], bool] | None = None
+        self.handoff_snapshot_preserved = 0
         self.confirmed_resume: ConfirmedResume | None = None
         # 授权针对的简历版本（ConfirmedResume.confirmed_at）；None 表示未授权。
         self._consent_resume_confirmed_at: datetime | None = None
@@ -84,12 +99,22 @@ class ToolSessionState:
 
         同一 ``identity`` 再次出现时用新结果覆盖旧快照并移到末尾：来源可能更新了
         岗位正文，旧快照继续参与匹配会得到过期结论。
+
+        例外：岗位探索页交接的目标岗位已在服务端绑定精确快照。后续搜索即使返回
+        同一 identity 的更新摘要，也不能覆盖该快照（否则模型会静默拿新快照做分析）；
+        返回的是仍然生效的交接快照。需要更新时由用户回岗位探索页重新交接。
         """
         saved: list[Job] = []
         for job in jobs:
             if not isinstance(job, Job):
                 raise ValueError("只能保存统一岗位模型 Job")
             identity = job.identity
+            pinned = self._pinned_job(identity)
+            if pinned is not None:
+                if pinned != job:
+                    self.handoff_snapshot_preserved += 1
+                saved.append(pinned)
+                continue
             if identity in self._jobs:
                 del self._jobs[identity]
             self._jobs[identity] = job.model_copy(deep=True)
@@ -98,6 +123,58 @@ class ToolSessionState:
             self._jobs.popitem(last=False)
             self.dropped += 1
         return saved
+
+    def _pinned_job(self, identity: str) -> Job | None:
+        """交接目标岗位的固定快照；其他岗位返回 None。"""
+        target = self._handoff_target
+        if target is None or identity != target.identity:
+            return None
+        return self._jobs.get(identity)
+
+    @property
+    def handoff_target(self) -> HandoffTarget | None:
+        """当前会话从岗位探索页交接的目标岗位引用。"""
+        return self._handoff_target
+
+    def bind_handoff_target(
+        self,
+        identity: str,
+        snapshot_hash: str,
+        *,
+        validator: Callable[[str, str], bool] | None = None,
+    ) -> None:
+        """绑定岗位探索交接目标；岗位和摘要必须已由应用层写入这个会话。
+
+        validator 由应用层注入（查询服务端可信登记表），在工具执行前用于确认
+        目标引用仍然有效。模型既不能设置也不能修改这个绑定。
+        """
+        if not isinstance(identity, str) or not identity.strip():
+            raise ValueError("交接目标岗位 identity 不能为空")
+        if not isinstance(snapshot_hash, str) or not snapshot_hash.strip():
+            raise ValueError("交接目标快照摘要不能为空")
+        job = self._jobs.get(identity)
+        if job is None:
+            raise ValueError("交接目标岗位必须先写入当前会话的可信岗位存储")
+        if job_snapshot_hash(job) != snapshot_hash:
+            raise ValueError("交接目标快照摘要与当前会话岗位不一致")
+        self._handoff_target = HandoffTarget(identity=identity, snapshot_hash=snapshot_hash)
+        self._handoff_target_validator = validator
+
+    def handoff_target_is_current(self) -> bool:
+        """目标引用是否仍指向服务端当前有效的同一快照。
+
+        没有交接目标时返回 True（普通对话不受影响）；有目标但没有校验器或
+        校验器异常时按无效处理，绝不假定仍然有效。
+        """
+        target = self._handoff_target
+        if target is None:
+            return True
+        if self._handoff_target_validator is None:
+            return False
+        try:
+            return bool(self._handoff_target_validator(target.identity, target.snapshot_hash))
+        except Exception:
+            return False
 
     def job(self, identity: str) -> Job | None:
         """按身份取岗位深拷贝；不存在返回 ``None``，不猜测、不模糊匹配。"""
