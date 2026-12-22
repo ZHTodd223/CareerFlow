@@ -221,6 +221,15 @@ class ApiDocsAndHealthTests(ApiTestBase):
             "/api/approvals/{task_id}": {"get"},
             "/api/approvals/{task_id}/decision": {"post"},
             "/api/approvals/{task_id}/resume": {"post"},
+            "/api/jobs/search": {"post"},
+            "/api/jobs/favorites": {"get"},
+            "/api/jobs/match/batch": {"post"},
+            "/api/jobs/match/{batch_id}": {"get"},
+            "/api/jobs/trusted-handoff": {"post"},
+            "/api/jobs/import/draft": {"post"},
+            "/api/jobs/import/extract": {"post"},
+            "/api/jobs/import/local-draft": {"post"},
+            "/api/jobs/import/confirm": {"post"},
         }
         actual = {
             path: {method for method in operations if method != "parameters"}
