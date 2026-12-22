@@ -135,3 +135,6 @@ class ResumeRecord(BaseModel):
     extracted: bool = False
     confirmed: ConfirmedResume | None = None
     revision: int = 0
+    # PDF 原件逐页解析出的文本（清洗后）；仅用于原文预览与页码定位，不参与模型提取。
+    page_count: int = 0
+    page_texts: list[str] = Field(default_factory=list)

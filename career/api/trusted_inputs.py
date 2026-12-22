@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hmac
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Callable, Protocol
 
 from fastapi import Request
 
@@ -58,8 +58,15 @@ class TrustedMaterialContextProvider(Protocol):
 class ToolSessionMaterialContextProvider:
     """从现有 ToolSessionStore 读取 A4/聊天侧同步过的已确认简历与岗位。"""
 
-    def __init__(self, session_store: ToolSessionStore | None = None) -> None:
+    def __init__(
+        self,
+        session_store: ToolSessionStore | None = None,
+        *,
+        confirmed_resume_provider: Callable[[], ConfirmedResume | None] | None = None,
+    ) -> None:
         self._session_store = session_store if session_store is not None else DEFAULT_SESSION_STORE
+        # 传入后，材料只使用服务端已确认记录，不再读取会话内可被宿主注入的旧快照。
+        self._confirmed_resume_provider = confirmed_resume_provider
 
     @property
     def session_store(self) -> ToolSessionStore:
@@ -68,7 +75,10 @@ class ToolSessionMaterialContextProvider:
 
     def resolve(self, *, session_id: str, job_identity: str) -> TrustedMaterialContext | None:
         state = self._session_store.for_session(session_id)
-        resume = state.confirmed_resume
+        if self._confirmed_resume_provider is not None:
+            resume = self._confirmed_resume_provider()
+        else:
+            resume = state.confirmed_resume
         job = state.job(job_identity)
         if not isinstance(resume, ConfirmedResume) or not isinstance(job, Job):
             return None

@@ -319,6 +319,7 @@ dependencies = [
     { name = "pydantic-settings" },
     { name = "pymysql" },
     { name = "pypdf" },
+    { name = "python-multipart" },
     { name = "streamlit" },
     { name = "uvicorn" },
 ]
@@ -338,6 +339,7 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.15,<3" },
     { name = "pymysql", specifier = ">=1.1,<2" },
     { name = "pypdf", specifier = ">=6.15,<7" },
+    { name = "python-multipart", specifier = ">=0.0.20,<1" },
     { name = "streamlit", specifier = ">=1.61,<2" },
     { name = "uvicorn", specifier = ">=0.32,<1" },
 ]

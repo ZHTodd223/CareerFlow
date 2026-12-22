@@ -21,9 +21,9 @@ uv run streamlit run app.py --server.address 127.0.0.1
 
 命令行空行退出。同一会话 ID 可恢复历史。两个入口共享 local 用户，避免同时写同一会话。仅供本机学习，无鉴权。若要指定临时目录，请先将 TEMP、TMP 和 uv 缓存指向允许写入的工作盘。
 
-## OfferPilot 前端（P6-C1 / P6-C2B）
+## OfferPilot 前端（P6-C1 / P6-C2B / P6-C3）
 
-独立前端工程位于 [`frontend/`](frontend/README.md)，包含公共导航布局、Mock 版求职工作台首页和已接入真实 Agent 的 AI 助手页（Mock 演示模式仍可显式启用）。
+独立前端工程位于 [`frontend/`](frontend/README.md)，包含公共导航布局、Mock 版求职工作台首页、已接入真实 Agent 的 AI 助手页和已接入真实 PDF/确认记录的「我的简历」页（各页面的 Mock 演示模式仍可显式启用）。
 
 ```powershell
 cd frontend
@@ -53,11 +53,32 @@ npm run dev:mock
 - SSE 事件只包含关联 ID（会话/请求/消息）、真实工具开始/完成/失败、结构化业务结果、授权请求和终态；不转发模型内部思考。真实模型支持增量输出时发送 `assistant.delta`，否则发送完整 `assistant.message`。停止生成是协作式中止：在模型/工具边界停止后续步骤，不能撤回已发给模型的数据或已完成的业务操作。
 - 审批任务由用户在助手页“上下文与授权”中明确点击发起（Agent 没有创建/批准审批的工具权限），绑定真实 `application_id`、`material_id`、材料版本和确认快照指纹；决定与恢复复用 `ApplicationApprovalService` 的首次决定生效、业务回执唯一与检查点恢复逻辑。所有投递均为本地模拟，不向企业发送真实简历或邮件。
 - 本项目是本机单用户应用，无多用户登录/鉴权；会话 ID 不是身份认证。仅绑定 `127.0.0.1` 使用，不随意开放公网；默认无 CORS，开发使用 Vite 同源代理。
-- `/trusted-resume`、`/trusted-jobs` 是宿主接口：只有进程配置了未提交的 `CAREERFLOW_HOST_TOKEN`，且请求头 `X-CareerFlow-Host-Token` 携带相同令牌时才接受，否则 403 `trusted_host_required`（未配置即禁用）。它们写入的是**宿主提供的快照**，服务端仅做结构校验，不重新校验简历/岗位来源真实性，也不是前端授权开关。**当前真实前端没有正常用户可操作的上下文写入入口**：简历页、岗位页仍是占位；已确认简历/已导入岗位进入助手会话依赖后续宿主接入，不能用手工注入数据冒充完整用户流程。
+- `/trusted-resume`、`/trusted-jobs` 是**受宿主令牌保护**的兼容/宿主接口：只有进程配置了未提交的 `CAREERFLOW_HOST_TOKEN`，且请求头 `X-CareerFlow-Host-Token` 携带相同令牌时才接受，否则 403 `trusted_host_required`（未配置即禁用）。令牌只存在于本地后端进程，不进入 Vue、Vite 环境变量、浏览器请求或前端构建产物。
+- 默认 FastAPI 装配启用新的服务端已确认简历记录：`/api/resumes/draft/confirm` 成功后才把不可变快照指针切换为当前生效版本，并由后端内部调用同步到助手。此后 `/trusted-resume` 不能再注入另一份简历；请求必须与当前已确认快照一致，否则返回 409 `trusted_resume_managed`。`/trusted-jobs` 继续用于可信岗位快照，服务端不重新验证宿主提供的岗位来源。页面不再由 Vue 构造 `ConfirmedResume`，普通用户入口就是「我的简历」页。
 - 撤销授权、替换已确认简历/岗位或重启清空授权后，旧任务在下一个模型/工具边界停止；历史回答仍在界面展示，但只有生成时授权快照 revision 仍完全有效的回答才会再次进入模型上下文。可信快照变化即使尚未授权也会使进行中的旧任务失效（`authorization_changed`）。
 - `request_id` 重放绑定会话、请求类型（message/retry/continue）、内容和重试目标；同 ID 不同请求返回 409。取消返回 `cancelling` 是协作式请求；终态事件和 SSE 关闭后，会话仍保持 busy 直到后台 worker 线程真正退出，期间新请求 409。服务关闭会等待进行中的任务并以终态（cancelled/failed）收束，不留 running。
 - 审批卡片区分人工决定与执行结果：`executionStatus` 为 `awaiting_decision` / `resumable` / `approved_not_executed` / `executed` / `invalid` / `unknown` / `unavailable` / `missing` 等；仅 `receiptValid=true` 且 `channel=simulated` 的后端回执展示模拟投递成功。审批状态查询失败或任务缺失时不沿用旧卡片成功态，并清除旧回执字段。并发创建同一审批在进程锁内按投递、材料、版本、确认指纹复用；拒绝后重新申请会新建任务。
 - 本轮自动化：后端离线全量 928 项通过（skipped=26，均为真实 MySQL/外部开关项）；隔离测试库的 MySQL 门控测试 28 项通过；前端 `typecheck`、真实/Mock 生产构建通过。
+
+## 我的简历（P6-C3）
+
+新增 `/resume` 真实页面：上传真实文本型 PDF → 先解析逐页原文（不调用模型）→ 用户主动勾选同意后调用外部模型提取结构化草稿 → 人工核验/修改/补充 → 逐项查看原文证据 → 主动确认 → 生成不可变确认快照。页面同时区分**当前生效版本**与**正在编辑但尚未生效的草稿**，上传新 PDF 或编辑草稿不会静默覆盖已确认快照。
+
+```powershell
+# 后端（默认 memory 投递/材料库不变；简历工作区使用独立 SQLite）
+uv run uvicorn career.api.app:app --host 127.0.0.1 --port 8000
+
+cd frontend
+npm run dev          # 真实模式：http://127.0.0.1:5173/resume
+npm run dev:mock     # 合成演示模式（不调用 /api，不调用外部模型）
+```
+
+- **持久化**：草稿、PDF 原件、逐页文本和不可变确认快照保存在 `.runtime/resume.db`（WAL + `BEGIN IMMEDIATE` 事务；可用 `CAREERFLOW_RESUME_DB` 指定路径）。刷新或服务重启后恢复；确认事务成功后一次性切换 `active_version_id`，确认失败回滚，不丢失原生效版本；相同草稿与同一 PDF 的重复/并发确认幂等，只生成一个快照；同一修订的并发提取在单进程内串行校验，后到请求只得到冲突，不重复调用外部模型。新源文件的 PDF 摘要（SHA-256）也参与版本身份，源文件变化时即使抽取内容相同也会生成新版本。历史版本仅提供只读查询，没有改/删路由。
+- **接口**（`/api/resumes`）：`GET /workspace`、`GET/PATCH /draft`、`POST /upload`、`POST /draft/extract`、`POST /draft/confirm`、`GET /active`、`GET /versions`、`GET /versions/{version_id}`、`GET /draft/source?revision=…`、`GET /draft/pages/{page}?revision=…`。上传/提取/确认的请求都带 `expected_revision`；原文/PDF 读取必须带当前草稿修订号，不匹配返回 409 `resume_conflict`，避免多标签页把旧结构化信息与新原文关联；提取必须 `consented: true`，确认必须 `acknowledged: true`（均为严格布尔）。错误统一为受控 `{detail:{code,message}}`，不把简历正文放入 URL 或错误中。
+- **原文与证据**：pypdf 逐页提取真实文本，记录真实页数；前端可按页切换、在真实原文中精确匹配证据并做淡黄高亮，无法匹配时只展示真实证据文本并明确提示，不伪造坐标。结构化区标题按真实状态显示「已确认 / 待确认草稿 / 未生效草稿」。桌面端双栏高度受视口约束，编辑器与原文区各自内部滚动，确认按钮保持在近处；移动端保留自然堆叠与结构/证据面板切换。扫描版、加密、空文件、损坏文件、类型/大小超限均明确报错；没有 OCR。用户修改或补充的字段清除旧证据并标记为“用户补充”，不会伪装成原文提取。
+- **真实/ Mock 隔离**：默认不设变量为 real；`npm run dev:mock` / `.env.mock` 同时设置 `VITE_RESUME_MODE=mock`，页面显著标注“演示模式”，只用合成数据并保存在当前页面内存，不调用外部模型或真实接口。真实模式接口失败只显示真实错误，不回退 Mock。
+- **AI 助手可信简历联动**：确认成功后由 `ResumeWorkspaceService` 的后端内部监听调用 `AssistantService.sync_confirmed_resume()`，从服务端唯一生效记录同步到各助手会话的 `ToolSessionStore`；新建会话可获得当前已确认简历，但不会自动获得 `resume`/`material_generation` 授权。已有会话在读取/授权/运行边界按服务端记录校验。新版本确认会撤销旧的 `resume` 与 `material_generation` 授权（其他独立 scope 保留），并通过 `context_version` + `RunGuard` 在下一个模型/工具边界停止依赖旧简历的在途运行（`authorization_changed`）；历史消息不删除、不改写。重启后恢复可信简历上下文，但所有实时授权默认清空。材料生成的可信来源也优先读取服务端已确认记录。
+- **自动化**：离线全量 `Ran 947 tests ... OK (skipped=26)`（26 项为真实模型/MySQL 等门控项默认跳过）；另在隔离 `*_test` MySQL 库运行四组相关套件 28 项全部通过；单独运行一个真实模型合成简历提取用例通过，并已在浏览器真实走通上传→授权提取→编辑→确认→版本记录；`npm run typecheck`、`npm run build`、`npm run build:mock` 均通过；已检查真实及 Mock 构建产物不包含宿主令牌。页面截图与浏览器检查见 `docs/evidence/p6c3/`。
 
 ## 合成演示环境（P6-A）
 
