@@ -34,6 +34,7 @@ class ToolReason(StrEnum):
     NO_CONFIRMED_RESUME = "no_confirmed_resume"
     CONSENT_REQUIRED = "consent_required"
     JOB_NOT_FOUND = "job_not_found"
+    HANDOFF_TARGET_INVALID = "handoff_target_invalid"
     NO_SESSION_CONTEXT = "no_session_context"
     INVALID_ARGUMENT = "invalid_argument"
     SERVICE_ERROR = "service_error"

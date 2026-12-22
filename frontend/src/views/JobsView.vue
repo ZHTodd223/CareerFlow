@@ -296,9 +296,10 @@ async function handoffToAssistant(purpose: "analysis" | "materials") {
   if (sessionId) {
     const handoff = await controller.handoffToAssistant(sessionId, item);
     if (handoff) {
+      // 输入框只写自然语言；目标岗位与快照由服务端可信上下文保存和校验。
       const prompt = purpose === "analysis"
-        ? `请针对可信岗位 ${handoff.target_prompt_ref}（${item.job.title} · ${item.job.company}）与已确认简历做深度匹配分析，逐项说明硬性条件、求职偏好、技能依据与待核对信息。`
-        : `请针对可信岗位 ${handoff.target_prompt_ref}（${item.job.title} · ${item.job.company}）与已确认简历准备投递材料草稿；仅生成草稿，不自动投递或发送。`;
+        ? `请结合我的简历，深入分析${item.job.company}的${item.job.title}岗位，说明匹配条件、技能差距和需要核实的信息。`
+        : `请结合我的简历和${item.job.company}的${item.job.title}岗位，准备一份求职信草稿；仅生成草稿，不要自动发送或投递。`;
       setPendingAssistantContext({
         sessionId,
         jobIdentity: handoff.job_identity,

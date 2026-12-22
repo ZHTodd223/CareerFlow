@@ -16,7 +16,7 @@
 from langchain.tools import ToolRuntime
 from langchain_core.tools import tool
 
-from career.agent_tools.job_tools import SESSION_CONFIG_KEY
+from career.agent_tools.job_tools import SESSION_CONFIG_KEY, handoff_target_failure
 from career.agent_tools.models import ToolReason, ToolResult
 from career.agent_tools.session_state import DEFAULT_SESSION_STORE, ToolSessionStore
 from career.materials import (
@@ -89,13 +89,15 @@ def make_generate_material_tool(
 
     @tool
     def generate_material(
-        identity: str,
         material_type: str,
+        identity: str | None = None,
         runtime: ToolRuntime = None,
     ) -> dict:
         """根据当前对话已确认的简历与可信岗位生成一份求职材料草稿（不确认）。
 
         identity 必须是 search_jobs 返回并已保存在当前对话结果中的岗位身份；
+        如果本会话已从岗位探索页交接了目标岗位，可以省略 identity，直接使用
+        服务端绑定的目标岗位及其可信快照（无需重新搜索）。
         material_type 只能是 resume_suggestion / cover_letter / greeting /
         application_email / self_intro / interview_prep 之一。需要用户明确提出
         生成材料的需求并已在应用内独立授权材料生成；未授权时返回 denied，
@@ -108,9 +110,15 @@ def make_generate_material_tool(
             return failure.as_dict()
 
         try:
-            if not isinstance(identity, str) or not identity.strip():
-                raise ValueError("identity 必须是非空字符串，来自 search_jobs 的返回结果")
-            job_identity = identity.strip()
+            if identity is None:
+                target = state.handoff_target
+                if target is None:
+                    raise ValueError("identity 必须是非空字符串，来自 search_jobs 的返回结果")
+                job_identity = target.identity
+            else:
+                if not isinstance(identity, str) or not identity.strip():
+                    raise ValueError("identity 必须是非空字符串，来自 search_jobs 的返回结果")
+                job_identity = identity.strip()
             parsed_type = _parse_material_type(material_type)
         except ValueError as exc:
             return ToolResult.failed(
@@ -143,6 +151,11 @@ def make_generate_material_tool(
             return ToolResult.denied(
                 message, reason=ToolReason.CONSENT_REQUIRED
             ).as_dict()
+
+        if state.handoff_target is not None and job_identity == state.handoff_target.identity:
+            target_failure = handoff_target_failure(state)
+            if target_failure is not None:
+                return target_failure.as_dict()
 
         job = state.job(job_identity)
         if job is None:

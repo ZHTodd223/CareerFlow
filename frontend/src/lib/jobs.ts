@@ -38,7 +38,7 @@ export const JOB_STATUS_LABELS: Record<string, string> = {
 export const CRITERION_KIND_LABELS: Record<string, string> = {
   status: "招聘状态",
   recruit_type: "招聘类型",
-  degree: "学历要求",
+  degree: "最低学历要求",
   grad_year: "毕业届次",
   deadline: "截止日期",
 };
@@ -73,7 +73,7 @@ export function formatDate(value: string | null | undefined): string {
 export function freshnessLabel(freshness: Job["freshness"]): string {
   switch (freshness) {
     case "recent": return "近期观测";
-    case "stale": return "数据可能迟滞";
+    case "stale": return "招聘信息可能已过期";
     case "not_seen": return "最近采集未重现";
     default: return "时效未知";
   }

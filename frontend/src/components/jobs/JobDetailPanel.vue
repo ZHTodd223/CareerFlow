@@ -12,9 +12,10 @@ import {
   freshnessLabel,
   JOB_STATUS_LABELS,
   MATCH_CATEGORY_META,
+  RECRUIT_TYPE_LABELS,
   snapshotKindLabel,
 } from "@/lib/jobs";
-import type { JobItem, JobMatchItem } from "@/types/jobs";
+import type { CriterionResult, JobItem, JobMatchItem } from "@/types/jobs";
 
 const props = defineProps<{
   item: JobItem | null;
@@ -41,6 +42,16 @@ const unknownGaps = computed(() => (props.match?.gaps ?? []).filter((gap) => gap
 const failGaps = computed(() => (props.match?.gaps ?? []).filter((gap) => gap.startsWith("[明确不符合]")));
 const riskFlags = computed(() => props.match?.risk_flags ?? props.item?.risk_flags ?? []);
 const recruitLabels = computed(() => props.item ? displayRecruitLabels(props.item.job) : []);
+
+/** 招聘类型的来源值是枚举，展示时译成用户文案；其余要求保留岗位原文。 */
+function displayCriterionRequirement(criterion: CriterionResult): string {
+  if (criterion.kind !== "recruit_type") return criterion.requirement;
+  return criterion.requirement
+    .split(/[、,，]/)
+    .map((part) => RECRUIT_TYPE_LABELS[part.trim()] ?? part.trim())
+    .filter(Boolean)
+    .join("、");
+}
 </script>
 
 <template>
@@ -103,17 +114,17 @@ const recruitLabels = computed(() => props.item ? displayRecruitLabels(props.ite
             </div>
 
             <div v-if="hardCriteria.length" class="mt-2">
-              <h4 class="text-[11px] font-medium text-[#5B6078]">硬性条件逐项判断（保留真实 UNKNOWN）</h4>
+              <h4 class="text-[11px] font-medium text-[#5B6078]">硬性条件逐项判断</h4>
               <div class="mt-1 space-y-1">
                 <div v-for="(criterion, index) in hardCriteria" :key="index" class="rounded-[7px] border border-[#ECEEF6] px-2.5 py-1.5 text-[11px]">
                   <div class="flex items-center justify-between gap-2">
                     <span class="font-medium text-[#242438]">{{ CRITERION_KIND_LABELS[criterion.kind] ?? criterion.kind }}</span>
                     <span class="rounded-full px-1.5 py-0.5 text-[10px]"
                       :class="criterion.verdict === 'fail' ? 'bg-[#FFF1F1] text-[#C53B3B]' : criterion.verdict === 'pass' ? 'bg-[#EDFBF4] text-[#16855A]' : 'bg-[#FFF8EC] text-[#B26A16]'"
-                    >{{ criterion.verdict === "fail" ? "明确不符" : criterion.verdict === "pass" ? "满足" : "未知待确认" }}</span>
+                    >{{ criterion.verdict === "fail" ? "明确不符" : criterion.verdict === "pass" ? "满足" : "信息不足，待核实" }}</span>
                   </div>
                   <p class="mt-0.5 text-[#5B6078]">{{ criterion.reason }}</p>
-                  <p v-if="criterion.requirement" class="mt-0.5 text-[10px] text-[#8A8EA4]">岗位要求：{{ criterion.requirement }}<template v-if="criterion.candidate"> · 简历事实：{{ criterion.candidate }}</template></p>
+                  <p v-if="criterion.requirement" class="mt-0.5 text-[10px] text-[#8A8EA4]">岗位要求：{{ displayCriterionRequirement(criterion) }}<template v-if="criterion.candidate"> · 简历事实：{{ criterion.candidate }}</template></p>
                 </div>
               </div>
             </div>
