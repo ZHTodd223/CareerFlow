@@ -24,16 +24,20 @@ from career.workflows.errors import (
     WorkflowNotStartedError,
 )
 from career.workflows.nodes import WorkflowStores
+from career.workflows.fingerprint import confirmed_material_fingerprint
 from career.workflows.state import (
     SUBMIT_APPLICATION_ACTION,
     ApprovalDecision,
     ApprovalTaskRecord,
     RunStage,
+    WorkflowOutcome,
     WorkflowRun,
 )
 
 TASK_LOCKS: dict[tuple[str, str], RLock] = {}
 TASK_LOCKS_GUARD = Lock()
+CREATE_LOCKS: dict[tuple[str, str, str], RLock] = {}
+CREATE_LOCKS_GUARD = Lock()
 
 
 def _utc_now() -> datetime:
@@ -47,6 +51,17 @@ def _task_lock(checkpoint_path: Path, task_id: str) -> RLock:
         if lock is None:
             lock = RLock()
             TASK_LOCKS[key] = lock
+        return lock
+
+
+def _create_lock(checkpoint_path: Path, application_id: str, material_id: str) -> RLock:
+    """同一 (检查点, 投递, 材料) 的“查重 → 创建 → 启动”在进程内互斥。"""
+    key = (str(checkpoint_path.resolve()), application_id, material_id)
+    with CREATE_LOCKS_GUARD:
+        lock = CREATE_LOCKS.get(key)
+        if lock is None:
+            lock = RLock()
+            CREATE_LOCKS[key] = lock
         return lock
 
 
@@ -165,7 +180,60 @@ class ApplicationApprovalService:
                 workflow = self._workflow(saver)
                 return workflow.start(task_id)
 
-    def create_and_start_task(
+    def _reusable_view(
+        self, *, application_id: str, material_id: str, action: str
+    ) -> ApprovalTaskView | None:
+        """只复用绑定当前材料版本与确认指纹、且仍有效的任务。
+
+        - awaiting_approval 且未失效：重复点击/并发请求复用它；
+        - 已批准但执行中断且可恢复：复用它，避免再发一次审批；
+        - 已有业务回执（已执行）：复用原回执；
+        - 已拒绝、失效、异常未知态或材料版本/指纹不匹配：不复用。
+          （拒绝后的再次申请是合法的新审批，会创建新任务；旧任务保留为历史。）
+        """
+        material = self._store.get_material(material_id)
+        if material is None or getattr(material, "confirmed", None) is None:
+            return None
+        expected = (
+            application_id,
+            material_id,
+            material.revision,
+            confirmed_material_fingerprint(material.confirmed),
+            action,
+        )
+        for view in self.list_task_views(application_id=application_id, limit=100):
+            task = view.task
+            binding = (
+                task.application_id,
+                task.material_id,
+                task.material_version,
+                task.material_fingerprint,
+                task.action,
+            )
+            if binding != expected:
+                continue
+            if (
+                view.record.decision is ApprovalDecision.REJECTED
+                or view.run.outcome is WorkflowOutcome.REJECTED
+            ):
+                continue
+            if view.run.receipt is not None:
+                return view
+            if (
+                view.record.decision is None
+                and view.run.awaiting_approval
+                and not view.stale_reason
+            ):
+                return view
+            if (
+                view.record.decision is ApprovalDecision.APPROVED
+                and view.run.interrupted
+                and not view.run.checkpoint_error
+            ):
+                return view
+        return None
+
+    def _create_new_and_start(
         self,
         *,
         application_id: str,
@@ -177,6 +245,42 @@ class ApplicationApprovalService:
         )
         run = self.start_task(record.task.task_id)
         return self._view(record, run)
+
+    def create_or_reuse_task(
+        self,
+        *,
+        application_id: str,
+        material_id: str,
+        action: str = SUBMIT_APPLICATION_ACTION,
+    ) -> tuple[ApprovalTaskView, bool]:
+        """并发安全的创建入口：同一投递/材料的同一绑定复用一个有效任务。
+
+        “先查后建”必须在同一把锁内完成，否则并发请求都能查到空列表并各自建出
+        一个 awaiting_approval 任务。锁是本地单进程的，与现有 SQLite/MySQL 单机部署匹配。
+        返回 ``(view, created)``：created=False 表示复用了已有有效任务。
+        """
+        with _create_lock(self._checkpoint_path, application_id, material_id):
+            existing = self._reusable_view(
+                application_id=application_id, material_id=material_id, action=action
+            )
+            if existing is not None:
+                return existing, False
+            return self._create_new_and_start(
+                application_id=application_id, material_id=material_id, action=action
+            ), True
+
+    def create_and_start_task(
+        self,
+        *,
+        application_id: str,
+        material_id: str,
+        action: str = SUBMIT_APPLICATION_ACTION,
+    ) -> ApprovalTaskView:
+        """幂等创建/启动：同一业务绑定已存在有效任务时复用它，拒绝后可新建。"""
+        view, _created = self.create_or_reuse_task(
+            application_id=application_id, material_id=material_id, action=action
+        )
+        return view
 
     def decide_task(self, task_id: str, decision: ApprovalDecision) -> WorkflowRun:
         """记录首次有效决定并恢复原审批图；批准路径由事务仓储完成原子模拟提交。"""

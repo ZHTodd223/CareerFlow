@@ -63,6 +63,17 @@ export interface AuthorizationBlock {
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected'
 
+export type ApprovalExecutionStatus =
+  | 'awaiting_decision'
+  | 'approved_not_executed'
+  | 'resumable'
+  | 'executed'
+  | 'rejected'
+  | 'invalid'
+  | 'unknown'
+  | 'unavailable'
+  | 'missing'
+
 export interface ApprovalBlock {
   id: string
   type: 'approval'
@@ -78,6 +89,10 @@ export interface ApprovalBlock {
   applicationId?: string
   materialId?: string
   taskStage?: string
+  /** 后端推导的审批执行状态；Mock 块可省略。 */
+  executionStatus?: ApprovalExecutionStatus
+  /** 仅后端确有 channel=simulated 的有效业务回执时为 true。 */
+  receiptValid?: boolean
   canResume?: boolean
   staleReason?: string
   checkpointError?: string

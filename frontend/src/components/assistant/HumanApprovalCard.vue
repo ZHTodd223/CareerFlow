@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { CheckCircle2, ClipboardCheck, ShieldCheck, XCircle } from 'lucide-vue-next'
+import { CheckCircle2, CircleAlert, ClipboardCheck, ShieldCheck, XCircle } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { formatClockTime } from '@/services/assistant'
@@ -16,16 +16,72 @@ const emit = defineEmits<{
   resume: []
 }>()
 
+const isExecuted = computed(
+  () =>
+    props.block.executionStatus === 'executed'
+    && props.block.receiptValid === true
+    && props.block.receiptChannel === 'simulated',
+)
+
+const isStateProblem = computed(() =>
+  ['invalid', 'unknown', 'unavailable', 'missing'].includes(props.block.executionStatus ?? ''),
+)
+
 const statusMeta = computed(() => {
+  if (props.block.executionStatus === 'invalid') return { label: '已失效', variant: 'rose' as const }
+  if (isStateProblem.value) return { label: '状态待核实', variant: 'amber' as const }
+  if (isExecuted.value) {
+    return { label: IS_MOCK_ASSISTANT ? '已确认（演示）' : '已执行（模拟）', variant: 'teal' as const }
+  }
+  if (props.block.executionStatus === 'resumable' || props.block.executionStatus === 'approved_not_executed') {
+    return { label: '已批准 · 未执行', variant: 'amber' as const }
+  }
   if (props.block.status === 'pending') return { label: '待审批', variant: 'amber' as const }
-  if (props.block.status === 'approved') return { label: IS_MOCK_ASSISTANT ? '已确认（演示）' : '已确认（模拟）', variant: 'teal' as const }
+  if (props.block.status === 'approved') {
+    if (!props.block.executionStatus) {
+      return { label: IS_MOCK_ASSISTANT ? '已确认（演示）' : '已批准', variant: 'teal' as const }
+    }
+    return { label: '已批准', variant: 'teal' as const }
+  }
   return { label: '已拒绝', variant: 'rose' as const }
+})
+
+const resultTitle = computed(() => {
+  switch (props.block.executionStatus) {
+    case 'executed':
+      return '模拟投递已执行（仅本地记录）'
+    case 'rejected':
+      return '已拒绝，未执行投递'
+    case 'resumable':
+      return '已批准，执行中断，可恢复'
+    case 'approved_not_executed':
+      return '已批准，但尚未执行'
+    case 'awaiting_decision':
+      return '等待审批决定'
+    case 'invalid':
+      return '审批已失效，未执行'
+    case 'unknown':
+      return '审批状态异常，无法确认执行结果'
+    case 'unavailable':
+      return '审批状态无法确认，请稍后刷新'
+    case 'missing':
+      return '审批任务不存在或不可用'
+    default:
+      break
+  }
+  if (props.block.status === 'approved') {
+    return IS_MOCK_ASSISTANT ? '审批结果：已确认（演示）' : '审批结果：已批准（尚未确认执行）'
+  }
+  if (props.block.status === 'rejected') return '审批结果：已拒绝'
+  return '审批尚未完成'
 })
 
 const canDecide = computed(() =>
   props.block.status === 'pending'
   && (!props.block.taskStage || props.block.taskStage === 'awaiting_approval')
-  && !props.block.staleReason,
+  && (!props.block.executionStatus || props.block.executionStatus === 'awaiting_decision')
+  && !props.block.staleReason
+  && !props.block.checkpointError,
 )
 </script>
 
@@ -71,6 +127,7 @@ const canDecide = computed(() =>
     </div>
 
     <p v-if="block.staleReason" class="approval-card__warning" role="alert">{{ block.staleReason }}</p>
+    <p v-if="block.checkpointError" class="approval-card__warning" role="alert">检查点异常：{{ block.checkpointError }}</p>
 
     <div v-if="canDecide" class="approval-card__actions">
       <Button class="h-9 rounded-[9px] px-4 text-[12.5px]" @click="emit('decide', 'approved')">
@@ -85,15 +142,21 @@ const canDecide = computed(() =>
       </Button>
     </div>
 
-    <div v-else-if="block.status !== 'pending' || block.resultNote" class="approval-card__result" :class="{ 'is-rejected': block.status === 'rejected' }" role="status">
-      <CheckCircle2 v-if="block.status === 'approved'" :size="16" :stroke-width="1.9" aria-hidden="true" />
+    <div
+      v-else-if="block.status !== 'pending' || block.resultNote"
+      class="approval-card__result"
+      :class="{ 'is-rejected': block.status === 'rejected', 'is-unverified': isStateProblem }"
+      role="status"
+    >
+      <CheckCircle2 v-if="isExecuted" :size="16" :stroke-width="1.9" aria-hidden="true" />
       <XCircle v-else-if="block.status === 'rejected'" :size="16" :stroke-width="1.9" aria-hidden="true" />
+      <CircleAlert v-else-if="isStateProblem" :size="16" :stroke-width="1.9" aria-hidden="true" />
       <ShieldCheck v-else :size="16" :stroke-width="1.9" aria-hidden="true" />
       <div class="min-w-0">
-        <p class="approval-card__result-title">{{ block.status === 'approved' ? (IS_MOCK_ASSISTANT ? '审批结果：已确认（演示）' : '审批结果：已确认（模拟）') : block.status === 'rejected' ? '审批结果：已拒绝' : '审批尚未完成' }}</p>
+        <p class="approval-card__result-title">{{ resultTitle }}</p>
         <p class="approval-card__result-text">{{ block.resultNote }}</p>
         <p v-if="block.decidedAt" class="approval-card__result-time">记录时间：{{ formatClockTime(block.decidedAt) }} · 已完成审批，不可重复操作</p>
-        <p v-if="block.receiptChannel" class="approval-card__result-time">业务回执：{{ block.receiptChannel }}<span v-if="block.receiptSubmittedAt"> · {{ block.receiptSubmittedAt }}</span></p>
+        <p v-if="isExecuted" class="approval-card__result-time">业务回执：{{ block.receiptChannel }}<span v-if="block.receiptSubmittedAt"> · {{ block.receiptSubmittedAt }}</span></p>
         <Button v-if="block.canResume" size="sm" class="mt-2 h-8 rounded-[8px] px-3 text-[11.5px]" @click="emit('resume')">恢复执行</Button>
       </div>
     </div>
@@ -219,6 +282,12 @@ const canDecide = computed(() =>
   border-color: #f0d8dc;
   background: #fff7f8;
   color: #8b444d;
+}
+
+.approval-card__result.is-unverified {
+  border-color: #eadcb9;
+  background: #fffaf0;
+  color: #7a5a1a;
 }
 
 .approval-card__result > svg {

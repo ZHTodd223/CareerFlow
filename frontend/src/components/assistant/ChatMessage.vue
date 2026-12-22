@@ -108,8 +108,8 @@ onBeforeUnmount(() => {
       <div v-else-if="message.status === 'cancelled'" class="message-notice" role="status">
         <Square :size="13" :stroke-width="1.9" aria-hidden="true" />
         <div class="min-w-0 flex-1">
-          <p class="message-notice__title">已停止生成</p>
-          <p class="message-notice__text">你可以重新生成这条回复，或继续输入新的问题。已完成的业务操作不会因停止生成而撤回。</p>
+          <p class="message-notice__title">已请求停止，本轮不再继续生成</p>
+          <p class="message-notice__text">停止是协作式的：当前模型或工具调用可能稍后才返回。本轮不会继续产出新结果，已完成的业务操作也不会撤回；待上一轮完全退出后可重新生成或继续提问。</p>
         </div>
         <button type="button" class="message-retry" @click="emit('retry', message.id)">
           <RotateCcw :size="13" :stroke-width="1.9" aria-hidden="true" />

@@ -52,8 +52,12 @@ npm run dev:mock
 - 数据授权按“会话 × 5 个 scope”隔离：`resume`、`applications`、`recruitment_emails`、`schedule`、`material_generation`。`resume`/`material_generation` 绑定当前 `ConfirmedResume.confirmed_at`，重新确认简历或撤销后旧授权失效；`match_jobs`/`explain_job_match` 只认 `resume`，`generate_material` 只认 `material_generation`，工具执行前由后端 `ToolSessionState` 再次校验，不信任前端布尔值。
 - SSE 事件只包含关联 ID（会话/请求/消息）、真实工具开始/完成/失败、结构化业务结果、授权请求和终态；不转发模型内部思考。真实模型支持增量输出时发送 `assistant.delta`，否则发送完整 `assistant.message`。停止生成是协作式中止：在模型/工具边界停止后续步骤，不能撤回已发给模型的数据或已完成的业务操作。
 - 审批任务由用户在助手页“上下文与授权”中明确点击发起（Agent 没有创建/批准审批的工具权限），绑定真实 `application_id`、`material_id`、材料版本和确认快照指纹；决定与恢复复用 `ApplicationApprovalService` 的首次决定生效、业务回执唯一与检查点恢复逻辑。所有投递均为本地模拟，不向企业发送真实简历或邮件。
-- 本项目是本机单用户应用，无多用户登录/鉴权；会话 ID 不是身份认证。仅绑定 `127.0.0.1` 使用，不随意开放公网；默认无 CORS，开发使用 Vite 同源代理。可信简历/岗位由宿主通过 `trusted-resume` / `trusted-jobs` 写入当前会话内存，这些接口不是前端授权开关。
-- 本轮自动化：后端全量 916 项通过（skipped=26，均为既有真实 MySQL/外部开关项）；新增 11 项助手 API 回归；前端 `typecheck`、真实/Mock 生产构建通过；真实浏览器已走通真实模型回复、工具授权与续跑、结构化匹配结果、审批/回执、刷新/重启恢复、Mock 隔离与 Markdown 安全。
+- 本项目是本机单用户应用，无多用户登录/鉴权；会话 ID 不是身份认证。仅绑定 `127.0.0.1` 使用，不随意开放公网；默认无 CORS，开发使用 Vite 同源代理。
+- `/trusted-resume`、`/trusted-jobs` 是宿主接口：只有进程配置了未提交的 `CAREERFLOW_HOST_TOKEN`，且请求头 `X-CareerFlow-Host-Token` 携带相同令牌时才接受，否则 403 `trusted_host_required`（未配置即禁用）。它们写入的是**宿主提供的快照**，服务端仅做结构校验，不重新校验简历/岗位来源真实性，也不是前端授权开关。**当前真实前端没有正常用户可操作的上下文写入入口**：简历页、岗位页仍是占位；已确认简历/已导入岗位进入助手会话依赖后续宿主接入，不能用手工注入数据冒充完整用户流程。
+- 撤销授权、替换已确认简历/岗位或重启清空授权后，旧任务在下一个模型/工具边界停止；历史回答仍在界面展示，但只有生成时授权快照 revision 仍完全有效的回答才会再次进入模型上下文。可信快照变化即使尚未授权也会使进行中的旧任务失效（`authorization_changed`）。
+- `request_id` 重放绑定会话、请求类型（message/retry/continue）、内容和重试目标；同 ID 不同请求返回 409。取消返回 `cancelling` 是协作式请求；终态事件和 SSE 关闭后，会话仍保持 busy 直到后台 worker 线程真正退出，期间新请求 409。服务关闭会等待进行中的任务并以终态（cancelled/failed）收束，不留 running。
+- 审批卡片区分人工决定与执行结果：`executionStatus` 为 `awaiting_decision` / `resumable` / `approved_not_executed` / `executed` / `invalid` / `unknown` / `unavailable` / `missing` 等；仅 `receiptValid=true` 且 `channel=simulated` 的后端回执展示模拟投递成功。审批状态查询失败或任务缺失时不沿用旧卡片成功态，并清除旧回执字段。并发创建同一审批在进程锁内按投递、材料、版本、确认指纹复用；拒绝后重新申请会新建任务。
+- 本轮自动化：后端离线全量 928 项通过（skipped=26，均为真实 MySQL/外部开关项）；隔离测试库的 MySQL 门控测试 28 项通过；前端 `typecheck`、真实/Mock 生产构建通过。
 
 ## 合成演示环境（P6-A）
 

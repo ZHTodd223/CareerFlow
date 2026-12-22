@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from career.api.schemas import ErrorResponse
+from career.api.trusted_inputs import TrustedHostRequiredError
 from career.db.errors import (
     ApplicationDuplicateError,
     ApplicationNotFoundError,
@@ -48,6 +49,7 @@ from career.workflows.errors import (
 class TrustedMaterialContextMissingError(Exception):
     """当前会话没有服务端可信的已确认简历或可信岗位。"""
 
+
 # 基类 RepositoryError 只兜底业务冲突（如岗位与投递不匹配）；子类优先命中。
 ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     ApplicationDuplicateError: (409, "application_duplicate"),
@@ -64,6 +66,7 @@ ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     RepositoryUnavailableError: (503, "repository_unavailable"),
     RepositoryError: (409, "repository_conflict"),
     TrustedMaterialContextMissingError: (409, "trusted_material_context_missing"),
+    TrustedHostRequiredError: (403, "trusted_host_required"),
     AssistantSessionNotFoundError: (404, "assistant_session_not_found"),
     AssistantMessageNotFoundError: (404, "assistant_message_not_found"),
     AssistantRequestNotFoundError: (404, "assistant_request_not_found"),

@@ -13,6 +13,7 @@ from career.assistant.store import AssistantStore
 from career.schedule import ScheduleService
 from career.schedule.repository import build_schedule_repository
 from career.api.trusted_inputs import ToolSessionMaterialContextProvider, TrustedMaterialContextProvider
+from config import settings
 
 DESCRIPTION = (
     "CareerFlow 本地后端 API。投递记录仅做本地模拟，不执行真实投递；"
@@ -36,6 +37,7 @@ def create_app(
     trusted_material_provider: TrustedMaterialContextProvider | None = None,
     assistant_service: AssistantService | None = None,
     assistant_store_path: str | None = None,
+    host_token: str | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app):
@@ -51,6 +53,10 @@ def create_app(
     )
     services = services if services is not None else build_services(storage_backend=storage_backend)
     app.state.services = services
+    # 可信上下文接口只接受带宿主令牌的本地宿主进程；未配置令牌时一律拒绝。
+    app.state.trusted_host_token = (
+        host_token if host_token is not None else settings.careerflow_host_token.get_secret_value()
+    ).strip()
     if assistant_service is None:
         shared_store = None
         if trusted_material_provider is not None:

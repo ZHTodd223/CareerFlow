@@ -86,8 +86,8 @@ defineExpose({
           v-if="isGenerating"
           type="button"
           class="composer-send composer-send--stop"
-          aria-label="停止生成"
-          title="停止生成"
+          aria-label="请求停止生成"
+          title="请求停止生成（协作式）"
           @click="emit('stop')"
         >
           <Square :size="13" fill="currentColor" stroke-width="0" aria-hidden="true" />

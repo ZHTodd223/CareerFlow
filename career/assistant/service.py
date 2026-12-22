@@ -57,6 +57,10 @@ from config import settings
 
 log = logging.getLogger("careerflow")
 
+# create_approval 的“业务任务创建/复用 + 会话审批消息去重”需要原子地串行执行；
+# 并发请求（FastAPI 线程池）共享导出式 AssistantService 实例。
+_APPROVAL_CREATE_LOCK = RLock()
+
 
 @dataclass
 class ActiveRun:
@@ -68,7 +72,9 @@ class ActiveRun:
     cancel_event: Event
     cancel_async: asyncio.Event
     auth_snapshot: dict[str, int]
+    context_version: int = 0
     task: asyncio.Task | None = None
+    worker_thread: Any = None
     events: list[dict] = field(default_factory=list)
     subscribers: set[asyncio.Queue] = field(default_factory=set)
     completed: bool = False
@@ -165,6 +171,9 @@ class AssistantService:
         self._ready_lock = RLock()
         self._active_by_request: dict[str, ActiveRun] = {}
         self._active_by_session: dict[str, ActiveRun] = {}
+        # 会话可信上下文（简历/岗位快照）的进程内版本号：任意替换都会递增，
+        # 使仍在运行的任务在下一个模型/工具边界停止，而不是继续使用新快照。
+        self._context_versions: dict[str, int] = {}
 
     # ---- 初始化与重启恢复 ---------------------------------------------
 
@@ -359,6 +368,8 @@ class AssistantService:
             self._signal_cancel(active)
         deleted = self.store.delete_session(session_id)
         self.session_store.discard(session_id)
+        with self._auth_lock:
+            self._context_versions.pop(session_id, None)
         if not deleted:
             raise AssistantSessionNotFoundError(f"助手会话不存在：{session_id}")
         return True
@@ -386,6 +397,8 @@ class AssistantService:
                         resume_confirmed_at=None,
                     )
                     self.store.delete_pending_authorization(session_id, scope)
+                with self._auth_lock:
+                    self._context_versions[session_id] = self._context_versions.get(session_id, 0) + 1
         return {
             "sessionId": session_id,
             "confirmedAt": resume.confirmed_at.isoformat(),
@@ -399,7 +412,13 @@ class AssistantService:
         if len(jobs) > 50:
             raise AssistantInvalidRequestError("单次最多同步 50 个可信岗位。")
         state = self.session_store.for_session(session_id)
-        state.remember_jobs(jobs)
+        with self._auth_lock:
+            # remember_jobs 按 identity 覆盖并保留其余已有岗位；只有实际内容变化才让运行中的任务失效。
+            before = [job.model_dump(mode="json") for job in state.jobs()]
+            state.remember_jobs(jobs)
+            after = [job.model_dump(mode="json") for job in state.jobs()]
+            if before != after:
+                self._context_versions[session_id] = self._context_versions.get(session_id, 0) + 1
         return {"sessionId": session_id, "storedCount": len(jobs), "sessionJobCount": state.job_count}
 
     # ---- 实时授权决定 --------------------------------------------------
@@ -482,6 +501,31 @@ class AssistantService:
 
     # ---- 请求准备与发送 ------------------------------------------------
 
+    @staticmethod
+    def _assert_request_replay(
+        existing: dict,
+        *,
+        session_id: str,
+        kind: str,
+        prompt_hash: str | None,
+        retry_message_id: str | None = None,
+        continuation_scope: str | None = None,
+    ) -> None:
+        """同一 request_id 的重放必须绑定会话、请求类型及请求内容。"""
+        if existing["session_id"] != session_id:
+            raise AssistantRequestConflictError("request_id 已用于其他会话，不能复用。")
+        stored_kind = existing.get("request_kind") or "message"
+        if stored_kind != kind:
+            raise AssistantRequestConflictError("request_id 已用于其他类型的请求，不能复用。")
+        if kind == "continue":
+            if (existing.get("continuation_scope") or None) != continuation_scope:
+                raise AssistantRequestConflictError("request_id 已用于其他授权范围的继续请求。")
+            return
+        if existing["prompt_hash"] != prompt_hash:
+            raise AssistantRequestConflictError("request_id 已用于不同内容，不能复用。")
+        if kind == "retry" and (existing.get("retry_message_id") or None) != retry_message_id:
+            raise AssistantRequestConflictError("request_id 已用于其他消息的重试。")
+
     async def _prepare_request(
         self,
         session_id: str,
@@ -490,6 +534,8 @@ class AssistantService:
         *,
         retry_message_id: str | None = None,
         add_user_message: bool = True,
+        request_kind: str = "message",
+        continuation_scope: str | None = None,
     ) -> tuple[dict, ActiveRun | None]:
         self._require_session(session_id)
         cleaned = prompt.replace("\r\n", "\n").strip()
@@ -500,15 +546,29 @@ class AssistantService:
         prompt_hash = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()
         existing = self.store.get_request(request_id)
         if existing is not None:
-            if existing["session_id"] != session_id:
-                raise AssistantRequestConflictError("request_id 已用于其他会话，不能复用。")
-            if existing["prompt_hash"] != prompt_hash:
-                raise AssistantRequestConflictError("request_id 已用于不同内容，不能复用。")
+            self._assert_request_replay(
+                existing,
+                session_id=session_id,
+                kind=request_kind,
+                prompt_hash=prompt_hash,
+                retry_message_id=retry_message_id,
+                continuation_scope=continuation_scope,
+            )
             return existing, self._active_by_request.get(request_id)
-        active_session = self._active_by_session.get(session_id)
-        if active_session is not None and not active_session.completed:
-            raise AssistantSessionBusyError("当前会话正在生成，请等待完成或先停止生成。")
-        history = self.store.history_for_model(session_id, self._max_history_turns)
+        # 旧任务可能已发出终态事件但后台线程尚未真正退出：直到它退出前都不允许新任务。
+        if self._active_by_session.get(session_id) is not None:
+            raise AssistantSessionBusyError("当前会话正在生成或停止中的上一轮尚未退出，请稍后重试。")
+        # 运行开始前同步授权，并把当前仍有效授权快照作为历史进入模型上下文的条件。
+        self.get_authorizations(session_id)
+        auth_rows = self.store.get_authorization_rows(session_id)
+        snapshot = {
+            scope: int(row["revision"])
+            for scope, row in auth_rows.items()
+            if row["status"] == "authorized"
+        }
+        history = self.store.history_for_model(
+            session_id, self._max_history_turns, authorized=snapshot
+        )
         session = self._require_session(session_id)
         user_message = None
         if retry_message_id is not None:
@@ -551,15 +611,11 @@ class AssistantService:
             assistant_message_id=assistant_message["id"],
             user_message_id=user_message["id"] if user_message else None,
             prompt_hash=prompt_hash,
+            request_kind=request_kind,
+            retry_message_id=retry_message_id,
+            continuation_scope=continuation_scope,
+            auth_snapshot=snapshot,
         )
-        # 运行开始前同步一次，过期授权会在真正调用工具前被降级。
-        self.get_authorizations(session_id)
-        auth_rows = self.store.get_authorization_rows(session_id)
-        snapshot = {
-            scope: int(row["revision"])
-            for scope, row in auth_rows.items()
-            if row["status"] == "authorized"
-        }
         active = ActiveRun(
             request_id=request_id,
             session_id=session_id,
@@ -569,6 +625,7 @@ class AssistantService:
             cancel_event=Event(),
             cancel_async=asyncio.Event(),
             auth_snapshot=snapshot,
+            context_version=self._context_versions.get(session_id, 0),
         )
         self._active_by_request[request_id] = active
         self._active_by_session[session_id] = active
@@ -591,20 +648,26 @@ class AssistantService:
 
     async def prepare_retry(self, session_id: str, message_id: str, prompt: str, request_id: str) -> dict:
         return (await self._prepare_request(
-            session_id, prompt, request_id, retry_message_id=message_id, add_user_message=False
+            session_id, prompt, request_id, retry_message_id=message_id, add_user_message=False,
+            request_kind="retry",
         ))[0]
 
     async def prepare_continuation(self, session_id: str, scope: str, request_id: str) -> dict:
         self._require_session(session_id)
-        existing = self.store.get_request(request_id)
-        if existing is not None:
-            if existing["session_id"] != session_id:
-                raise AssistantRequestConflictError("request_id 已用于其他会话，不能复用。")
-            return existing
         try:
             ensure_scope(scope)
         except ValueError as exc:
             raise AssistantInvalidRequestError(str(exc)) from None
+        existing = self.store.get_request(request_id)
+        if existing is not None:
+            self._assert_request_replay(
+                existing,
+                session_id=session_id,
+                kind="continue",
+                prompt_hash=None,
+                continuation_scope=scope,
+            )
+            return existing
         pending = [row for row in self.store.get_pending_authorizations(session_id) if row["scope"] == scope]
         if not pending:
             raise AssistantInvalidRequestError("当前没有待继续的授权请求。")
@@ -617,7 +680,8 @@ class AssistantService:
         if not prompt:
             raise AssistantInvalidRequestError("原授权请求缺少可继续的提问。")
         request, _active = await self._prepare_request(
-            session_id, prompt, request_id, add_user_message=False
+            session_id, prompt, request_id, add_user_message=False,
+            request_kind="continue", continuation_scope=scope,
         )
         self.store.delete_pending_authorization(session_id, scope)
         return request
@@ -720,11 +784,16 @@ class AssistantService:
                 ) from exc
         return self._agent
 
-    def _authorization_changed(self, session_id: str, snapshot: dict[str, int]) -> bool:
-        if self.store.get_session(session_id) is None:
+    def _run_context_changed(self, active: ActiveRun) -> bool:
+        """会话被删、可信简历/岗位快照被替换或授权 revision 变化 → 旧任务必须停止。"""
+        if self.store.get_session(active.session_id) is None:
             return True
-        rows = self.store.get_authorization_rows(session_id)
-        for scope, revision in snapshot.items():
+        with self._auth_lock:
+            version = self._context_versions.get(active.session_id, 0)
+        if version != active.context_version:
+            return True
+        rows = self.store.get_authorization_rows(active.session_id)
+        for scope, revision in active.auth_snapshot.items():
             row = rows.get(scope)
             if row is None or row["status"] != "authorized" or int(row["revision"]) != int(revision):
                 return True
@@ -823,7 +892,7 @@ class AssistantService:
                 agent = self._ensure_agent()
                 guard = RunGuard(
                     active.cancel_event,
-                    authorization_changed=lambda: self._authorization_changed(active.session_id, active.auth_snapshot),
+                    authorization_changed=lambda: self._run_context_changed(active),
                 )
                 messages = [*active.history, {"role": "user", "content": active.prompt}]
                 invoke_config = {
@@ -858,6 +927,7 @@ class AssistantService:
                         pass
 
         worker_thread = threading.Thread(target=worker, name=f"assistant-{active.request_id[:8]}", daemon=True)
+        active.worker_thread = worker_thread
         worker_thread.start()
 
         async def append_text_block(text: str) -> None:
@@ -877,10 +947,16 @@ class AssistantService:
                     if active.cancel_async.is_set() or active.cancel_event.is_set():
                         stop_reason = "cancelled"
                         break
+                    if self._run_context_changed(active):
+                        stop_reason = "authorization_changed"
+                        break
                     continue
                 if kind == "raw":
                     if self.store.get_session(active.session_id) is None:
                         stop_reason = "cancelled"
+                        break
+                    if self._run_context_changed(active):
+                        stop_reason = "authorization_changed"
                         break
                     mode, data = payload
                     if mode == "messages":
@@ -983,6 +1059,10 @@ class AssistantService:
                 if active.cancel_async.is_set() or active.cancel_event.is_set():
                     stop_reason = "cancelled"
                     break
+        except asyncio.CancelledError:
+            # 服务关闭会取消 asyncio task（例如正等 SSE 原始事件）。仍要落终态、释放订阅者，
+            # 然后等工作线程自然走到下一个守卫点；绝不能留下“运行中”的请求。
+            stop_reason = "cancelled"
         except Exception as exc:
             failure = exc
 
@@ -1069,15 +1149,19 @@ class AssistantService:
         active.completed = True
         if self._active_by_request.get(active.request_id) is active:
             self._active_by_request.pop(active.request_id, None)
-        if self._active_by_session.get(active.session_id) is active:
-            self._active_by_session.pop(active.session_id, None)
         for queue in list(active.subscribers):
             queue.put_nowait(None)
+        # 终态可重放后立刻关闭 SSE，但会话仍保持 busy 直到工作线程真正退出。
+        # 否则旧模型调用/工具还在跑时新请求就能启动，两者会共用同一份上下文与授权。
         if worker_thread.is_alive():
             try:
-                await asyncio.to_thread(worker_thread.join, 0.2)
+                await asyncio.to_thread(worker_thread.join)
+            except asyncio.CancelledError:
+                log.warning("assistant worker join cancelled request=%s", active.request_id)
             except Exception:
-                pass
+                log.warning("assistant worker join failed request=%s", active.request_id)
+        if self._active_by_session.get(active.session_id) is active:
+            self._active_by_session.pop(active.session_id, None)
 
     # ---- 审批工作流（显式用户操作，不是 Agent 工具） ---------------------
 
@@ -1092,6 +1176,33 @@ class AssistantService:
         run = view.run
         application = self.services.applications.get(task.application_id)
         material = self.services.materials.get(task.material_id)
+        receipt = run.receipt
+        receipt_valid = bool(receipt is not None and receipt.channel == "simulated")
+        if receipt_valid:
+            execution_status = "executed"
+        elif receipt is not None:
+            execution_status = "unknown"
+        elif (
+            record.decision is ApprovalDecision.REJECTED
+            or getattr(run.outcome, "value", None) == "rejected"
+        ):
+            execution_status = "rejected"
+        elif run.interrupted and not run.checkpoint_error:
+            execution_status = "resumable"
+        elif run.awaiting_approval:
+            execution_status = (
+                "approved_not_executed"
+                if record.decision is ApprovalDecision.APPROVED
+                else "awaiting_decision"
+            )
+        elif getattr(run.outcome, "value", None) == "invalid":
+            execution_status = "invalid"
+        elif record.decision is ApprovalDecision.APPROVED:
+            execution_status = "approved_not_executed"
+        elif getattr(run.outcome, "value", None) == "unknown" or run.checkpoint_error:
+            execution_status = "unknown"
+        else:
+            execution_status = "unknown"
         return {
             "taskId": task.task_id,
             "applicationId": task.application_id,
@@ -1116,21 +1227,26 @@ class AssistantService:
             "company": application.job.company if application else "",
             "location": "、".join(application.job.cities) if application and application.job.cities else "",
             "materialType": material.material_type.value if material else None,
+            "executionStatus": execution_status,
+            "receiptValid": receipt_valid,
         }
 
     def _apply_approval_view(self, block: dict, view) -> dict:
         dto = self._approval_view_dict(view)
         decision = dto["decision"]
         outcome = dto["outcome"]
+        # status 只表达“人工决定”：pending / approved / rejected。是否真的执行以
+        # executionStatus 和 receiptValid 为准：仅存在真实后端回执才算模拟投递已执行。
         if decision == "rejected" or outcome == "rejected":
             status = "rejected"
-        elif decision == "approved" or outcome == "executed":
+        elif dto["receiptValid"] or decision == "approved" or outcome == "executed":
             status = "approved"
         else:
             status = "pending"
         stage = "awaiting_approval" if dto["awaitingApproval"] else ("resumable" if dto["canResume"] else (outcome or dto["stage"]))
+        execution_status = dto["executionStatus"]
         result_note = None
-        if dto["receipt"]:
+        if dto["receiptValid"] and dto["receipt"]:
             result_note = dto["receipt"].get("message") or "已记录本地模拟投递回执。"
         elif status == "rejected":
             result_note = "已拒绝本次模拟投递，未执行任何提交。"
@@ -1142,6 +1258,8 @@ class AssistantService:
             result_note = dto["checkpointError"]
         elif dto["staleReason"]:
             result_note = dto["staleReason"]
+        elif execution_status in ("approved_not_executed", "resumable"):
+            result_note = "审批已批准，但业务提交尚未完成；这不代表模拟投递成功。"
         material_type = dto.get("materialType") or "已确认材料"
         updated = dict(block)
         updated.update(
@@ -1152,6 +1270,8 @@ class AssistantService:
                 "materialVersion": f"v{dto['materialVersion']} · {material_type}",
                 "status": status,
                 "taskStage": stage,
+                "executionStatus": execution_status,
+                "receiptValid": dto["receiptValid"],
                 "canResume": dto["canResume"],
                 "staleReason": dto["staleReason"],
                 "checkpointError": dto["checkpointError"],
@@ -1171,7 +1291,7 @@ class AssistantService:
             updated["resultNote"] = result_note
         else:
             updated.pop("resultNote", None)
-        receipt = dto.get("receipt")
+        receipt = dto.get("receipt") if dto.get("receiptValid") else None
         if receipt:
             updated["receiptChannel"] = receipt.get("channel")
             updated["receiptSubmittedAt"] = receipt.get("submitted_at")
@@ -1181,22 +1301,44 @@ class AssistantService:
                 updated.pop(key, None)
         return updated
 
+    @staticmethod
+    def _approval_block_unverified(block: dict, *, execution_status: str, note: str) -> dict:
+        """审批状态查询失败/任务缺失：不沿用旧卡片里的成功状态与回执字段。"""
+        updated = dict(block)
+        updated["taskStage"] = execution_status
+        updated["executionStatus"] = execution_status
+        updated["receiptValid"] = False
+        updated["canResume"] = False
+        updated["resultNote"] = note
+        for key in ("receiptChannel", "receiptSubmittedAt", "receiptMessage"):
+            updated.pop(key, None)
+        return updated
+
     def _refresh_approval_block(self, block: dict) -> dict:
         if self.services.approvals is None:
-            return block
+            return self._approval_block_unverified(
+                block,
+                execution_status="unavailable",
+                note="审批工作流服务未装配，无法确认当前审批与执行结果。",
+            )
         task_id = str(block.get("approvalKey") or "")
         if not task_id:
             return block
         try:
             view = self.services.approvals.get_task_view(task_id)
         except Exception:
-            return block
+            log.warning("approval view refresh failed task=%s", task_id)
+            return self._approval_block_unverified(
+                block,
+                execution_status="unavailable",
+                note="审批状态读取失败，无法确认当前审批与执行结果，请稍后重试。",
+            )
         if view is None:
-            updated = dict(block)
-            updated["taskStage"] = "missing"
-            updated["canResume"] = False
-            updated["resultNote"] = "审批任务不存在或不可用。"
-            return updated
+            return self._approval_block_unverified(
+                block,
+                execution_status="missing",
+                note="审批任务不存在或不可用，之前的卡片状态不再可信。",
+            )
         return self._apply_approval_view(block, view)
 
     def _refresh_approval_blocks(self, messages: list[dict]) -> list[dict]:
@@ -1269,62 +1411,61 @@ class AssistantService:
     def create_approval(self, session_id: str, application_id: str, material_id: str) -> dict:
         self._require_session(session_id)
         service = self._approval_service()
-        # 同一会话/材料已有待审批、可恢复或已执行任务时复用，重复点击不新建任务。
-        existing_view = None
-        for view in service.list_task_views(application_id=application_id, limit=100):
-            if view.task.material_id != material_id:
-                continue
-            if view.record.decision is ApprovalDecision.REJECTED:
-                continue
-            if view.run.awaiting_approval or view.run.interrupted or view.run.executed:
-                existing_view = view
-                break
-        created = False
-        if existing_view is None:
-            existing_view = service.create_and_start_task(
+        # 任务由 ApplicationApprovalService 在同一把锁内按材料版本+指纹查重/创建；
+        # 这里再把审批消息写入与任务创建放在同一互斥区，避免并发请求重复写消息。
+        with _APPROVAL_CREATE_LOCK:
+            self._require_session(session_id)
+            existing_view, created = service.create_or_reuse_task(
                 application_id=application_id, material_id=material_id
             )
-            created = True
-        task_id = existing_view.task.task_id
-        existing_message = None
-        for message in self.store.list_messages(session_id):
-            for block in message.get("blocks") or []:
-                if isinstance(block, dict) and block.get("type") == "approval" and block.get("approvalKey") == task_id:
-                    existing_message = message
+            task_id = existing_view.task.task_id
+            existing_message = None
+            for message in self.store.list_messages(session_id):
+                for block in message.get("blocks") or []:
+                    if isinstance(block, dict) and block.get("type") == "approval" and block.get("approvalKey") == task_id:
+                        existing_message = message
+                        break
+                if existing_message:
                     break
-            if existing_message:
-                break
-        if existing_message is None:
-            skeleton = {
-                "id": f"approval-{task_id}",
-                "type": "approval",
-                "approvalKey": task_id,
-                "jobTitle": "",
-                "company": "",
-                "location": "",
-                "materialVersion": "",
-                "status": "pending",
+            if existing_message is None:
+                skeleton = {
+                    "id": f"approval-{task_id}",
+                    "type": "approval",
+                    "approvalKey": task_id,
+                    "jobTitle": "",
+                    "company": "",
+                    "location": "",
+                    "materialVersion": "",
+                    "status": "pending",
+                }
+                block = self._apply_approval_view(skeleton, existing_view)
+                # 确定性消息 ID：即使有多个进程/实例共用同一 SQLite，唯一主键也能阻止重复消息。
+                message_id = f"approval-msg-{session_id}-{task_id}"
+                try:
+                    existing_message = self.store.add_message(
+                        session_id,
+                        message_id=message_id,
+                        role="assistant",
+                        blocks=[
+                            {
+                                "id": f"approval-text-{task_id}",
+                                "type": "text",
+                                "content": "已创建本地模拟投递审批任务，请核对岗位、材料版本后作出决定。此操作不会向企业发送真实简历或邮件。",
+                            },
+                            block,
+                        ],
+                        status="complete",
+                    )
+                except sqlite3.IntegrityError:
+                    existing_message = self.store.get_message(message_id)
+                    if existing_message is None:
+                        raise
+            return {
+                "created": created,
+                "message": existing_message,
+                "approval": self._approval_view_dict(existing_view),
+                "session": self.get_session(session_id),
             }
-            block = self._apply_approval_view(skeleton, existing_view)
-            existing_message = self.store.add_message(
-                session_id,
-                role="assistant",
-                blocks=[
-                    {
-                        "id": f"approval-text-{task_id}",
-                        "type": "text",
-                        "content": "已创建本地模拟投递审批任务，请核对岗位、材料版本后作出决定。此操作不会向企业发送真实简历或邮件。",
-                    },
-                    block,
-                ],
-                status="complete",
-            )
-        return {
-            "created": created,
-            "message": existing_message,
-            "approval": self._approval_view_dict(existing_view),
-            "session": self.get_session(session_id),
-        }
 
     def decide_approval(self, task_id: str, decision: str) -> dict:
         self._ensure_ready()
@@ -1340,11 +1481,77 @@ class AssistantService:
         service.resume_task(task_id)
         return self.get_approval(task_id)
 
-    async def shutdown(self) -> None:
-        for active in list(self._active_by_request.values()):
+    def _finalize_abandoned_run(self, active: ActiveRun, error_message: str) -> None:
+        """兜底：asyncio task 没能完成收束时，把业务可见状态改为失败并写终态事件。"""
+        try:
+            message = self.store.get_message(active.assistant_message_id)
+            if message is None:
+                active.completed = True
+                return
+            if message["status"] == "generating":
+                self.store.update_message(
+                    active.assistant_message_id, status="failed", error_message=error_message
+                )
+            request = self.store.get_request(active.request_id)
+            if request is not None and request["status"] == "running":
+                self.store.update_request_status(
+                    active.request_id,
+                    status="failed",
+                    error_code="server_shutdown",
+                    error_message=error_message,
+                )
+                self.store.append_request_event(
+                    active.request_id,
+                    "message.failed",
+                    {
+                        "session_id": active.session_id,
+                        "request_id": active.request_id,
+                        "message_id": active.assistant_message_id,
+                        "message": self.store.get_message(active.assistant_message_id),
+                        "error": {"code": "server_shutdown", "message": error_message},
+                        "pendingTurn": None,
+                    },
+                )
+            active.completed = True
+        except Exception:
+            log.warning("assistant shutdown finalize failed request=%s", active.request_id)
+
+    async def shutdown(self, *, grace_seconds: float = 5.0) -> None:
+        """停止所有运行：发协作式中止标记，等待任务收束，超时再取消 asyncio task。
+
+        工作线程是 daemon；服务关闭时不谎称已经强制结束同步模型/工具调用，
+        但消息与请求必须收束到终态，不能让 SSE/重放在“运行中”永久停留。
+        """
+        active_map = {
+            id(active): active
+            for active in [*self._active_by_request.values(), *self._active_by_session.values()]
+        }
+        actives = list(active_map.values())
+        for active in actives:
             self._signal_cancel(active)
-        if self._active_by_request:
-            await asyncio.sleep(0.05)
+        tasks = [
+            active.task for active in actives if active.task is not None and not active.task.done()
+        ]
+        if tasks:
+            _done, pending = await asyncio.wait(tasks, timeout=grace_seconds)
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.wait(pending, timeout=2.0)
+        for active in actives:
+            if not active.completed:
+                self._finalize_abandoned_run(
+                    active, "服务正在关闭，未完成的本轮请求已中止；请重试。"
+                )
+            for queue in list(active.subscribers):
+                try:
+                    queue.put_nowait(None)
+                except Exception:
+                    pass
+            if self._active_by_request.get(active.request_id) is active:
+                self._active_by_request.pop(active.request_id, None)
+            if self._active_by_session.get(active.session_id) is active:
+                self._active_by_session.pop(active.session_id, None)
 
 
 __all__ = ["AssistantService", "ActiveRun"]

@@ -17,6 +17,7 @@ from career.api.assistant_schemas import (
 )
 from career.api.deps import get_assistant_service
 from career.api.errors import ERROR_RESPONSES
+from career.api.trusted_inputs import require_trusted_host
 
 router = APIRouter(
     prefix="/api/assistant",
@@ -82,7 +83,11 @@ def update_authorization(
     return service.update_authorization(session_id, scope, payload.decision)
 
 
-@router.put("/sessions/{session_id}/trusted-resume", summary="宿主写入当前会话的已确认简历快照（不是授权布尔值）")
+@router.put(
+    "/sessions/{session_id}/trusted-resume",
+    summary="宿主注入当前会话的已确认简历快照（需宿主令牌；服务端不重新验证来源真实性）",
+    dependencies=[Depends(require_trusted_host)],
+)
 def set_trusted_resume(
     session_id: str,
     payload: TrustedResumeRequest,
@@ -91,7 +96,11 @@ def set_trusted_resume(
     return service.set_trusted_resume(session_id, payload.resume)
 
 
-@router.post("/sessions/{session_id}/trusted-jobs", summary="宿主同步当前会话可信岗位快照")
+@router.post(
+    "/sessions/{session_id}/trusted-jobs",
+    summary="宿主同步当前会话岗位快照（需宿主令牌；服务端不重新验证来源真实性）",
+    dependencies=[Depends(require_trusted_host)],
+)
 def set_trusted_jobs(
     session_id: str,
     payload: TrustedJobsRequest,

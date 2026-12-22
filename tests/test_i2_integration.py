@@ -34,6 +34,7 @@ from career.workflows.state import ApprovalDecision
 from config import Settings
 from tests.test_db_mysql import (
     FakeMaterialModel,
+    _feedback_schema_statements,
     _schema_statements,
     make_job,
     make_resume,
@@ -272,6 +273,9 @@ class I2MySQLIntegrationTests(TestCase):
         self.approval_checkpoint_path = Path(folder.name) / "approval-checkpoint.db"
         with self.database.transaction() as cursor:
             for table in (
+                # application_feedback 有外键指向 applications，必须先删子表；
+                # 否则单独运行本测试类（此前跑过 test_db_mysql）会因 DROP applications 失败。
+                "application_feedback",
                 "application_approval_receipts",
                 "application_approval_tasks",
                 "application_status_events",
@@ -283,6 +287,10 @@ class I2MySQLIntegrationTests(TestCase):
             for statement in self.schema:
                 cursor.execute(statement)
             for statement in _approval_schema_statements():
+                cursor.execute(statement)
+            # 页面会读取 application_feedback（有外键指向 applications）；
+            # 必须按 feedback_schema.sql 在同一夹具中重建，不能依赖其他测试遗留表。
+            for statement in _feedback_schema_statements():
                 cursor.execute(statement)
 
     def tearDown(self) -> None:

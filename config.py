@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     careerflow_mysql_database: str = "careerflow"
     # 助手会话/消息/实时授权 SQLite 路径；留空使用项目 .runtime/assistant.db。
     careerflow_assistant_db: str = ""
+    # 可信宿主令牌：仅受信任的本地宿主进程用它调用 /trusted-resume、/trusted-jobs。
+    # 留空时两个接口一律拒绝（403），普通浏览器请求不能注入已确认简历或岗位快照。
+    careerflow_host_token: SecretStr = SecretStr("")
 
     @property
     def vectors_enabled(self) -> bool:

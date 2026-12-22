@@ -40,6 +40,23 @@ function findMessage(conversation: AssistantConversation, id: string): ChatMessa
   return conversation.messages.find((message) => message.id === id)
 }
 
+/** 审批状态读取失败：旧卡片不能继续表现为可信的当前审批/执行结果。 */
+function markApprovalStateUnavailable(conversation: AssistantConversation): void {
+  for (const message of conversation.messages) {
+    for (const block of message.blocks) {
+      if (block.type !== 'approval') continue
+      block.taskStage = 'unavailable'
+      block.executionStatus = 'unavailable'
+      block.receiptValid = false
+      block.canResume = false
+      block.resultNote = '审批状态刷新失败，无法确认当前审批与执行结果，请稍后重试。'
+      delete block.receiptChannel
+      delete block.receiptSubmittedAt
+      delete block.receiptMessage
+    }
+  }
+}
+
 function replaceConversation(conversation: AssistantConversation, prepend = false) {
   const index = state.conversations.findIndex((item) => item.id === conversation.id)
   if (index >= 0) {
@@ -149,6 +166,7 @@ async function initialize(): Promise<void> {
     }
   } catch (error) {
     loadError.value = errorText(error)
+    for (const conversation of state.conversations) markApprovalStateUnavailable(conversation)
   } finally {
     isInitializing.value = false
   }
@@ -159,6 +177,8 @@ async function refreshSession(sessionId: string, options: { silent?: boolean } =
     const session = await assistantApi.getSession(sessionId)
     replaceConversation(session)
   } catch (error) {
+    const conversation = findConversation(sessionId)
+    if (conversation) markApprovalStateUnavailable(conversation)
     if (!options.silent) actionError.value = errorText(error)
   }
 }

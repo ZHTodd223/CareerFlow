@@ -7,12 +7,41 @@ A4 宿主创建 API 应用时，可把当前 Agent/会话所用的同一个 Tool
 """
 from __future__ import annotations
 
+import hmac
 from dataclasses import dataclass
 from typing import Protocol
+
+from fastapi import Request
 
 from career.agent_tools.session_state import DEFAULT_SESSION_STORE, ToolSessionStore
 from career.jobs.models import Job
 from career.schemas import ConfirmedResume
+
+# 宿主令牌头：只有持有 CAREERFLOW_HOST_TOKEN 的本机宿主进程才能写入会话上下文快照。
+# 这不是多用户登录系统，仅用于区分“宿主注入”与普通浏览器请求；服务端不据 Pydantic
+# 通过就宣称请求对象经过业务真实性验证，仍以宿主对它提供的快照负责为前提。
+HOST_TOKEN_HEADER = "X-CareerFlow-Host-Token"
+
+
+class TrustedHostRequiredError(Exception):
+    """调用方没有可信宿主令牌，拒绝写入助手会话的上下文快照。"""
+
+
+def require_trusted_host(request: Request) -> None:
+    """校验当前请求是否来自配置了宿主令牌的本机宿主进程。
+
+    ``CAREERFLOW_HOST_TOKEN`` 未配置时接口整体禁用，避免任何普通客户端
+    （包括浏览器经 Vite 代理）任意提交 ConfirmedResume / Job 冒充已确认的业务事实。
+    """
+
+    expected = str(getattr(request.app.state, "trusted_host_token", "") or "")
+    provided = request.headers.get(HOST_TOKEN_HEADER, "")
+    if not expected:
+        raise TrustedHostRequiredError(
+            "可信宿主接口未启用：请仅在受信任宿主进程中配置 CAREERFLOW_HOST_TOKEN。"
+        )
+    if not provided or not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
+        raise TrustedHostRequiredError("只有持有宿主令牌的本地宿主进程可以写入会话上下文快照。")
 
 
 @dataclass(frozen=True)
@@ -47,7 +76,10 @@ class ToolSessionMaterialContextProvider:
 
 
 __all__ = [
+    "HOST_TOKEN_HEADER",
     "ToolSessionMaterialContextProvider",
+    "TrustedHostRequiredError",
     "TrustedMaterialContext",
     "TrustedMaterialContextProvider",
+    "require_trusted_host",
 ]

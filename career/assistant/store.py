@@ -125,7 +125,11 @@ class AssistantStore:
                         error_code TEXT,
                         error_message TEXT,
                         created_at TEXT NOT NULL,
-                        completed_at TEXT
+                        completed_at TEXT,
+                        request_kind TEXT NOT NULL DEFAULT 'message',
+                        retry_message_id TEXT,
+                        continuation_scope TEXT,
+                        auth_snapshot_json TEXT
                     );
                     CREATE INDEX IF NOT EXISTS idx_assistant_requests_session
                         ON assistant_requests(session_id);
@@ -157,7 +161,22 @@ class AssistantStore:
                     );
                     """
                 )
+                self._ensure_request_columns(connection)
             self._initialized = True
+
+    @staticmethod
+    def _ensure_request_columns(connection: sqlite3.Connection) -> None:
+        """给既有助手 SQLite 库补列：请求类型、重试目标、继续授权范围与授权快照。"""
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(assistant_requests)")}
+        additions = (
+            ("request_kind", "TEXT NOT NULL DEFAULT 'message'"),
+            ("retry_message_id", "TEXT"),
+            ("continuation_scope", "TEXT"),
+            ("auth_snapshot_json", "TEXT"),
+        )
+        for name, ddl in additions:
+            if name not in columns:
+                connection.execute(f"ALTER TABLE assistant_requests ADD COLUMN {name} {ddl}")
 
     # ---- 会话 ----------------------------------------------------------
 
@@ -326,8 +345,42 @@ class AssistantStore:
                 )
         return True
 
-    def history_for_model(self, session_id: str, limit: int) -> list[dict]:
-        """把已完成问答还原为模型消息；失败/取消的半轮不进入历史。"""
+    def _history_turn_allowed(self, assistant_message_id: str, authorized: dict[str, int]) -> bool:
+        """判断一条历史回答是否仍可用于再次发给模型。
+
+        历史展示与发送给模型是两件事：只有生成该回答时所用授权快照的每个 revision
+        至今仍然有效，才把它继续作为模型上下文。撤销、简历版本替换或重启清空授权后
+        旧回答仍展示在界面，但不会再被发送给模型。
+        """
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT auth_snapshot_json FROM assistant_requests "
+                "WHERE assistant_message_id = ? AND status = 'completed' "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (assistant_message_id,),
+            ).fetchone()
+        if row is None or row["auth_snapshot_json"] is None:
+            # 旧库遗留记录没有授权快照，无法证明仍可外发；保守地不再作为模型上下文。
+            return False
+        try:
+            snapshot = json.loads(row["auth_snapshot_json"])
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(snapshot, dict):
+            return False
+        for scope, revision in snapshot.items():
+            if authorized.get(scope) != revision:
+                return False
+        return True
+
+    def history_for_model(
+        self, session_id: str, limit: int, *, authorized: dict[str, int] | None = None
+    ) -> list[dict]:
+        """把已完成问答还原为模型消息；失败/取消的半轮不进入历史。
+
+        ``authorized`` 为当前仍有效授权 scope → revision；传入时只保留其授权快照
+        仍完全有效的回答。为 None 时不按授权过滤（仅用于历史展示测试等不发送模型场景）。
+        """
         turns: list[tuple[str, str]] = []
         pending_question: str | None = None
         pending_answer: str | None = None
@@ -341,7 +394,9 @@ class AssistantStore:
                 text = _text_from_blocks(message["blocks"])
                 if pending_question is not None and text:
                     # 同一用户提示后可能有拒绝回答 + 授权后续答；只保留最后完整答复。
-                    pending_answer = text
+                    # 无当前有效授权支撑的旧回答只展示，不再进入模型上下文。
+                    if authorized is None or self._history_turn_allowed(message["id"], authorized):
+                        pending_answer = text
         if pending_question is not None and pending_answer is not None:
             turns.append((pending_question, pending_answer))
         recent = turns[-max(0, limit):] if limit > 0 else []
@@ -362,14 +417,23 @@ class AssistantStore:
         user_message_id: str | None,
         prompt_hash: str,
         created_at: str | None = None,
+        request_kind: str = "message",
+        retry_message_id: str | None = None,
+        continuation_scope: str | None = None,
+        auth_snapshot: dict[str, int] | None = None,
     ) -> dict:
         now = created_at or utc_now()
         with self._connection() as connection:
             connection.execute(
                 "INSERT INTO assistant_requests "
-                "(request_id, session_id, user_message_id, assistant_message_id, prompt_hash, status, created_at) "
-                "VALUES (?, ?, ?, ?, ?, 'running', ?)",
-                (request_id, session_id, user_message_id, assistant_message_id, prompt_hash, now),
+                "(request_id, session_id, user_message_id, assistant_message_id, prompt_hash, status, created_at, "
+                "request_kind, retry_message_id, continuation_scope, auth_snapshot_json) "
+                "VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?)",
+                (
+                    request_id, session_id, user_message_id, assistant_message_id, prompt_hash, now,
+                    request_kind, retry_message_id, continuation_scope,
+                    json.dumps(auth_snapshot or {}, ensure_ascii=False, separators=(",", ":")),
+                ),
             )
         return self.get_request(request_id) or {}
 
