@@ -21,7 +21,7 @@ uv run streamlit run app.py --server.address 127.0.0.1
 
 命令行空行退出。同一会话 ID 可恢复历史。两个入口共享 local 用户，避免同时写同一会话。仅供本机学习，无鉴权。若要指定临时目录，请先将 TEMP、TMP 和 uv 缓存指向允许写入的工作盘。
 
-## OfferPilot 前端（P6-C1 / P6-C2B / P6-C3）
+## OfferPilot 前端（P6-C1 / P6-C2B / P6-C3 / P6-C4 / P6-C5）
 
 独立前端工程位于 [`frontend/`](frontend/README.md)，包含公共导航布局、Mock 版求职工作台首页、已接入真实 Agent 的 AI 助手页和已接入真实 PDF/确认记录的「我的简历」页（各页面的 Mock 演示模式仍可显式启用）。
 
@@ -79,6 +79,18 @@ npm run dev:mock     # 合成演示模式（不调用 /api，不调用外部模�
 - **真实/ Mock 隔离**：默认不设变量为 real；`npm run dev:mock` / `.env.mock` 同时设置 `VITE_RESUME_MODE=mock`，页面显著标注“演示模式”，只用合成数据并保存在当前页面内存，不调用外部模型或真实接口。真实模式接口失败只显示真实错误，不回退 Mock。
 - **AI 助手可信简历联动**：确认成功后由 `ResumeWorkspaceService` 的后端内部监听调用 `AssistantService.sync_confirmed_resume()`，从服务端唯一生效记录同步到各助手会话的 `ToolSessionStore`；新建会话可获得当前已确认简历，但不会自动获得 `resume`/`material_generation` 授权。已有会话在读取/授权/运行边界按服务端记录校验。新版本确认会撤销旧的 `resume` 与 `material_generation` 授权（其他独立 scope 保留），并通过 `context_version` + `RunGuard` 在下一个模型/工具边界停止依赖旧简历的在途运行（`authorization_changed`）；历史消息不删除、不改写。重启后恢复可信简历上下文，但所有实时授权默认清空。材料生成的可信来源也优先读取服务端已确认记录。
 - **自动化**：离线全量 `Ran 947 tests ... OK (skipped=26)`（26 项为真实模型/MySQL 等门控项默认跳过）；另在隔离 `*_test` MySQL 库运行四组相关套件 28 项全部通过；单独运行一个真实模型合成简历提取用例通过，并已在浏览器真实走通上传→授权提取→编辑→确认→版本记录；`npm run typecheck`、`npm run build`、`npm run build:mock` 均通过；已检查真实及 Mock 构建产物不包含宿主令牌。页面截图与浏览器检查见 `docs/evidence/p6c3/`。
+
+## 投递管理（P6-C5）
+
+新增 `/applications` 真实页面，复用原有投递、岗位可信登记、材料、反馈、日程与人工审批服务，不建立独立前端投递库。页面包含四张真实统计卡、可搜索/筛选/排序的投递列表、带真实阶段计数的 SVG 求职进程曲线，以及共用的右侧详情抽屉。
+
+- **后端入口**：`GET /api/applications/workspace` 返回真实统计与筛选列表；`GET /api/applications/{id}/detail` 聚合状态历史、材料草稿/确认快照、审批、反馈、招聘事件与下一步行动；`POST /api/applications/from-trusted-job` 只接受服务端可信岗位引用（`job_identity` + `snapshot_hash`），由服务端校验快照/重复并绑定当前已确认简历时间；`POST /api/applications/{id}/assistant-handoff` 仅绑定可信岗位上下文；`GET /api/jobs/trusted` 只读列出已有可信岗位供向导选择。原有 `PATCH /api/applications/{id}/status` 与 `/api/approvals/*` 的边界保持不变。
+- **状态与流程**：状态机未改。五个视觉节点按真实状态映射为待投递/已投递/笔试/面试/Offer；现有后端没有独立笔试状态，因此笔试节点恒为 0 并明确说明，绝不虚增。`rejected`、`cancelled` 独立保留在“结束记录”与状态筛选中。`draft → submitted` 只能由显式人工审批 + 有效 `channel=simulated` 回执完成；普通状态推进只显示后端允许的转换。
+- **下一步行动**：只聚合已关联日程、有效审批任务与按公司+岗位精确匹配的招聘事件；没有依据时显示“暂无已关联的下一步安排”。只读数据源失败会显示 warning，主业务数据读取失败（如 MySQL 不可用）映射为真实 503 错误，不回退到内存或 Mock。
+- **创建向导**：居中三步弹窗，从我的收藏或服务端可信岗位选择；手动添加复用岗位探索的 JD 草稿→人工核验/显式授权→确认导入流程，不自动调用模型。创建时只提交可信引用和备注，服务端再次校验重复与快照；创建成功刷新统计、列表与求职进程。材料必须在投递创建后由 AI 助手生成并人工确认，不在向导中伪造关联。
+- **真实/Mock**：新增 `VITE_APPLICATIONS_MODE=real|mock`（未设置继承助手模式），`.env.mock` 显式启用 Mock。真实模式失败只显示错误并可重试；Mock 仅使用标注清楚的合成数据，覆盖筛选、排序、求职曲线、详情、审批演示与三步向导，不请求 `/api` 或外部服务。
+- **验证入口**：`tests/test_application_management.py` 覆盖可信创建/重复校验、统计筛选排序、详情聚合、下一步行动、审批回执/拒绝/幂等、助手交接与失败展示；`tests/test_application_management_mysql.py` 覆盖隔离 `*_test` MySQL 下的创建、审批回执和重启一致性。前端检查见 [前端说明](frontend/README.md)。
+- **验收截图**：关键真实/Mock 页面与 1920/1440/1280/390 视口截图见 [P6-C5 浏览器验收截图](docs/evidence/p6c5/README.md)。
 
 ## 合成演示环境（P6-A）
 

@@ -52,6 +52,14 @@ def list_favorite_jobs(
     return service.list_favorites(limit=limit)
 
 
+@router.get("/trusted", response_model=list[JobExplorationItem], summary="查询服务端已登记的可信岗位")
+def list_trusted_jobs(
+    limit: int = Query(default=100, ge=1, le=500),
+    service=Depends(get_job_exploration_service),
+):
+    return service.list_trusted(limit=limit)
+
+
 @router.post("/match/batch", response_model=MatchBatchResponse, summary="用户确认后对可信岗位做确定性规则匹配")
 def match_jobs_batch(
     payload: JobExplorationMatchRequest,

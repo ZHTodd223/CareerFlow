@@ -1,0 +1,638 @@
+"""P6-C5 投递管理：可信创建、聚合读取、详情时间线、审批回执与助手交接回归。"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from career.api.app import create_app
+from career.application_workspace import ApplicationManagementService
+from career.business_services import build_business_services
+from career.db.errors import RepositoryUnavailableError
+from career.db.models import ApplicationStatus
+from career.feedback.models import FeedbackSource
+from career.jobs.exploration_service import JobExplorationService, TrustedJobRegistry
+from career.jobs.models import Job, RecruitType
+from career.mail.event_repository import MemoryMailEventRepository
+from career.mail.events import JobMailEvent, MailEventStatus, MailEventType
+from career.mail.models import MailboxKey, MailMessage
+from career.materials.models import (
+    GeneratedMaterialBlock,
+    MaterialGenerationOutput,
+    MaterialType,
+)
+from career.materials.service import MaterialService
+from career.schedule.models import ScheduleItem, ScheduleKind, TimeRange
+from career.schemas import ConfirmedResume, EvidenceFact, JobPreferences, ResumeProfile
+
+
+class FakeMaterialModel:
+    def with_structured_output(self, schema):
+        return self
+
+    def invoke(self, messages):
+        return MaterialGenerationOutput(
+            blocks=[GeneratedMaterialBlock(text="您好！感谢您阅读这份合成材料。")]
+        )
+
+
+def make_resume(*, name: str = "林知夏", confirmed_at: datetime) -> ConfirmedResume:
+    return ConfirmedResume(
+        profile=ResumeProfile(
+            name=EvidenceFact(value=name, evidence=f"姓名：{name}"),
+        ),
+        preferences=JobPreferences(target_cities=["杭州"]),
+        confirmed_at=confirmed_at,
+    )
+
+
+def make_job(source_job_id: str, *, title: str, company: str) -> Job:
+    return Job(
+        source="job_radar",
+        source_job_id=source_job_id,
+        title=title,
+        company=company,
+        cities=["杭州"],
+        recruit_types=[RecruitType.INTERN],
+        description="合成岗位，仅用于投递管理测试，不指向真实招聘信息。",
+        requirements="合成要求，不访问外部模型或招聘平台。",
+        source_url=f"https://example.invalid/jobs/{source_job_id}",
+    )
+
+
+def iso_z(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+class BrokenMailEvents:
+    def list_events(self, *args, **kwargs):
+        raise RuntimeError("合成招聘事件库不可用")
+
+
+class ApplicationManagementApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.now = datetime.now(timezone.utc).replace(microsecond=0)
+        self.current_time = self.now - timedelta(days=10)
+        self.current_resume = make_resume(confirmed_at=self.now - timedelta(days=5))
+        self.mail_events = MemoryMailEventRepository()
+        self.services = build_business_services(
+            storage_backend="memory",
+            material_service=MaterialService(model=FakeMaterialModel()),
+            approval_checkpoint_path=Path(self.tmp.name) / "approval-checkpoint.db",
+        )
+        self.services.applications._clock = lambda: self.current_time
+        self.app = create_app(
+            services=self.services,
+            storage_backend="memory",
+            assistant_store_path=str(Path(self.tmp.name) / "assistant.db"),
+            mail_event_repository=self.mail_events,
+        )
+        self.registry = TrustedJobRegistry(Path(self.tmp.name) / "trusted.json")
+        self.job_exploration = JobExplorationService(
+            favorite_service=self.services.favorites,
+            assistant_service=self.app.state.assistant_service,
+            confirmed_resume_provider=lambda: self.current_resume,
+            registry=self.registry,
+        )
+        self.app.state.job_exploration_service = self.job_exploration
+        self.management = ApplicationManagementService(
+            applications=self.services.applications,
+            materials=self.services.materials,
+            feedbacks=self.services.feedbacks,
+            assistant_service=self.app.state.assistant_service,
+            job_exploration_service=self.job_exploration,
+            resume_provider=lambda: self.current_resume,
+            schedule_service=self.app.state.schedule_service,
+            mail_events=self.mail_events,
+            clock=lambda: self.now,
+        )
+        self.app.state.application_management_service = self.management
+        self.client = TestClient(self.app)
+
+    def tearDown(self) -> None:
+        self.client.close()
+        self.tmp.cleanup()
+
+    def register(self, *jobs: Job):
+        return self.registry.record_jobs(
+            list(jobs),
+            origin="search",
+            source_label="Job Radar",
+            snapshot_kind="historical_snapshot",
+        )
+
+    def create_from_ref(self, item, *, note: str = "合成备注"):
+        return self.client.post(
+            "/api/applications/from-trusted-job",
+            json={
+                "job_identity": item.job.identity,
+                "snapshot_hash": item.snapshot_hash,
+                "note": note,
+            },
+        )
+
+    def create_application(self, job: Job, *, note: str = "合成备注") -> dict:
+        item = self.register(job)[0]
+        response = self.create_from_ref(item, note=note)
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()
+
+    def add_confirmed_material(self, application_id: str, job: Job):
+        generated = self.services.materials.generate(
+            application_id,
+            self.current_resume,
+            job,
+            MaterialType.COVER_LETTER,
+            consented=True,
+        )
+        return self.services.materials.confirm(
+            generated.material_id, acknowledged=True
+        )
+
+    def new_session(self, title: str = "投递分析") -> str:
+        response = self.client.post("/api/assistant/sessions", json={"title": title})
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()["id"]
+
+    def add_mail_event(
+        self,
+        *,
+        job: Job,
+        event_type: MailEventType = MailEventType.INTERVIEW,
+        event_time: datetime | None = None,
+        deadline: datetime | None = None,
+    ) -> JobMailEvent:
+        mailbox = MailboxKey(account_id="synthetic-account", mailbox="INBOX")
+        message = MailMessage(
+            mailbox=mailbox,
+            message_id=f"synthetic-{job.source_job_id}-{event_type.value}",
+            uid=1,
+            uid_validity=1,
+            subject="合成招聘事件测试邮件",
+            received_at=self.now,
+            body_text="合成招聘事件测试正文。",
+        )
+        event = JobMailEvent(
+            event_id=f"event-{job.source_job_id}-{event_type.value}",
+            mailbox=mailbox,
+            source_message_id=message.message_id,
+            event_index=0,
+            event_type=event_type,
+            status=MailEventStatus.NEEDS_REVIEW,
+            company=job.company,
+            position=job.title,
+            event_time=event_time,
+            deadline=deadline,
+            location="线上" if event_time is not None else "",
+            warnings=["合成提示：请核对邮件原文"],
+            extracted_at=self.now,
+        )
+        self.mail_events.save_extraction(message, [event])
+        return event
+
+    def test_trusted_creation_listing_stale_reference_and_duplicate_rejection(self):
+        first = make_job("c5-job-1", title="后端开发实习生", company="青禾合成科技")
+        second = make_job("c5-job-2", title="平台开发实习生", company="远山合成网络")
+        items = self.register(first, second)
+        trusted = self.client.get("/api/jobs/trusted", params={"limit": 1})
+        self.assertEqual(trusted.status_code, 200, trusted.text)
+        self.assertEqual(len(trusted.json()), 1)
+        self.assertIn(trusted.json()[0]["job"]["source_job_id"], {"c5-job-1", "c5-job-2"})
+
+        stale = self.client.post(
+            "/api/applications/from-trusted-job",
+            json={"job_identity": first.identity, "snapshot_hash": "0" * 64},
+        )
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(stale.json()["detail"]["code"], "job_snapshot_stale")
+        missing = self.client.post(
+            "/api/applications/from-trusted-job",
+            json={"job_identity": "job_radar:missing", "snapshot_hash": "0" * 64},
+        )
+        self.assertEqual(missing.status_code, 404, missing.text)
+        self.assertEqual(missing.json()["detail"]["code"], "job_reference_not_found")
+        # 浏览器不能提交完整 Job、简历时间或自造状态。
+        for extra in (
+            {"job": first.model_dump(mode="json")},
+            {"resume_confirmed_at": self.now.isoformat()},
+            {"status": "submitted"},
+            {"source": "external"},
+        ):
+            payload = {
+                "job_identity": first.identity,
+                "snapshot_hash": items[0].snapshot_hash,
+                **extra,
+            }
+            self.assertEqual(
+                self.client.post("/api/applications/from-trusted-job", json=payload).status_code,
+                422,
+            )
+
+        created = self.create_from_ref(items[0], note="合成可信创建")
+        self.assertEqual(created.status_code, 201, created.text)
+        body = created.json()
+        self.assertEqual(body["status"], "draft")
+        self.assertEqual(body["source"], "manual")
+        self.assertEqual(body["note"], "合成可信创建")
+        self.assertEqual(body["job"]["title"], first.title)
+        self.assertEqual(body["job"]["company"], first.company)
+        self.assertEqual(body["resume_confirmed_at"], iso_z(self.current_resume.confirmed_at))
+        self.assertNotIn("user_id", body)
+
+        duplicate = self.create_from_ref(items[0])
+        self.assertEqual(duplicate.status_code, 409, duplicate.text)
+        self.assertEqual(duplicate.json()["detail"]["code"], "application_duplicate")
+        self.assertEqual(self.management.workspace().summary.total, 1)
+
+        # 没有已确认简历时只记录空关联，不拿草稿版本冒充当已确认简历。
+        self.current_resume = None
+        no_resume = self.client.post(
+            "/api/applications/from-trusted-job",
+            json={
+                "job_identity": second.identity,
+                "snapshot_hash": items[1].snapshot_hash,
+                "note": "尚未确认简历",
+            },
+        )
+        self.assertEqual(no_resume.status_code, 201, no_resume.text)
+        self.assertIsNone(no_resume.json()["resume_confirmed_at"])
+
+    def test_workspace_counts_filters_sorting_and_no_fabricated_next_action(self):
+        first = make_job("c5-ws-1", title="Java 后端实习生", company="星河合成")
+        second = make_job("c5-ws-2", title="AI 应用实习生", company="远山智能合成")
+        third = make_job("c5-ws-3", title="数据平台实习生", company="青禾合成")
+        first_app = self.create_application(first)
+        self.current_time += timedelta(minutes=1)
+        second_app = self.create_application(second)
+        self.current_time += timedelta(minutes=1)
+        third_app = self.create_application(third)
+
+        self.current_time += timedelta(minutes=1)
+        self.services.applications.transition(first_app["application_id"], ApplicationStatus.CANCELLED, reason="合成取消")
+        self.current_time += timedelta(minutes=1)
+        self.services.applications.transition(second_app["application_id"], ApplicationStatus.SUBMITTED, reason="合成测试前置")
+        self.current_time += timedelta(minutes=1)
+        self.services.applications.transition(second_app["application_id"], ApplicationStatus.INTERVIEWING, reason="合成面试")
+
+        response = self.client.get("/api/applications/workspace")
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["summary"]["total"], 3)
+        self.assertEqual(body["summary"]["counts"]["draft"], 1)
+        self.assertEqual(body["summary"]["counts"]["interviewing"], 1)
+        self.assertEqual(body["summary"]["counts"]["cancelled"], 1)
+        self.assertEqual(body["summary"]["counts"]["offered"], 0)
+        self.assertEqual(body["total_filtered"], 3)
+        self.assertEqual(
+            [item["application"]["application_id"] for item in body["items"]],
+            [second_app["application_id"], first_app["application_id"], third_app["application_id"]],
+        )
+        self.assertTrue(all(item["next_action"] is None for item in body["items"]))
+        self.assertNotIn("user_id", str(body))
+
+        by_keyword = self.client.get(
+            "/api/applications/workspace", params={"keyword": "星河"}
+        ).json()
+        self.assertEqual([item["application"]["application_id"] for item in by_keyword["items"]], [first_app["application_id"]])
+        self.assertEqual(by_keyword["summary"]["total"], 3)
+        self.assertEqual(by_keyword["total_filtered"], 1)
+        by_title = self.client.get(
+            "/api/applications/workspace", params={"keyword": "ai 应用"}
+        ).json()
+        self.assertEqual([item["application"]["application_id"] for item in by_title["items"]], [second_app["application_id"]])
+        by_status = self.client.get(
+            "/api/applications/workspace", params={"status": "draft"}
+        ).json()
+        self.assertEqual([item["application"]["application_id"] for item in by_status["items"]], [third_app["application_id"]])
+        empty = self.client.get(
+            "/api/applications/workspace", params={"keyword": "不存在的公司"}
+        ).json()
+        self.assertEqual(empty["items"], [])
+        self.assertEqual(empty["total_filtered"], 0)
+        self.assertEqual(empty["summary"]["total"], 3)
+
+        created_desc = self.client.get(
+            "/api/applications/workspace", params={"sort": "created_desc"}
+        ).json()
+        self.assertEqual(
+            [item["application"]["application_id"] for item in created_desc["items"]],
+            [third_app["application_id"], second_app["application_id"], first_app["application_id"]],
+        )
+        created_asc = self.client.get(
+            "/api/applications/workspace", params={"sort": "created_asc"}
+        ).json()
+        self.assertEqual(
+            [item["application"]["application_id"] for item in created_asc["items"]],
+            [first_app["application_id"], second_app["application_id"], third_app["application_id"]],
+        )
+        self.assertEqual(
+            self.client.get("/api/applications/workspace", params={"sort": "unknown"}).status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.get("/api/applications/workspace", params={"keyword": "x" * 101}).status_code,
+            422,
+        )
+
+    def test_detail_materials_feedback_events_real_timeline_and_approval_receipt(self):
+        job = make_job("c5-detail-1", title="Java 后端开发实习生", company="云帆合成网络")
+        created = self.create_application(job, note="合成详情备注")
+        application_id = created["application_id"]
+        original_confirmed_at = self.current_resume.confirmed_at
+
+        detail = self.client.get(f"/api/applications/{application_id}/detail")
+        self.assertEqual(detail.status_code, 200, detail.text)
+        body = detail.json()
+        self.assertEqual(body["status_events"], [])
+        self.assertEqual(body["materials"], [])
+        self.assertEqual(body["feedbacks"], [])
+        self.assertEqual(body["approvals"], [])
+        self.assertEqual(body["recruitment_events"], [])
+        self.assertEqual(body["next_actions"], [])
+        self.assertEqual(body["direct_transitions"], ["cancelled"])
+        self.assertTrue(body["requires_approval_to_submit"])
+        self.assertIsNotNone(body["trusted_job"])
+
+        material = self.add_confirmed_material(application_id, job)
+        confirmed_at = material.confirmed.confirmed_at.isoformat()
+        detail_after_material = self.client.get(
+            f"/api/applications/{application_id}/detail"
+        ).json()
+        self.assertEqual(len(detail_after_material["materials"]), 1)
+        self.assertEqual(detail_after_material["materials"][0]["material_id"], material.material_id)
+        self.assertEqual(detail_after_material["materials"][0]["confirmed"]["resume_confirmed_at"], iso_z(original_confirmed_at))
+        self.assertIsNotNone(detail_after_material["materials"][0]["draft"])
+        self.assertEqual(detail_after_material["status_events"], [])
+
+        # 新简历确认不能覆盖历史投递/历史材料绑定的简历时间。
+        self.current_resume = make_resume(
+            name="周予安", confirmed_at=original_confirmed_at + timedelta(days=1)
+        )
+        detail_after_resume = self.client.get(
+            f"/api/applications/{application_id}/detail"
+        ).json()
+        self.assertEqual(detail_after_resume["application"]["resume_confirmed_at"], iso_z(original_confirmed_at))
+        self.assertEqual(
+            detail_after_resume["materials"][0]["confirmed"]["resume_confirmed_at"],
+            iso_z(original_confirmed_at),
+        )
+
+        feedback = self.services.feedbacks.record(
+            application_id,
+            content="招聘方确认收到合成材料，待安排面试。",
+            source=FeedbackSource.RECRUITER,
+            related_status=ApplicationStatus.DRAFT,
+            occurred_at=self.now - timedelta(hours=2),
+        )
+        self.assertIsNotNone(feedback.feedback_id)
+
+        # 关联日程与招聘事件才进入下一步行动；错配公司不进入。
+        future_schedule_start = self.now + timedelta(days=2)
+        schedule_service = self.app.state.schedule_service
+        schedule_service.create(ScheduleItem(
+            item_id="c5-schedule-1",
+            title="合成技术面试",
+            kind=ScheduleKind.INTERVIEW,
+            time_range=TimeRange(
+                start=future_schedule_start,
+                end=future_schedule_start + timedelta(hours=1),
+            ),
+            location="线上会议",
+            linked_application_id=application_id,
+            created_at=self.now,
+            updated_at=self.now,
+        ))
+        interview_at = self.now + timedelta(days=1)
+        self.add_mail_event(job=job, event_type=MailEventType.INTERVIEW, event_time=interview_at)
+        wrong_company = make_job("c5-wrong", title=job.title, company="不匹配合成公司")
+        self.add_mail_event(
+            job=wrong_company,
+            event_type=MailEventType.WRITTEN_TEST,
+            event_time=self.now + timedelta(hours=6),
+        )
+        detail_actions = self.client.get(
+            f"/api/applications/{application_id}/detail"
+        ).json()
+        self.assertEqual([item["kind"] for item in detail_actions["next_actions"]], ["mail_event", "schedule"])
+        self.assertEqual(len(detail_actions["recruitment_events"]), 1)
+        self.assertEqual(detail_actions["recruitment_events"][0]["event_type"], "interview")
+        self.assertEqual(len(detail_actions["feedbacks"]), 1)
+        self.assertEqual(detail_actions["feedbacks"][0]["source"], "recruiter")
+        self.assertNotIn("mailbox", detail_actions["recruitment_events"][0])
+        # 反馈只是反馈，不伪造状态变更。
+        self.assertEqual(detail_actions["status_events"], [])
+
+        session_id = self.new_session()
+        approval_response = self.client.post(
+            f"/api/assistant/sessions/{session_id}/approvals",
+            json={"application_id": application_id, "material_id": material.material_id},
+        )
+        self.assertEqual(approval_response.status_code, 200, approval_response.text)
+        self.assertTrue(approval_response.json()["created"])
+        task_id = approval_response.json()["approval"]["taskId"]
+        reused = self.client.post(
+            f"/api/assistant/sessions/{session_id}/approvals",
+            json={"application_id": application_id, "material_id": material.material_id},
+        )
+        self.assertEqual(reused.status_code, 200, reused.text)
+        self.assertFalse(reused.json()["created"])
+        self.assertEqual(reused.json()["approval"]["taskId"], task_id)
+
+        pending_detail = self.client.get(
+            f"/api/applications/{application_id}/detail"
+        ).json()
+        self.assertEqual(pending_detail["application"]["status"], "draft")
+        self.assertEqual(len(pending_detail["approvals"]), 1)
+        self.assertEqual(pending_detail["approvals"][0]["executionStatus"], "awaiting_decision")
+        self.assertTrue(pending_detail["approvals"][0]["receiptValid"] is False)
+        self.assertIn("approval", [item["kind"] for item in pending_detail["next_actions"]])
+
+        approved = self.client.post(
+            f"/api/approvals/{task_id}/decision", json={"decision": "approved"}
+        )
+        self.assertEqual(approved.status_code, 200, approved.text)
+        approved_body = approved.json()
+        self.assertEqual(approved_body["executionStatus"], "executed")
+        self.assertTrue(approved_body["receiptValid"])
+        self.assertEqual(approved_body["receipt"]["channel"], "simulated")
+        original_submitted_at = approved_body["receipt"]["submitted_at"]
+
+        after_execute = self.client.get(
+            f"/api/applications/{application_id}/detail"
+        ).json()
+        self.assertEqual(after_execute["application"]["status"], "submitted")
+        self.assertEqual(len(after_execute["status_events"]), 1)
+        self.assertEqual(after_execute["status_events"][0]["from_status"], "draft")
+        self.assertEqual(after_execute["status_events"][0]["to_status"], "submitted")
+        self.assertIn(task_id, after_execute["status_events"][0]["reason"])
+        self.assertEqual(after_execute["direct_transitions"], ["interviewing", "rejected", "cancelled"])
+        self.assertFalse(after_execute["requires_approval_to_submit"])
+        self.assertNotIn("approval", [item["kind"] for item in after_execute["next_actions"]])
+        self.assertEqual(after_execute["approvals"][0]["receipt"]["channel"], "simulated")
+        # 审批/状态变化不改写历史材料快照。
+        self.assertEqual(after_execute["materials"][0]["confirmed"]["content"], detail_after_resume["materials"][0]["confirmed"]["content"])
+        self.assertEqual(approved_body["receipt"]["submitted_at"], original_submitted_at)
+
+        duplicate_decision = self.client.post(
+            f"/api/approvals/{task_id}/decision", json={"decision": "rejected"}
+        )
+        self.assertEqual(duplicate_decision.status_code, 200, duplicate_decision.text)
+        self.assertEqual(duplicate_decision.json()["decision"], "approved")
+        self.assertEqual(duplicate_decision.json()["executionStatus"], "executed")
+        self.assertEqual(duplicate_decision.json()["receipt"]["submitted_at"], original_submitted_at)
+        still_once = self.client.get(f"/api/applications/{application_id}/detail").json()
+        self.assertEqual(still_once["application"]["status"], "submitted")
+        self.assertEqual(len(still_once["status_events"]), 1)
+
+        illegal = self.client.patch(
+            f"/api/applications/{application_id}/status", json={"status": "offered"}
+        )
+        self.assertEqual(illegal.status_code, 400, illegal.text)
+        self.assertEqual(illegal.json()["detail"]["code"], "invalid_application_transition")
+        submitted_at = datetime.fromisoformat(
+            after_execute["status_events"][0]["occurred_at"].replace("Z", "+00:00")
+        )
+        self.current_time = submitted_at + timedelta(minutes=1)
+        interview = self.client.patch(
+            f"/api/applications/{application_id}/status",
+            json={"status": "interviewing", "reason": "招聘方确认面试"},
+        )
+        self.assertEqual(interview.status_code, 200, interview.text)
+        self.current_time += timedelta(minutes=1)
+        offered = self.client.patch(
+            f"/api/applications/{application_id}/status",
+            json={"status": "offered", "reason": "收到合成 Offer"},
+        )
+        self.assertEqual(offered.status_code, 200, offered.text)
+        final_detail = self.client.get(f"/api/applications/{application_id}/detail").json()
+        self.assertEqual([event["to_status"] for event in final_detail["status_events"]], ["submitted", "interviewing", "offered"])
+        self.assertEqual(final_detail["direct_transitions"], [])
+        final_workspace = self.client.get("/api/applications/workspace").json()
+        self.assertEqual(final_workspace["summary"]["counts"]["offered"], 1)
+        self.assertEqual(final_workspace["summary"]["total"], 1)
+        self.assertEqual(
+            final_workspace["items"][0]["application"]["status"], "offered"
+        )
+
+    def test_rejected_approval_does_not_change_application_or_fake_a_receipt(self):
+        job = make_job("c5-reject-1", title="测试开发实习生", company="拒绝合成公司")
+        application = self.create_application(job)
+        application_id = application["application_id"]
+        material = self.add_confirmed_material(application_id, job)
+        session_id = self.new_session("审批拒绝")
+        created = self.client.post(
+            f"/api/assistant/sessions/{session_id}/approvals",
+            json={"application_id": application_id, "material_id": material.material_id},
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        task_id = created.json()["approval"]["taskId"]
+        rejected = self.client.post(
+            f"/api/approvals/{task_id}/decision", json={"decision": "rejected"}
+        )
+        self.assertEqual(rejected.status_code, 200, rejected.text)
+        rejected_body = rejected.json()
+        self.assertEqual(rejected_body["decision"], "rejected")
+        self.assertEqual(rejected_body["executionStatus"], "rejected")
+        self.assertFalse(rejected_body["receiptValid"])
+        self.assertIsNone(rejected_body["receipt"])
+        detail = self.client.get(f"/api/applications/{application_id}/detail").json()
+        self.assertEqual(detail["application"]["status"], "draft")
+        self.assertEqual(detail["status_events"], [])
+        self.assertEqual(detail["approvals"][0]["executionStatus"], "rejected")
+        self.assertFalse(detail["approvals"][0]["receiptValid"])
+        self.assertEqual(detail["direct_transitions"], ["cancelled"])
+        self.assertTrue(detail["requires_approval_to_submit"])
+
+    def test_assistant_handoff_is_explicit_context_only_and_uses_server_truth(self):
+        job = make_job("c5-handoff-1", title="后端平台实习生", company="交接合成公司")
+        application = self.create_application(job)
+        application_id = application["application_id"]
+        session_id = self.new_session("投递分析")
+        baseline_session = self.client.get(f"/api/assistant/sessions/{session_id}").json()
+        self.assertEqual(len(baseline_session.get("messages", [])), 0)
+        with patch.object(
+            self.app.state.assistant_service,
+            "_ensure_agent",
+            side_effect=AssertionError("交接不应创建 Agent"),
+        ) as ensure_agent:
+            handoff = self.client.post(
+                f"/api/applications/{application_id}/assistant-handoff",
+                json={"session_id": session_id},
+            )
+            ensure_agent.assert_not_called()
+        self.assertEqual(handoff.status_code, 200, handoff.text)
+        body = handoff.json()
+        self.assertEqual(body["context_source"], "trusted_registry")
+        self.assertTrue(body["stored_count"] >= 1)
+        self.assertEqual(body["job_identity"], job.identity)
+        after = self.client.get(f"/api/assistant/sessions/{session_id}").json()
+        self.assertEqual(len(after.get("messages", [])), 0)
+        self.assertEqual(self.client.get("/api/approvals").json(), [])
+        trusted_state = self.app.state.assistant_service.session_store.for_session(session_id)
+        self.assertEqual([item.identity for item in trusted_state.jobs()], [job.identity])
+
+        missing_session = self.client.post(
+            f"/api/applications/{application_id}/assistant-handoff",
+            json={"session_id": "missing-assistant-session"},
+        )
+        self.assertEqual(missing_session.status_code, 404, missing_session.text)
+        missing_application = self.client.post(
+            "/api/applications/missing/assistant-handoff",
+            json={"session_id": session_id},
+        )
+        self.assertEqual(missing_application.status_code, 404, missing_application.text)
+        self.assertEqual(
+            self.client.post(
+                f"/api/applications/{application_id}/assistant-handoff",
+                json={"session_id": session_id, "job": job.model_dump(mode="json")},
+            ).status_code,
+            422,
+        )
+
+        # 旧记录没有岗位探索可信摘要时，只使用服务端已保存的投递快照，不信任浏览器对象。
+        legacy_job = make_job("c5-handoff-legacy", title="旧接口岗位", company="旧记录合成公司")
+        legacy = self.client.post(
+            "/api/applications",
+            json={"job": legacy_job.model_dump(mode="json"), "note": "旧接口"},
+        )
+        self.assertEqual(legacy.status_code, 201, legacy.text)
+        legacy_handoff = self.client.post(
+            f"/api/applications/{legacy.json()['application_id']}/assistant-handoff",
+            json={"session_id": session_id},
+        )
+        self.assertEqual(legacy_handoff.status_code, 200, legacy_handoff.text)
+        self.assertEqual(legacy_handoff.json()["context_source"], "application_snapshot")
+        self.assertEqual(legacy_handoff.json()["job_identity"], legacy_job.identity)
+
+    def test_auxiliary_failures_are_visible_and_primary_db_failure_is_not_mocked(self):
+        job = make_job("c5-failure-1", title="稳定性实习生", company="错误合成公司")
+        application = self.create_application(job)
+        application_id = application["application_id"]
+        self.management._mail_events = BrokenMailEvents()
+        workspace = self.client.get("/api/applications/workspace")
+        self.assertEqual(workspace.status_code, 200, workspace.text)
+        workspace_body = workspace.json()
+        self.assertTrue(any("读取招聘事件失败" in warning for warning in workspace_body["warnings"]))
+        self.assertTrue(any("合成招聘事件库不可用" in warning for warning in workspace_body["warnings"]))
+        detail = self.client.get(f"/api/applications/{application_id}/detail").json()
+        self.assertTrue(any("读取招聘事件失败" in warning for warning in detail["warnings"]))
+        self.assertEqual(detail["next_actions"], [])
+
+        with patch.object(
+            self.services.applications,
+            "list_by_user",
+            side_effect=RepositoryUnavailableError("合成 MySQL 连接失败"),
+        ):
+            failed = self.client.get("/api/applications/workspace")
+        self.assertEqual(failed.status_code, 503, failed.text)
+        self.assertEqual(failed.json()["detail"]["code"], "repository_unavailable")
+        self.assertNotIn("summary", failed.json())
+
+
+if __name__ == "__main__":
+    unittest.main()

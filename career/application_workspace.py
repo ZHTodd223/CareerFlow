@@ -1,0 +1,504 @@
+"""投递管理页的只读聚合与可信创建服务；复用现有投递、材料、审批、反馈与岗位服务。"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Callable, Literal
+
+from career.application_contracts import (
+    ApplicationActionResponse,
+    ApplicationAssistantHandoffRequest,
+    ApplicationAssistantHandoffResponse,
+    ApplicationDetailResponse,
+    ApplicationFeedbackResponse,
+    ApplicationListItemResponse,
+    ApplicationRecruitmentEventResponse,
+    ApplicationResponse,
+    ApplicationStatusEventResponse,
+    ApplicationSummaryResponse,
+    ApplicationTrustedCreateRequest,
+    ApplicationTrustedJobReferenceResponse,
+    ApplicationWorkspaceResponse,
+    MaterialResponse,
+)
+from career.db.errors import ApplicationNotFoundError
+from career.db.memory_repository import ALLOWED_TRANSITIONS
+from career.db.models import Application, ApplicationStatus
+from career.db.service import ApplicationService, MaterialRecordService
+from career.feedback.service import ApplicationFeedbackService
+from career.jobs.exploration_models import job_snapshot_hash
+from career.jobs.exploration_service import JobExplorationService
+from career.jobs.models import Job
+from career.mail.event_repository import MailEventRepository
+from career.mail.events import JobMailEvent, MailEventStatus, MailEventType
+from career.schedule.models import ScheduleItem, TimeRange
+from career.schedule.service import ScheduleService
+from career.schemas import ConfirmedResume
+
+
+ApplicationSort = Literal["updated_desc", "created_desc", "created_asc"]
+ACTION_STATUSES = {"awaiting_decision", "approved_not_executed", "resumable"}
+DIRECT_TRANSITION_ORDER = {
+    ApplicationStatus.INTERVIEWING: 0,
+    ApplicationStatus.OFFERED: 1,
+    ApplicationStatus.REJECTED: 2,
+    ApplicationStatus.CANCELLED: 3,
+}
+EVENT_TYPE_LABELS = {
+    MailEventType.INTERVIEW: "面试安排",
+    MailEventType.WRITTEN_TEST: "笔试安排",
+    MailEventType.DEADLINE: "申请截止时间",
+}
+MATERIAL_TYPE_LABELS = {
+    "resume_suggestion": "简历优化建议",
+    "cover_letter": "求职信",
+    "greeting": "打招呼话术",
+    "application_email": "投递邮件",
+    "self_intro": "自我介绍",
+    "interview_prep": "面试准备建议",
+}
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _parse_datetime(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def _error_text(exc: Exception) -> str:
+    message = str(exc).strip()
+    return message or type(exc).__name__
+
+
+def _same_text(left: str, right: str) -> bool:
+    left_value = left.strip().casefold()
+    right_value = right.strip().casefold()
+    return bool(left_value and right_value and left_value == right_value)
+
+
+def _matches_application(event: JobMailEvent, application: Application) -> bool:
+    """只按公司与岗位原文精确匹配；缺任一字段不猜测归属。"""
+    return _same_text(event.company, application.job.company) and _same_text(
+        event.position, application.job.title
+    )
+
+
+def _action_sort_key(action: ApplicationActionResponse):
+    due = (
+        action.due_at.astimezone(timezone.utc)
+        if action.due_at is not None
+        else datetime.max.replace(tzinfo=timezone.utc)
+    )
+    return (due, action.kind, action.reference_id)
+
+
+@dataclass
+class _AuxiliaryContext:
+    approvals: list[dict]
+    schedules: list[ScheduleItem]
+    mail_events: list[JobMailEvent]
+    warnings: list[str]
+
+
+class ApplicationManagementService:
+    """投递管理页的应用服务；读模型只聚合既有事实，不新建独立投递存储。"""
+
+    def __init__(
+        self,
+        *,
+        applications: ApplicationService,
+        materials: MaterialRecordService,
+        feedbacks: ApplicationFeedbackService | None,
+        assistant_service,
+        job_exploration_service: JobExplorationService,
+        resume_provider: Callable[[], ConfirmedResume | None] | None = None,
+        schedule_service: ScheduleService | None = None,
+        mail_events: MailEventRepository | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self._applications = applications
+        self._materials = materials
+        self._feedbacks = feedbacks
+        self._assistant = assistant_service
+        self._job_exploration = job_exploration_service
+        self._resume_provider = resume_provider
+        self._schedule = schedule_service
+        self._mail_events = mail_events
+        self._clock = clock or _utc_now
+
+    @property
+    def trusted_registry(self):
+        return self._job_exploration.registry
+
+    def _now(self) -> datetime:
+        return self._clock().astimezone(timezone.utc)
+
+    def _list_all(self) -> list[Application]:
+        """按仓储分页读取全部投递；只读循环，不新增任何存储。"""
+        rows: list[Application] = []
+        seen: set[str] = set()
+        offset = 0
+        page_size = 100
+        while True:
+            page = self._applications.list_by_user(limit=page_size, offset=offset)
+            for application in page:
+                if application.application_id not in seen:
+                    seen.add(application.application_id)
+                    rows.append(application)
+            if len(page) < page_size:
+                break
+            offset += len(page)
+        return rows
+
+    def _require(self, application_id: str) -> Application:
+        application = self._applications.get(application_id)
+        if application is None:
+            raise ApplicationNotFoundError(f"投递记录不存在：{application_id}")
+        return application
+
+    def _collect_auxiliary(
+        self,
+        *,
+        now: datetime,
+        application_id: str | None = None,
+    ) -> _AuxiliaryContext:
+        warnings: list[str] = []
+        approvals: list[dict] = []
+        schedules: list[ScheduleItem] = []
+        mail_events: list[JobMailEvent] = []
+        if self._assistant is not None:
+            try:
+                approvals = self._assistant.list_approvals(
+                    application_id=application_id, limit=100
+                )
+            except Exception as exc:
+                warnings.append(f"读取人工审批失败：{_error_text(exc)}")
+        if self._schedule is not None:
+            try:
+                start = now.replace(microsecond=0)
+                schedules = self._schedule.list_between(
+                    TimeRange(start=start, end=start + timedelta(days=3650))
+                )
+            except Exception as exc:
+                warnings.append(f"读取智能日程失败：{_error_text(exc)}")
+        if self._mail_events is not None:
+            try:
+                mail_events = self._mail_events.list_events()
+            except Exception as exc:
+                warnings.append(f"读取招聘事件失败：{_error_text(exc)}")
+        return _AuxiliaryContext(
+            approvals=approvals,
+            schedules=schedules,
+            mail_events=mail_events,
+            warnings=warnings,
+        )
+
+    @staticmethod
+    def _approval_action(view: dict) -> ApplicationActionResponse | None:
+        if view.get("staleReason"):
+            return None
+        execution_status = str(view.get("executionStatus") or "")
+        if execution_status not in ACTION_STATUSES:
+            return None
+        task_id = str(view.get("taskId") or "")
+        if not task_id:
+            return None
+        material_version = view.get("materialVersion")
+        material_type = str(view.get("materialType") or "已确认材料")
+        material_label = MATERIAL_TYPE_LABELS.get(material_type, material_type)
+        version_text = str(material_version) if material_version is not None else "未知"
+        if execution_status == "awaiting_decision":
+            title = "待你审批模拟投递"
+            detail = f"审批绑定材料 v{version_text} · {material_label}；批准后只执行本地模拟提交。"
+        elif execution_status == "resumable":
+            title = "模拟投递执行中断，可恢复"
+            detail = "已批准但执行未完成；当前没有有效回执，需由你在详情中受控恢复。"
+        else:
+            title = "审批已批准，等待执行完成"
+            detail = "仅有人工批准决定，尚不能视为模拟投递已执行。"
+        return ApplicationActionResponse(
+            kind="approval",
+            title=title,
+            detail=detail,
+            due_at=_parse_datetime(view.get("createdAt")),
+            source="人工审批",
+            reference_id=task_id,
+        )
+
+    @staticmethod
+    def _schedule_action(item: ScheduleItem) -> ApplicationActionResponse:
+        detail_parts: list[str] = []
+        if item.location:
+            detail_parts.append(f"地点：{item.location}")
+        if item.note:
+            detail_parts.append(item.note)
+        return ApplicationActionResponse(
+            kind="schedule",
+            title=f"日程：{item.title}",
+            detail=" · ".join(detail_parts) or "来自该投递已关联的智能日程",
+            due_at=item.time_range.start,
+            source="智能日程",
+            reference_id=item.item_id,
+        )
+
+    @staticmethod
+    def _mail_action(event: JobMailEvent, now: datetime) -> ApplicationActionResponse | None:
+        if event.event_type in (MailEventType.INTERVIEW, MailEventType.WRITTEN_TEST):
+            due = event.event_time
+            if due is None or due <= now:
+                return None
+            title = f"{EVENT_TYPE_LABELS[event.event_type]}（招聘邮件事件）"
+            detail_parts = []
+            if event.location:
+                detail_parts.append(f"地点：{event.location}")
+        elif event.event_type is MailEventType.DEADLINE:
+            due = event.deadline
+            if due is None or due <= now:
+                return None
+            title = "申请截止时间（招聘邮件事件）"
+            detail_parts = []
+        else:
+            return None
+        if event.status is not MailEventStatus.LINKED:
+            detail_parts.append("来源为招聘邮件事件，尚未完成人工关联，请核对原文")
+        if event.warnings:
+            detail_parts.append("；".join(event.warnings[:2]))
+        return ApplicationActionResponse(
+            kind="mail_event",
+            title=title,
+            detail=" · ".join(detail_parts),
+            due_at=due,
+            source="招聘邮件事件（只读）",
+            reference_id=event.event_id,
+        )
+
+    @classmethod
+    def _actions_for(
+        cls,
+        application: Application,
+        auxiliary: _AuxiliaryContext,
+        now: datetime,
+    ) -> list[ApplicationActionResponse]:
+        actions: list[ApplicationActionResponse] = []
+        for view in auxiliary.approvals:
+            if view.get("applicationId") != application.application_id:
+                continue
+            action = cls._approval_action(view)
+            if action is not None:
+                actions.append(action)
+        for item in auxiliary.schedules:
+            if item.linked_application_id != application.application_id:
+                continue
+            if item.time_range.end.astimezone(timezone.utc) <= now:
+                continue
+            actions.append(cls._schedule_action(item))
+        for event in auxiliary.mail_events:
+            if not _matches_application(event, application):
+                continue
+            action = cls._mail_action(event, now)
+            if action is not None:
+                actions.append(action)
+        actions.sort(key=_action_sort_key)
+        return actions
+
+    @staticmethod
+    def _sort_applications(applications: list[Application], sort: ApplicationSort) -> list[Application]:
+        if sort == "created_desc":
+            key = lambda item: (item.created_at, item.application_id)
+            return sorted(applications, key=key, reverse=True)
+        if sort == "created_asc":
+            return sorted(applications, key=lambda item: (item.created_at, item.application_id))
+        key = lambda item: (item.updated_at, item.application_id)
+        return sorted(applications, key=key, reverse=True)
+
+    def workspace(
+        self,
+        *,
+        keyword: str = "",
+        status: ApplicationStatus | None = None,
+        sort: ApplicationSort = "updated_desc",
+    ) -> ApplicationWorkspaceResponse:
+        if sort not in {"updated_desc", "created_desc", "created_asc"}:
+            raise ValueError("不支持的排序方式")
+        now = self._now()
+        rows = self._list_all()
+        counts = {item.value: 0 for item in ApplicationStatus}
+        for application in rows:
+            counts[application.status.value] += 1
+        filtered = [
+            item for item in rows if status is None or item.status is status
+        ]
+        needle = keyword.strip().casefold()
+        if needle:
+            filtered = [
+                item for item in filtered
+                if needle in item.job.title.casefold()
+                or needle in item.job.company.casefold()
+            ]
+        ordered = self._sort_applications(filtered, sort)
+        auxiliary = self._collect_auxiliary(now=now)
+        items = [
+            ApplicationListItemResponse(
+                application=ApplicationResponse.model_validate(item),
+                next_action=next(
+                    iter(self._actions_for(item, auxiliary, now)), None
+                ),
+            )
+            for item in ordered
+        ]
+        return ApplicationWorkspaceResponse(
+            summary=ApplicationSummaryResponse(total=len(rows), counts=counts),
+            items=items,
+            total_filtered=len(items),
+            keyword=keyword.strip(),
+            status=status,
+            sort=sort,
+            generated_at=now,
+            warnings=list(auxiliary.warnings),
+            existing_job_identities=[item.job.identity for item in rows],
+        )
+
+    def detail(self, application_id: str) -> ApplicationDetailResponse:
+        now = self._now()
+        application = self._require(application_id)
+        auxiliary = self._collect_auxiliary(now=now, application_id=application_id)
+        warnings = list(auxiliary.warnings)
+        status_events: list[ApplicationStatusEventResponse] = []
+        feedbacks: list[ApplicationFeedbackResponse] = []
+        if self._feedbacks is not None:
+            status_events = [
+                ApplicationStatusEventResponse.model_validate(item)
+                for item in self._feedbacks.status_events(application_id)
+            ]
+            feedbacks = [
+                ApplicationFeedbackResponse.model_validate(item)
+                for item in self._feedbacks.list_by_application(application_id)
+            ]
+        else:
+            warnings.append("反馈服务未装配，无法读取招聘反馈与状态历史。")
+        materials = [
+            MaterialResponse.model_validate(item)
+            for item in self._materials.list_by_application(application_id)
+        ]
+        related_events = [
+            event for event in auxiliary.mail_events
+            if _matches_application(event, application)
+        ]
+        related_events.sort(
+            key=lambda item: (
+                item.event_time or item.deadline or item.extracted_at,
+                item.event_id,
+            )
+        )
+        record = self.trusted_registry.get(application.job.identity)
+        trusted_job = (
+            ApplicationTrustedJobReferenceResponse(
+                job_identity=application.job.identity,
+                snapshot_hash=record.snapshot_hash,
+                source_label=record.source_label,
+                origin=record.origin,
+                snapshot_kind=record.snapshot_kind,
+                recorded_at=record.recorded_at,
+            )
+            if record is not None
+            else None
+        )
+        allowed = ALLOWED_TRANSITIONS.get(application.status, frozenset())
+        direct = sorted(
+            (item for item in allowed if item is not ApplicationStatus.SUBMITTED),
+            key=lambda item: DIRECT_TRANSITION_ORDER.get(item, 99),
+        )
+        return ApplicationDetailResponse(
+            application=ApplicationResponse.model_validate(application),
+            next_actions=self._actions_for(application, auxiliary, now),
+            status_events=status_events,
+            materials=materials,
+            approvals=auxiliary.approvals,
+            feedbacks=feedbacks,
+            recruitment_events=[
+                ApplicationRecruitmentEventResponse(
+                    event_id=event.event_id,
+                    event_type=event.event_type,
+                    status=event.status,
+                    company=event.company,
+                    position=event.position,
+                    event_time=event.event_time,
+                    location=event.location,
+                    deadline=event.deadline,
+                    warnings=list(event.warnings),
+                    extracted_at=event.extracted_at,
+                )
+                for event in related_events
+            ],
+            direct_transitions=direct,
+            requires_approval_to_submit=ApplicationStatus.SUBMITTED in allowed,
+            trusted_job=trusted_job,
+            warnings=warnings,
+            generated_at=now,
+        )
+
+    def create_from_trusted_job(
+        self, payload: ApplicationTrustedCreateRequest
+    ) -> ApplicationResponse:
+        """服务端按引用取可信岗位并绑定当前已确认简历时间；始终创建 draft。"""
+        record = self.trusted_registry.require(payload.job_identity, payload.snapshot_hash)
+        resume = self._resume_provider() if self._resume_provider is not None else None
+        resume_confirmed_at = (
+            resume.confirmed_at if isinstance(resume, ConfirmedResume) else None
+        )
+        application = self._applications.create(
+            record.job,
+            note=payload.note,
+            resume_confirmed_at=resume_confirmed_at,
+        )
+        return ApplicationResponse.model_validate(application)
+
+    def handoff_to_assistant(
+        self,
+        application_id: str,
+        payload: ApplicationAssistantHandoffRequest,
+    ) -> ApplicationAssistantHandoffResponse:
+        """按服务端事实绑定助手岗位上下文；不发消息、不调用模型、不新建审批。"""
+        if self._assistant is None:
+            raise RuntimeError("助手服务未装配，无法交接投递上下文。")
+        application = self._require(application_id)
+        record = self.trusted_registry.get(application.job.identity)
+        if record is not None:
+            job = record.job
+            snapshot_hash = record.snapshot_hash
+            context_source = "trusted_registry"
+        else:
+            snapshot = application.job
+            job = Job(
+                source=snapshot.source,
+                source_job_id=snapshot.source_job_id,
+                title=snapshot.title,
+                company=snapshot.company,
+                cities=list(snapshot.cities),
+                source_url=snapshot.source_url,
+            )
+            snapshot_hash = job_snapshot_hash(job)
+            context_source = "application_snapshot"
+        result = self._assistant.set_trusted_jobs(payload.session_id, [job])
+        return ApplicationAssistantHandoffResponse(
+            session_id=payload.session_id,
+            application_id=application.application_id,
+            job_identity=job.identity,
+            snapshot_hash=snapshot_hash,
+            stored_count=int(result.get("storedCount", 0)),
+            session_job_count=int(result.get("sessionJobCount", 0)),
+            context_source=context_source,
+        )
+
+
+__all__ = ["ApplicationManagementService"]

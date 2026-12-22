@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
 import AssistantView from '@/views/AssistantView.vue'
+import ApplicationsView from '@/views/ApplicationsView.vue'
 import DashboardView from '@/views/DashboardView.vue'
 import PlaceholderView from '@/views/PlaceholderView.vue'
 import ResumeView from '@/views/ResumeView.vue'
@@ -8,7 +9,7 @@ import JobsView from '@/views/JobsView.vue'
 import { placeholderDefinitions } from '@/data/navigation'
 
 const placeholderRoutes: RouteRecordRaw[] = Object.values(placeholderDefinitions)
-  .filter((page) => page.routeName !== 'resume')
+  .filter((page) => !['resume', 'applications'].includes(page.routeName))
   .map((page) => ({
   path: page.routeName,
   name: page.routeName,
@@ -44,6 +45,12 @@ const routes: RouteRecordRaw[] = [
         name: 'jobs',
         component: JobsView,
         meta: { title: '岗位探索', code: 'Jobs / 04', fullHeight: true },
+      },
+      {
+        path: 'applications',
+        name: 'applications',
+        component: ApplicationsView,
+        meta: { title: '投递管理', code: 'Applications / 05' },
       },
       ...placeholderRoutes,
     ],

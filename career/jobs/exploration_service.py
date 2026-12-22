@@ -283,6 +283,17 @@ class TrustedJobRegistry:
         record = self._records.get(identity)
         return record.model_copy(deep=True) if record is not None else None
 
+    def list_records(self, *, limit: int = 100) -> list[TrustedJobRecord]:
+        """按记录时间倒序列出服务端可信岗位，供投递向导选择。"""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("limit 必须是 1–500 的整数")
+        records = sorted(
+            (record.model_copy(deep=True) for record in self._records.values()),
+            key=lambda item: (item.recorded_at, item.identity),
+            reverse=True,
+        )
+        return records[:limit]
+
     def require(self, identity: str, snapshot_hash: str) -> TrustedJobRecord:
         record = self.get(identity)
         if record is None:
@@ -480,6 +491,13 @@ class JobExplorationService:
                 risk_flags=["历史收藏缺少可信快照，不可直接匹配或进入 Agent 上下文"],
             ))
         return items
+
+    def list_trusted(self, limit: int = 100) -> list[JobExplorationItem]:
+        """只读列出服务端已登记的可信岗位记录。"""
+        return [
+            self.registry.to_item(record, source_status="saved")
+            for record in self.registry.list_records(limit=limit)
+        ]
 
     def match_batch(self, payload: JobExplorationMatchRequest) -> MatchBatchResponse:
         """用户主动确认后对明确范围内的服务端可信岗位做确定性规则匹配与稳定排序。"""
