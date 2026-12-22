@@ -14,9 +14,11 @@ const props = withDefaults(defineProps<{
   now: Date
   collapsed?: boolean
   mobile?: boolean
+  loading?: boolean
 }>(), {
   collapsed: false,
   mobile: false,
+  loading: false,
 })
 
 const emit = defineEmits<{
@@ -139,7 +141,11 @@ function confirmDelete() {
       </div>
 
       <div class="history-scroll">
-        <template v-if="groups.length > 0">
+        <div v-if="loading" class="history-empty">
+          <p class="history-empty__title">正在加载历史对话…</p>
+          <p class="history-empty__text">会话历史来自本地后端存储。</p>
+        </div>
+        <template v-else-if="groups.length > 0">
           <section v-for="group in groups" :key="group.id" class="history-group" :aria-label="group.label">
             <div class="history-group__heading">
               <h3 class="history-group__label">{{ group.label }}</h3>

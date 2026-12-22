@@ -19,6 +19,9 @@ def build_tools(
     schedule_service=None,
     material_service=None,
     application_service=None,
+    job_service=None,
+    matching_service=None,
+    explanation_service=None,
     mail_event_settings_loader=None,
     mail_event_repository_factory=None,
 ):
@@ -54,6 +57,9 @@ def build_tools(
             schedule_service=schedule_service,
             material_service=material_service,
             application_service=application_service,
+            job_service=job_service,
+            matching_service=matching_service,
+            explanation_service=explanation_service,
             mail_event_settings_loader=mail_event_settings_loader,
             mail_event_repository_factory=mail_event_repository_factory,
         ).tools
@@ -92,6 +98,9 @@ class ReactAgent:
         schedule_service=None,
         material_service=None,
         application_service=None,
+        job_service=None,
+        matching_service=None,
+        explanation_service=None,
         mail_event_settings_loader=None,
         mail_event_repository_factory=None,
     ):
@@ -134,6 +143,9 @@ class ReactAgent:
                 schedule_service=schedule_service,
                 material_service=material_service,
                 application_service=application_service,
+                job_service=job_service,
+                matching_service=matching_service,
+                explanation_service=explanation_service,
                 mail_event_settings_loader=mail_event_settings_loader,
                 mail_event_repository_factory=mail_event_repository_factory,
             )

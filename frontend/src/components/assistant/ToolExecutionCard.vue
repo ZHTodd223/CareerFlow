@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { Check, ChevronDown, CircleAlert, LoaderCircle } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
 import { assistantIconMap } from '@/lib/icons'
+import { IS_MOCK_ASSISTANT } from '@/config/assistantMode'
 import type { ToolRunBlock } from '@/types/assistant'
 
 const props = defineProps<{
@@ -49,7 +50,9 @@ const statusMeta = computed(() => {
     <div v-if="expanded" class="tool-card__details">
       <p class="m-0">{{ block.description }}</p>
       <p v-if="block.error" class="m-0 text-[#9B3F4B]">异常详情：{{ block.error }}</p>
-      <p class="m-0 text-[#686C83]">本工具为演示模式，不访问真实招聘平台、邮箱或其他外部系统。</p>
+      <p class="m-0 text-[#686C83]">
+        {{ IS_MOCK_ASSISTANT ? '本工具为演示模式，不访问真实招聘平台、邮箱或其他外部系统。' : '本卡片由后端真实工具事件驱动；工具遵循现有权限与只读/草稿边界。' }}
+      </p>
     </div>
   </div>
 </template>

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from 'vue'
-import { ArrowDown, FlaskConical, PanelLeftOpen, ShieldCheck } from 'lucide-vue-next'
+import { ArrowDown, CircleAlert, FlaskConical, LoaderCircle, PanelLeftOpen, RotateCcw, ShieldCheck, Sparkles } from 'lucide-vue-next'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { takePendingAssistantPrompt } from '@/composables/useAssistantHandoff'
 import { useAssistantSession } from '@/composables/useAssistantSession'
 import { useClock } from '@/composables/useClock'
+import { ASSISTANT_MODE_LABEL, IS_MOCK_ASSISTANT } from '@/config/assistantMode'
+import { DATA_SCOPE_ORDER } from '@/data/assistant'
 import type { DataScope } from '@/types/assistant'
 import ChatComposer from '@/components/assistant/ChatComposer.vue'
 import ChatMessage from '@/components/assistant/ChatMessage.vue'
@@ -21,6 +23,15 @@ const {
   isGenerating,
   isAwaitingAuthorization,
   activeAuthorizedCount,
+  isInitializing,
+  loadError,
+  actionError,
+  retryInitialization,
+  approvalCandidates,
+  approvalLoading,
+  approvalError,
+  loadApprovalCandidates,
+  createApproval,
   selectConversation,
   createNewConversation,
   renameConversation,
@@ -31,7 +42,9 @@ const {
   setScopeAuthorization,
   revokeScope,
   resolveApproval,
+  resumeApprovalTask,
 } = useAssistantSession()
+const scopeCount = DATA_SCOPE_ORDER.length
 
 const handoffPrompt = takePendingAssistantPrompt()
 const draft = ref('')
@@ -141,6 +154,24 @@ function handleApprovalDecision(messageId: string, blockId: string, decision: 'a
   resolveApproval(messageId, blockId, decision)
 }
 
+function handleApprovalResume(messageId: string, blockId: string) {
+  resumeApprovalTask(messageId, blockId)
+}
+
+function openContext() {
+  contextOpen.value = true
+  void loadApprovalCandidates()
+}
+
+async function handleCreateApproval(applicationId: string, materialId: string) {
+  const created = await createApproval(applicationId, materialId)
+  if (!created) return
+  contextOpen.value = false
+  autoFollow.value = true
+  await nextTick()
+  scrollToBottom(false)
+}
+
 function handleContextAllow(scope: DataScope) {
   autoFollow.value = true
   setScopeAuthorization(scope, 'allow')
@@ -195,6 +226,7 @@ onMounted(async () => {
         :active-conversation-id="state.activeConversationId"
         :now="now"
         :collapsed="historyCollapsed"
+        :loading="isInitializing"
         @select="handleSelectConversation"
         @create="handleCreateConversation"
         @rename="handleRenameConversation"
@@ -213,15 +245,16 @@ onMounted(async () => {
             <h2 class="chat-topbar__title">{{ activeConversation?.title ?? '新对话' }}</h2>
           </div>
           <div class="chat-topbar__right">
-            <span class="demo-badge">
-              <FlaskConical :size="12" :stroke-width="1.8" aria-hidden="true" />
-              <span>演示模式</span>
+            <span class="demo-badge" :class="{ 'is-real': !IS_MOCK_ASSISTANT }">
+              <FlaskConical v-if="IS_MOCK_ASSISTANT" :size="12" :stroke-width="1.8" aria-hidden="true" />
+              <Sparkles v-else :size="12" :stroke-width="1.8" aria-hidden="true" />
+              <span>{{ ASSISTANT_MODE_LABEL }}</span>
             </span>
             <button
               type="button"
               class="chat-topbar__auth"
-              :aria-label="`打开上下文与授权，已授权 ${activeAuthorizedCount} / 4 项`"
-              @click="contextOpen = true"
+              :aria-label="`打开上下文与授权，已授权 ${activeAuthorizedCount} / ${scopeCount} 项`"
+              @click="openContext"
             >
               <ShieldCheck :size="13" :stroke-width="1.8" aria-hidden="true" />
               <span>授权</span>
@@ -232,10 +265,35 @@ onMounted(async () => {
 
       <div class="chat-body">
         <div ref="scrollRef" class="chat-scroll" @scroll.passive="handleScroll">
-          <div v-if="!activeConversation || activeConversation.messages.length === 0" class="chat-welcome-wrap">
+          <div v-if="loadError" class="assistant-banner is-error" role="alert">
+            <CircleAlert :size="15" :stroke-width="1.9" aria-hidden="true" />
+            <div class="min-w-0 flex-1">
+              <p class="assistant-banner__title">无法加载真实会话</p>
+              <p class="assistant-banner__text">{{ loadError }}</p>
+            </div>
+            <button type="button" class="assistant-banner__action" @click="retryInitialization">
+              <RotateCcw :size="12" :stroke-width="1.9" aria-hidden="true" />
+              <span>重试</span>
+            </button>
+          </div>
+          <div v-else-if="actionError" class="assistant-banner is-warning" role="alert">
+            <CircleAlert :size="15" :stroke-width="1.9" aria-hidden="true" />
+            <div class="min-w-0 flex-1">
+              <p class="assistant-banner__title">请求未完成</p>
+              <p class="assistant-banner__text">{{ actionError }}</p>
+            </div>
+          </div>
+          <div v-if="isInitializing && !activeConversation" class="assistant-loading" role="status">
+            <LoaderCircle :size="18" :stroke-width="1.9" class="animate-spin" aria-hidden="true" />
+            <span>正在加载历史会话…</span>
+          </div>
+          <div v-else-if="!activeConversation && !loadError" class="assistant-loading" role="status">
+            <span>暂无可用会话，请点击“新建对话”。</span>
+          </div>
+          <div v-else-if="activeConversation && activeConversation.messages.length === 0" class="chat-welcome-wrap">
             <ChatWelcome @pick="handlePickQuickTask" />
           </div>
-          <div v-else class="chat-messages" role="log" aria-label="对话消息">
+          <div v-else-if="activeConversation" class="chat-messages" role="log" aria-label="对话消息">
             <ChatMessage
               v-for="message in activeConversation.messages"
               :key="message.id"
@@ -244,6 +302,7 @@ onMounted(async () => {
               @retry="handleRetry"
               @authorization-decision="handleAuthorizationDecision"
               @approval-decision="handleApprovalDecision"
+              @approval-resume="handleApprovalResume"
             />
           </div>
         </div>
@@ -270,7 +329,7 @@ onMounted(async () => {
         :authorized-count="activeAuthorizedCount"
         @send="handleSend"
         @stop="handleStop"
-        @open-context="contextOpen = true"
+        @open-context="openContext"
       />
     </section>
 
@@ -283,6 +342,7 @@ onMounted(async () => {
           :active-conversation-id="state.activeConversationId"
           :now="now"
           :mobile="true"
+          :loading="isInitializing"
           @select="handleSelectConversation"
           @create="handleCreateConversation"
           @rename="handleRenameConversation"
@@ -300,9 +360,13 @@ onMounted(async () => {
           :conversation-title="activeConversation.title"
           :message-count="activeConversation.messages.length"
           :authorizations="activeConversation.authorizations"
+          :approval-candidates="approvalCandidates"
+          :approval-loading="approvalLoading"
+          :approval-error="approvalError"
           @allow="handleContextAllow"
           @deny="handleContextDeny"
           @revoke="handleContextRevoke"
+          @create-approval="handleCreateApproval"
         />
       </SheetContent>
     </Sheet>
@@ -427,6 +491,35 @@ onMounted(async () => {
   white-space: nowrap;
 }
 
+.demo-badge.is-real {
+  border-color: #cdece5;
+  background: #f0fbf8;
+  color: #356b60;
+}
+
+.assistant-banner {
+  display: flex;
+  width: calc(100% - 56px);
+  max-width: 824px;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 14px auto 0;
+  padding: 10px 12px;
+  border: 1px solid #e3e5f0;
+  border-radius: 10px;
+  background: #f8f9fc;
+  color: #5c607b;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.assistant-banner > svg { flex-shrink: 0; margin-top: 2px; }
+.assistant-banner.is-error { border-color: #f0d7db; background: #fff7f8; color: #8b444d; }
+.assistant-banner.is-warning { border-color: #f0e2c6; background: #fffaf1; color: #795b28; }
+.assistant-banner__title { margin: 0; font-size: 12px; font-weight: 600; }
+.assistant-banner__text { margin: 2px 0 0; overflow-wrap: anywhere; }
+.assistant-banner__action { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; align-self: center; padding: 5px 8px; border: 1px solid #d9dcef; border-radius: 7px; background: #ffffff; color: #4f54c8; font-family: inherit; font-size: 11px; }
+.assistant-loading { display: flex; min-height: 180px; align-items: center; justify-content: center; gap: 8px; padding: 24px; color: #62668d; font-size: 12.5px; }
+
 .chat-topbar__auth {
   display: inline-flex;
   align-items: center;
@@ -545,6 +638,7 @@ onMounted(async () => {
     padding-right: 24px;
     padding-left: 24px;
   }
+  .assistant-banner { width: calc(100% - 32px); }
 }
 
 @media (max-width: 639px) {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { BriefcaseBusiness, CheckCircle2, CircleHelp, MapPin } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
+import { IS_MOCK_ASSISTANT } from '@/config/assistantMode'
 import type { JobMatchBlock } from '@/types/assistant'
 
 defineProps<{
@@ -9,16 +10,16 @@ defineProps<{
 </script>
 
 <template>
-  <section class="result-card" aria-label="岗位匹配结果（演示）">
+  <section class="result-card" :aria-label="block.title || '岗位匹配结果'">
     <div class="result-card__header">
       <span class="result-card__icon" aria-hidden="true">
         <BriefcaseBusiness :size="17" :stroke-width="1.8" />
       </span>
       <div class="min-w-0 flex-1">
-        <p class="result-card__eyebrow">结构化结果 · 演示</p>
-        <h3 class="result-card__title">岗位匹配结果</h3>
+        <p class="result-card__eyebrow">{{ block.eyebrow || (IS_MOCK_ASSISTANT ? '结构化结果 · 演示' : '结构化结果') }}</p>
+        <h3 class="result-card__title">{{ block.title || '岗位匹配结果' }}</h3>
       </div>
-      <Badge variant="amber" class="shrink-0">待核对</Badge>
+      <Badge :variant="block.badgeVariant || 'amber'" class="shrink-0">{{ block.badge || '待核对' }}</Badge>
     </div>
 
     <div class="job-list">
@@ -33,7 +34,7 @@ defineProps<{
           </div>
         </div>
 
-        <div class="job-item__skills" aria-label="技能要求">
+        <div v-if="item.skills.length" class="job-item__skills" aria-label="硬性条件与要求">
           <span class="job-item__field-label">技能要求</span>
           <span v-for="skill in item.skills" :key="skill" class="skill-chip">{{ skill }}</span>
         </div>
@@ -61,7 +62,7 @@ defineProps<{
       </article>
     </div>
 
-    <p class="result-card__note">以上为演示匹配依据，不含真实匹配分数；请以岗位原文件与你的核实结果为准。</p>
+    <p class="result-card__note">{{ block.note || (IS_MOCK_ASSISTANT ? '以上为演示匹配依据，不含真实匹配分数；请以岗位原文件与你的核实结果为准。' : '以上依据来自真实匹配工具输出；请以岗位原文件与你的核实结果为准。') }}</p>
   </section>
 </template>
 

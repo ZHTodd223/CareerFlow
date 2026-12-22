@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:mock": "vite --mode mock",
     "typecheck": "vue-tsc -b --force",
     "build": "vue-tsc -b --force && vite build",
+    "build:mock": "vue-tsc -b --force && vite build --mode mock",
     "preview": "vite preview"
   },
   "dependencies": {

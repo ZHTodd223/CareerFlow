@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ArrowUp, Plus, ShieldAlert, Square } from 'lucide-vue-next'
+import { DATA_SCOPE_ORDER } from '@/data/assistant'
 
 const props = defineProps<{
   isGenerating: boolean
@@ -17,6 +18,7 @@ const emit = defineEmits<{
 const model = defineModel<string>({ default: '' })
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const maxHeight = 156
+const scopeCount = DATA_SCOPE_ORDER.length
 
 const canSend = computed(() =>
   model.value.trim().length > 0 && !props.isGenerating && !props.isAwaitingAuthorization,
@@ -84,8 +86,8 @@ defineExpose({
           v-if="isGenerating"
           type="button"
           class="composer-send composer-send--stop"
-          aria-label="停止生成"
-          title="停止生成"
+          aria-label="请求停止生成"
+          title="请求停止生成（协作式）"
           @click="emit('stop')"
         >
           <Square :size="13" fill="currentColor" stroke-width="0" aria-hidden="true" />
@@ -106,12 +108,12 @@ defineExpose({
         <button
           type="button"
           class="composer-context"
-          :aria-label="`上下文与授权，已授权 ${authorizedCount} / 4 项`"
+          :aria-label="`上下文与授权，已授权 ${authorizedCount} / ${scopeCount} 项`"
           @click="emit('openContext')"
         >
           <Plus :size="13" :stroke-width="1.9" aria-hidden="true" />
           <span>上下文与授权</span>
-          <span class="composer-context__count">{{ authorizedCount }}/4</span>
+          <span class="composer-context__count">{{ authorizedCount }}/{{ scopeCount }}</span>
         </button>
         <p class="composer-disclaimer">AI 生成内容可能存在误差，重要操作需由你确认。</p>
       </div>

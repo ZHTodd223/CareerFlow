@@ -36,6 +36,7 @@ export const dataScopeIconMap = {
   applications: Send,
   recruitment_emails: Mail,
   schedule: CalendarDays,
+  material_generation: Sparkles,
 } as const
 
 export const assistantIconMap = {

@@ -29,7 +29,13 @@ from career.workflows.errors import (
     WorkflowNotResumableError,
 )
 from career.workflows.state import ApprovalDecision, RunStage, SimulatedReceipt, WorkflowOutcome
-from tests.test_db_mysql import FakeMaterialModel, _schema_statements, make_job, make_resume
+from tests.test_db_mysql import (
+    FakeMaterialModel,
+    _feedback_schema_statements,
+    _schema_statements,
+    make_job,
+    make_resume,
+)
 
 RUNTIME_DIR = Path(__file__).resolve().parents[1] / ".runtime"
 APPROVAL_SCHEMA_PATH = Path(__file__).resolve().parents[1] / "career" / "db" / "approval_schema.sql"
@@ -444,6 +450,8 @@ class FormalApprovalMySQLTests(unittest.TestCase):
         self.checkpoint_path = Path(folder) / "approval-checkpoint.db"
         with self.database.transaction() as cursor:
             for table in (
+                # 与 test_i2_integration 相同：先删指向 applications 的 feedback 子表。
+                "application_feedback",
                 "application_approval_receipts",
                 "application_approval_tasks",
                 "application_status_events",
@@ -455,6 +463,8 @@ class FormalApprovalMySQLTests(unittest.TestCase):
             for statement in self.schema:
                 cursor.execute(statement)
             for statement in self.approval_schema:
+                cursor.execute(statement)
+            for statement in _feedback_schema_statements():
                 cursor.execute(statement)
         self.services = build_business_services(
             storage_backend="mysql",

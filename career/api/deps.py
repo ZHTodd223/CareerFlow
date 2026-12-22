@@ -50,6 +50,13 @@ def get_trusted_material_provider(request: Request) -> TrustedMaterialContextPro
     return provider
 
 
+def get_assistant_service(request: Request):
+    service = getattr(request.app.state, "assistant_service", None)
+    if service is None:
+        raise RuntimeError("应用未装配 AssistantService")
+    return service
+
+
 def get_trusted_material_context(
     payload: MaterialGenerateRequest,
     applications: ApplicationService = Depends(get_application_service),
