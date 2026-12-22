@@ -121,6 +121,7 @@ const timeline = computed(() => {
     occurred_at: string;
     title: string;
     detail: string;
+    technical?: string;
   }> = [{
     kind: "created",
     occurred_at: current.created_at,
@@ -130,16 +131,29 @@ const timeline = computed(() => {
   for (const event of detail.value?.status_events ?? []) {
     const from = event.from_status ? APPLICATION_STATUS_META[event.from_status].label : "未记录";
     const to = APPLICATION_STATUS_META[event.to_status].label;
+    const parsedReason = splitStatusReason(event.reason);
     entries.push({
       kind: "status",
       occurred_at: event.occurred_at,
       title: `${from} → ${to}`,
-      detail: event.reason || "未填写原因",
+      detail: parsedReason.visible,
+      technical: parsedReason.raw,
     });
   }
   entries.sort((left, right) => Date.parse(left.occurred_at) - Date.parse(right.occurred_at));
   return entries;
 });
+
+function splitStatusReason(reason: string): { visible: string; raw: string } {
+  const trimmed = reason.trim();
+  if (!trimmed) return { visible: "未填写原因", raw: "" };
+  const marker = trimmed.match(/（task_id=[^）]+）/);
+  if (!marker) return { visible: trimmed, raw: "" };
+  return {
+    visible: trimmed.replace(marker[0], "").trim() || "人工审批完成",
+    raw: trimmed,
+  };
+}
 
 function actionKindLabel(kind: string): string {
   if (kind === "approval") return "人工审批";
@@ -216,7 +230,7 @@ async function handleApprovalResume(taskId: string): Promise<void> {
 
 async function handoff(purpose: "analysis" | "materials"): Promise<void> {
   const applicationId = props.applicationId;
-  if (!applicationId || handoffBusy.value) return;
+  if (!applicationId || handoffBusy.value || !detail.value?.assistant_handoff_available) return;
   handoffBusy.value = purpose;
   const ok = await props.controller.handoffToAssistant(applicationId);
   handoffBusy.value = null;
@@ -224,8 +238,8 @@ async function handoff(purpose: "analysis" | "materials"): Promise<void> {
   const current = application.value;
   const jobLabel = current ? `${current.job.title} · ${current.job.company}` : "该投递";
   const prompt = purpose === "analysis"
-    ? `请基于已确认简历、可信岗位与投递记录（${jobLabel}）分析当前投递进展；先说明仍需我授权的数据和不能确认的信息，不要自动发送、投递或创建审批。`
-    : `请基于已确认简历与可信岗位（${jobLabel}）准备投递材料草稿；仅生成草稿，不自动投递、发信或创建审批。`;
+    ? `请只围绕已绑定的指定岗位与投递记录（${jobLabel}）分析当前投递进展；不要重新搜索或改用其他岗位；先说明仍需我授权的数据和不能确认的信息，不要自动发送、投递或创建审批。`
+    : `请只围绕已绑定的指定岗位（${jobLabel}）准备投递材料草稿；不要重新搜索或改用其他岗位；仅生成草稿，不自动投递、发信或创建审批。`;
   setPendingAssistantPrompt(prompt.slice(0, 300));
   emit("close");
   await router.push({ name: "assistant" });
@@ -285,11 +299,14 @@ function handleSheetOpen(value: boolean): void {
                 <span class="h-1.5 w-1.5 rounded-full" :class="APPLICATION_STATUS_META[application.status].dotClass" />
                 {{ APPLICATION_STATUS_META[application.status].label }}
               </span>
-              <span v-if="detail?.trusted_job" class="rounded-full border border-[#DDE0F5] bg-[#F7F8FF] px-2.5 py-1 text-[10.5px] text-[#5D62A9]">
-                可信岗位 · {{ detail.trusted_job.source_label }}
+              <span v-if="detail?.trusted_job?.matches_application_snapshot === true" class="rounded-full border border-[#DDE0F5] bg-[#F7F8FF] px-2.5 py-1 text-[10.5px] text-[#5D62A9]">
+                可信岗位 · 投递快照字段一致
+              </span>
+              <span v-else-if="detail?.trusted_job" class="rounded-full border border-[#F3D9B1] bg-[#FFF8EC] px-2.5 py-1 text-[10.5px] text-[#9A5B0B]">
+                可信岗位 · 当前快照与历史不同
               </span>
               <span v-else class="rounded-full border border-[#E3E5F0] bg-[#F8F9FC] px-2.5 py-1 text-[10.5px] text-[#7B8097]">
-                仅有服务端投递快照
+                无可信岗位快照
               </span>
               <span v-if="isMock" class="rounded-full border border-[#F3D9B1] bg-[#FFF8EC] px-2.5 py-1 text-[10.5px] text-[#9A5B0B]">合成演示数据</span>
             </div>
@@ -374,6 +391,41 @@ function handleSheetOpen(value: boolean): void {
               </ul>
             </div>
 
+            <div
+              v-if="detail.trusted_job && detail.trusted_job.matches_application_snapshot === false"
+              class="snapshot-alert"
+              role="status"
+            >
+              <div class="snapshot-alert__title">
+                <AlertTriangle :size="14" aria-hidden="true" />历史投递快照与当前岗位快照不同
+              </div>
+              <p>
+                投递记录保存的是创建或收藏时的岗位历史快照；当前可信岗位信息已有变化。系统不会静默替换历史快照，也已停用本投递的 AI 上下文交接，避免 Agent 分析到错误版本。请到岗位探索复核当前岗位后重新交接。
+              </p>
+              <div class="snapshot-alert__grid">
+                <div>
+                  <span>历史投递快照</span>
+                  <strong>{{ application?.job.title }}</strong>
+                  <small>{{ application?.job.company }} · {{ application?.job.cities.join('、') || '城市未提供' }}</small>
+                </div>
+                <div>
+                  <span>当前可信岗位快照</span>
+                  <strong>{{ detail.trusted_job.current_snapshot?.title || '未提供' }}</strong>
+                  <small>{{ detail.trusted_job.current_snapshot?.company || '未提供' }} · {{ detail.trusted_job.current_snapshot?.cities.join('、') || '城市未提供' }}</small>
+                </div>
+              </div>
+            </div>
+            <div
+              v-else-if="!detail.assistant_handoff_available && detail.assistant_handoff_reason"
+              class="snapshot-alert"
+              role="status"
+            >
+              <div class="snapshot-alert__title">
+                <AlertTriangle :size="14" aria-hidden="true" />无法建立精确可信的岗位目标
+              </div>
+              <p>{{ detail.assistant_handoff_reason }}</p>
+            </div>
+
             <!-- 下一步行动 -->
             <section class="detail-card" aria-labelledby="detail-next-actions-title">
               <div class="detail-card__head">
@@ -388,7 +440,7 @@ function handleSheetOpen(value: boolean): void {
                   暂无可读取的下一步安排；部分只读数据源不可用（见上方提示），不能据此判断“没有安排”。
                 </template>
                 <template v-else>
-                  暂无已关联的下一步安排。当前没有可读取的日程、待审批任务或招聘事件；不会猜测面试时间或招聘方回复。
+                  暂无已关联的下一步安排。当前没有可读取的已关联日程或待处理审批；不会把未经确认的招聘事件当作行动，也不会猜测面试时间或招聘方回复。
                 </template>
               </div>
               <div v-else class="space-y-2">
@@ -408,6 +460,18 @@ function handleSheetOpen(value: boolean): void {
                     <p class="mt-1 text-[10px] text-[#989CB0]">来源：{{ action.source }}</p>
                   </div>
                 </article>
+              </div>
+              <div v-if="detail.recruitment_candidates.length" class="candidate-box">
+                <p class="candidate-box__title">待核对招聘候选 · {{ detail.recruitment_candidates.length }} 条</p>
+                <p class="mt-1 text-[10.5px] leading-relaxed text-[#8A5A12]">
+                  仅按公司与岗位名称精确匹配，未经人工确认；以下内容不计入“下一步行动”，请先核对招聘邮件原文。
+                </p>
+                <ul class="mt-2 space-y-1.5">
+                  <li v-for="candidate in detail.recruitment_candidates" :key="`candidate-${candidate.reference_id}`" class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] leading-relaxed text-[#7A5A1C]">
+                    <span class="font-medium">{{ candidate.title }}</span>
+                    <span v-if="candidate.due_at">{{ formatActionDate(candidate.due_at) }}</span>
+                  </li>
+                </ul>
               </div>
             </section>
 
@@ -446,7 +510,7 @@ function handleSheetOpen(value: boolean): void {
                   <div class="min-w-0 flex-1">
                     <p class="text-[12.5px] font-semibold text-[#30324C]">模拟投递人工审批</p>
                     <p class="mt-1 text-[11px] leading-relaxed text-[#7A7F96]">
-                      只有你在此明确发起并批准/拒绝后，审批图才会运行。批准通过不等于执行成功，只有真实的 channel=simulated 回执才表示本地模拟投递已执行。
+                      只有你在此明确发起并批准/拒绝后，审批才会运行。批准通过不等于执行成功，只有后端验证有效的本地模拟投递回执，才表示本地模拟投递已执行。
                     </p>
                   </div>
                 </div>
@@ -474,7 +538,7 @@ function handleSheetOpen(value: boolean): void {
                     </Button>
                   </div>
                   <p class="mt-2 text-[10.5px] leading-relaxed text-[#8A8EA4]">
-                    审批任务绑定当前材料版本、确认快照指纹与投递身份；重复点击会复用同一有效任务。
+                    审批任务会绑定当前选择的材料版本与确认快照；重复点击会复用同一有效任务。
                   </p>
                 </template>
                 <div v-else class="mt-3 rounded-[9px] border border-[#F3D9B1] bg-[#FFF9EE] px-3 py-2.5">
@@ -485,7 +549,7 @@ function handleSheetOpen(value: boolean): void {
                     variant="outline"
                     size="sm"
                     class="mt-2 !h-8 !text-[11.5px]"
-                    :disabled="Boolean(handoffBusy) || props.controller.mutating"
+                    :disabled="Boolean(handoffBusy) || props.controller.mutating || !detail.assistant_handoff_available"
                     @click="handoff('materials')"
                   >
                     <Sparkles :size="13" class="mr-1" />去 AI 助手准备材料
@@ -498,6 +562,7 @@ function handleSheetOpen(value: boolean): void {
                   v-for="block in approvalBlocks"
                   :key="block.approvalKey"
                   :block="block"
+                  :collapse-technical="true"
                   @decide="(decision) => handleApprovalDecision(block.approvalKey, decision)"
                   @resume="() => handleApprovalResume(block.approvalKey)"
                 />
@@ -547,14 +612,14 @@ function handleSheetOpen(value: boolean): void {
                     <p class="text-[10.5px] font-medium text-[#5E6380]">确认快照</p>
                     <p class="mt-1 text-[10.5px] leading-relaxed text-[#7A7F96]">
                       确认于 {{ formatDateTimeCn(material.confirmed.confirmed_at) }}<br />
-                      简历快照确认于 {{ formatDateTimeCn(material.confirmed.resume_confirmed_at) }}<br />
-                      岗位身份 {{ material.confirmed.job_identity }}
+                      简历快照确认于 {{ formatDateTimeCn(material.confirmed.resume_confirmed_at) }}
                     </p>
                     <p class="mt-2 whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-[#4F546B]">{{ materialExcerpt(material.confirmed.content, 360) }}</p>
                     <details class="mt-2 text-[11px] text-[#666B82]">
                       <summary class="cursor-pointer text-[#6366F1]">查看完整确认正文与事实依据</summary>
                       <pre class="mt-2 whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-[#4F546B]">{{ material.confirmed.content }}</pre>
                       <p class="mt-2 text-[10.5px] text-[#8A8EA4]">事实依据 {{ material.confirmed.facts.length }} 条</p>
+                      <p class="mt-1 break-all text-[10.5px] leading-relaxed text-[#8A8EA4]">岗位身份：{{ material.confirmed.job_identity }}</p>
                     </details>
                   </div>
 
@@ -597,6 +662,10 @@ function handleSheetOpen(value: boolean): void {
                     </div>
                     <p class="mt-1 break-words text-[12px] font-medium text-[#3F4462]">{{ item.title }}</p>
                     <p class="mt-0.5 break-words text-[11px] leading-relaxed text-[#7A7F96]">{{ item.detail }}</p>
+                    <details v-if="item.technical" class="mt-1 text-[10.5px] text-[#7A7F96]">
+                      <summary class="cursor-pointer text-[#6366F1]">查看技术记录</summary>
+                      <p class="mt-1 break-all leading-relaxed">{{ item.technical }}</p>
+                    </details>
                   </div>
                 </li>
               </ol>
@@ -636,9 +705,9 @@ function handleSheetOpen(value: boolean): void {
                   <span class="detail-icon detail-icon--gray"><Mail :size="15" /></span>
                   <h3 id="detail-events-title" class="detail-card__title">招聘事件（只读）</h3>
                 </div>
-                <span class="detail-card__hint">按公司 + 岗位精确匹配</span>
+                <span class="detail-card__hint">名称匹配候选 · 未人工确认</span>
               </div>
-              <p class="detail-copy">来自已有招聘邮件事件；不会自动修改投递状态，仍需人工核对原文。</p>
+              <p class="detail-copy">以下事件仅按公司与岗位原文精确匹配，未经人工确认的只作为待核对候选，不会计入下一步行动，也不会自动修改投递状态。</p>
               <div v-if="!detail.recruitment_events.length" class="detail-empty mt-2">
                 暂无匹配的招聘事件。
               </div>
@@ -663,15 +732,18 @@ function handleSheetOpen(value: boolean): void {
                 <span class="detail-icon detail-icon--brand shrink-0"><Sparkles :size="15" /></span>
                 <div class="min-w-0">
                   <h3 id="detail-ai-title" class="detail-card__title">带着这条投递去问 AI 助手</h3>
-                  <p class="mt-1 text-[11px] leading-relaxed text-[#7A7F96]">
-                    只绑定服务端可信投递/岗位上下文并预填用户意图；不会自动发送消息、自动调用模型、自动创建或批准审批。数据授权与发送仍由你在 AI 助手独立确认。
+                  <p v-if="detail.assistant_handoff_available" class="mt-1 text-[11px] leading-relaxed text-[#7A7F96]">
+                    将以与投递快照字段一致的服务端当前可信岗位建立精确目标，不改写投递记录中的历史快照；只预填用户意图，不会自动发送消息、自动调用模型、自动创建或批准审批。投递记录读取授权、数据授权与发送仍由你在 AI 助手独立确认。
+                  </p>
+                  <p v-else class="mt-1 text-[11px] leading-relaxed text-[#8A5A12]">
+                    AI 交接已停用：{{ detail.assistant_handoff_reason }}
                   </p>
                   <div class="mt-2.5 flex flex-wrap gap-2">
-                    <Button size="sm" class="!h-8 !text-[11.5px]" :disabled="Boolean(handoffBusy) || props.controller.mutating" @click="handoff('analysis')">
+                    <Button size="sm" class="!h-8 !text-[11.5px]" :disabled="Boolean(handoffBusy) || props.controller.mutating || !detail.assistant_handoff_available" @click="handoff('analysis')">
                       <LoaderCircle v-if="handoffBusy === 'analysis'" :size="13" class="mr-1 animate-spin" /><Sparkles v-else :size="13" class="mr-1" />
                       分析投递进展
                     </Button>
-                    <Button variant="outline" size="sm" class="!h-8 !text-[11.5px]" :disabled="Boolean(handoffBusy) || props.controller.mutating" @click="handoff('materials')">
+                    <Button variant="outline" size="sm" class="!h-8 !text-[11.5px]" :disabled="Boolean(handoffBusy) || props.controller.mutating || !detail.assistant_handoff_available" @click="handoff('materials')">
                       <LoaderCircle v-if="handoffBusy === 'materials'" :size="13" class="mr-1 animate-spin" />
                       准备材料草稿
                     </Button>
@@ -769,6 +841,51 @@ function handleSheetOpen(value: boolean): void {
   font-size: 11.5px;
   line-height: 1.65;
 }
+.snapshot-alert {
+  margin-bottom: 12px;
+  border: 1px solid #ecd4ab;
+  border-radius: 10px;
+  background: #fffaf0;
+  padding: 10px 11px;
+  color: #80591c;
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+.snapshot-alert__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #725017;
+  font-size: 12px;
+  font-weight: 600;
+}
+.snapshot-alert p { margin: 5px 0 0; }
+.snapshot-alert__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 8px;
+}
+.snapshot-alert__grid > div {
+  min-width: 0;
+  border: 1px solid #efe0c6;
+  border-radius: 8px;
+  background: #fffdf8;
+  padding: 7px 8px;
+}
+.snapshot-alert__grid span,
+.snapshot-alert__grid small { display: block; font-size: 10px; line-height: 1.5; }
+.snapshot-alert__grid span { color: #947546; }
+.snapshot-alert__grid strong { display: block; margin-top: 1px; overflow-wrap: anywhere; color: #5e451c; font-size: 11.5px; font-weight: 600; }
+.snapshot-alert__grid small { color: #8a6b3d; }
+.candidate-box {
+  margin-top: 10px;
+  border: 1px dashed #ecd4ab;
+  border-radius: 9px;
+  background: #fffbf4;
+  padding: 9px 10px;
+}
+.candidate-box__title { margin: 0; color: #80591c; font-size: 11px; font-weight: 600; }
 .next-action {
   display: flex;
   gap: 9px;
@@ -853,5 +970,6 @@ function handleSheetOpen(value: boolean): void {
 .timeline__dot.is-status { border-color: #6366f1; background: #eef0ff; }
 @media (max-width: 420px) {
   .detail-card { padding: 12px 11px; }
+  .snapshot-alert__grid { grid-template-columns: 1fr; }
 }
 </style>

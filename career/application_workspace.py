@@ -23,14 +23,14 @@ from career.application_contracts import (
 )
 from career.db.errors import ApplicationNotFoundError
 from career.db.memory_repository import ALLOWED_TRANSITIONS
-from career.db.models import Application, ApplicationStatus
+from career.db.models import Application, ApplicationStatus, JobSnapshot
 from career.db.service import ApplicationService, MaterialRecordService
 from career.feedback.service import ApplicationFeedbackService
-from career.jobs.exploration_models import job_snapshot_hash
+from career.jobs.exploration_errors import JobReferenceNotFoundError, JobSnapshotStaleError
+from career.jobs.exploration_models import TrustedJobHandoffRequest, TrustedJobRecord
 from career.jobs.exploration_service import JobExplorationService
-from career.jobs.models import Job
 from career.mail.event_repository import MailEventRepository
-from career.mail.events import JobMailEvent, MailEventStatus, MailEventType
+from career.mail.events import JobMailEvent, MailEventType
 from career.schedule.models import ScheduleItem, TimeRange
 from career.schedule.service import ScheduleService
 from career.schemas import ConfirmedResume
@@ -38,6 +38,7 @@ from career.schemas import ConfirmedResume
 
 ApplicationSort = Literal["updated_desc", "created_desc", "created_asc"]
 ACTION_STATUSES = {"awaiting_decision", "approved_not_executed", "resumable"}
+ACTIVE_MAIL_CANDIDATE_STATUSES = {"extracted", "needs_review"}
 DIRECT_TRANSITION_ORDER = {
     ApplicationStatus.INTERVIEWING: 0,
     ApplicationStatus.OFFERED: 1,
@@ -87,7 +88,7 @@ def _same_text(left: str, right: str) -> bool:
 
 
 def _matches_application(event: JobMailEvent, application: Application) -> bool:
-    """只按公司与岗位原文精确匹配；缺任一字段不猜测归属。"""
+    """只按公司与岗位原文精确匹配；缺任一字段不猜测归属，也绝不视为已确认关联。"""
     return _same_text(event.company, application.job.company) and _same_text(
         event.position, application.job.title
     )
@@ -205,7 +206,7 @@ class ApplicationManagementService:
 
     @staticmethod
     def _approval_action(view: dict) -> ApplicationActionResponse | None:
-        if view.get("staleReason"):
+        if view.get("staleReason") or view.get("checkpointError"):
             return None
         execution_status = str(view.get("executionStatus") or "")
         if execution_status not in ACTION_STATUSES:
@@ -252,25 +253,28 @@ class ApplicationManagementService:
         )
 
     @staticmethod
-    def _mail_action(event: JobMailEvent, now: datetime) -> ApplicationActionResponse | None:
+    def _mail_candidate_action(
+        event: JobMailEvent, now: datetime
+    ) -> ApplicationActionResponse | None:
+        status_value = getattr(event.status, "value", str(event.status))
+        if status_value not in ACTIVE_MAIL_CANDIDATE_STATUSES:
+            return None
         if event.event_type in (MailEventType.INTERVIEW, MailEventType.WRITTEN_TEST):
             due = event.event_time
             if due is None or due <= now:
                 return None
-            title = f"{EVENT_TYPE_LABELS[event.event_type]}（招聘邮件事件）"
-            detail_parts = []
+            title = f"{EVENT_TYPE_LABELS[event.event_type]}（待核对候选）"
+            detail_parts = ["仅按公司与岗位名称精确匹配，未经人工确认"]
             if event.location:
                 detail_parts.append(f"地点：{event.location}")
         elif event.event_type is MailEventType.DEADLINE:
             due = event.deadline
             if due is None or due <= now:
                 return None
-            title = "申请截止时间（招聘邮件事件）"
-            detail_parts = []
+            title = "申请截止时间（待核对候选）"
+            detail_parts = ["仅按公司与岗位名称精确匹配，未经人工确认"]
         else:
             return None
-        if event.status is not MailEventStatus.LINKED:
-            detail_parts.append("来源为招聘邮件事件，尚未完成人工关联，请核对原文")
         if event.warnings:
             detail_parts.append("；".join(event.warnings[:2]))
         return ApplicationActionResponse(
@@ -278,7 +282,7 @@ class ApplicationManagementService:
             title=title,
             detail=" · ".join(detail_parts),
             due_at=due,
-            source="招聘邮件事件（只读）",
+            source="招聘邮件事件候选（只读）",
             reference_id=event.event_id,
         )
 
@@ -302,14 +306,25 @@ class ApplicationManagementService:
             if item.time_range.end.astimezone(timezone.utc) <= now:
                 continue
             actions.append(cls._schedule_action(item))
+        actions.sort(key=_action_sort_key)
+        return actions
+
+    @classmethod
+    def _recruitment_candidates_for(
+        cls,
+        application: Application,
+        auxiliary: _AuxiliaryContext,
+        now: datetime,
+    ) -> list[ApplicationActionResponse]:
+        candidates: list[ApplicationActionResponse] = []
         for event in auxiliary.mail_events:
             if not _matches_application(event, application):
                 continue
-            action = cls._mail_action(event, now)
+            action = cls._mail_candidate_action(event, now)
             if action is not None:
-                actions.append(action)
-        actions.sort(key=_action_sort_key)
-        return actions
+                candidates.append(action)
+        candidates.sort(key=_action_sort_key)
+        return candidates
 
     @staticmethod
     def _sort_applications(applications: list[Application], sort: ApplicationSort) -> list[Application]:
@@ -347,15 +362,15 @@ class ApplicationManagementService:
             ]
         ordered = self._sort_applications(filtered, sort)
         auxiliary = self._collect_auxiliary(now=now)
-        items = [
-            ApplicationListItemResponse(
+        items: list[ApplicationListItemResponse] = []
+        for item in ordered:
+            actions = self._actions_for(item, auxiliary, now)
+            candidates = self._recruitment_candidates_for(item, auxiliary, now)
+            items.append(ApplicationListItemResponse(
                 application=ApplicationResponse.model_validate(item),
-                next_action=next(
-                    iter(self._actions_for(item, auxiliary, now)), None
-                ),
-            )
-            for item in ordered
-        ]
+                next_action=actions[0] if actions else None,
+                recruitment_candidate_count=len(candidates),
+            ))
         return ApplicationWorkspaceResponse(
             summary=ApplicationSummaryResponse(total=len(rows), counts=counts),
             items=items,
@@ -400,18 +415,8 @@ class ApplicationManagementService:
                 item.event_id,
             )
         )
-        record = self.trusted_registry.get(application.job.identity)
-        trusted_job = (
-            ApplicationTrustedJobReferenceResponse(
-                job_identity=application.job.identity,
-                snapshot_hash=record.snapshot_hash,
-                source_label=record.source_label,
-                origin=record.origin,
-                snapshot_kind=record.snapshot_kind,
-                recorded_at=record.recorded_at,
-            )
-            if record is not None
-            else None
+        _record, trusted_job, handoff_available, handoff_reason = (
+            self._trusted_job_context(application)
         )
         allowed = ALLOWED_TRANSITIONS.get(application.status, frozenset())
         direct = sorted(
@@ -440,9 +445,12 @@ class ApplicationManagementService:
                 )
                 for event in related_events
             ],
+            recruitment_candidates=self._recruitment_candidates_for(application, auxiliary, now),
             direct_transitions=direct,
             requires_approval_to_submit=ApplicationStatus.SUBMITTED in allowed,
             trusted_job=trusted_job,
+            assistant_handoff_available=handoff_available,
+            assistant_handoff_reason=handoff_reason,
             warnings=warnings,
             generated_at=now,
         )
@@ -468,37 +476,71 @@ class ApplicationManagementService:
         application_id: str,
         payload: ApplicationAssistantHandoffRequest,
     ) -> ApplicationAssistantHandoffResponse:
-        """按服务端事实绑定助手岗位上下文；不发消息、不调用模型、不新建审批。"""
-        if self._assistant is None:
+        """绑定精确可信岗位目标；不发消息、不授权投递读取、不调用模型、不新建审批。"""
+        if self._assistant is None or self._job_exploration.assistant_service is None:
             raise RuntimeError("助手服务未装配，无法交接投递上下文。")
         application = self._require(application_id)
-        record = self.trusted_registry.get(application.job.identity)
-        if record is not None:
-            job = record.job
-            snapshot_hash = record.snapshot_hash
-            context_source = "trusted_registry"
-        else:
-            snapshot = application.job
-            job = Job(
-                source=snapshot.source,
-                source_job_id=snapshot.source_job_id,
-                title=snapshot.title,
-                company=snapshot.company,
-                cities=list(snapshot.cities),
-                source_url=snapshot.source_url,
-            )
-            snapshot_hash = job_snapshot_hash(job)
-            context_source = "application_snapshot"
-        result = self._assistant.set_trusted_jobs(payload.session_id, [job])
+        record, _trusted_job, handoff_available, handoff_reason = (
+            self._trusted_job_context(application)
+        )
+        if record is None:
+            raise JobReferenceNotFoundError(handoff_reason)
+        if not handoff_available:
+            raise JobSnapshotStaleError(handoff_reason)
+        result = self._job_exploration.handoff_job(TrustedJobHandoffRequest(
+            session_id=payload.session_id,
+            job_identity=record.identity,
+            snapshot_hash=record.snapshot_hash,
+        ))
         return ApplicationAssistantHandoffResponse(
             session_id=payload.session_id,
             application_id=application.application_id,
-            job_identity=job.identity,
-            snapshot_hash=snapshot_hash,
-            stored_count=int(result.get("storedCount", 0)),
-            session_job_count=int(result.get("sessionJobCount", 0)),
-            context_source=context_source,
+            job_identity=record.identity,
+            snapshot_hash=record.snapshot_hash,
+            stored_count=result.stored_count,
+            session_job_count=result.session_job_count,
+            context_source="trusted_registry",
         )
+
+    def _trusted_job_context(
+        self, application: Application
+    ) -> tuple[
+        TrustedJobRecord | None,
+        ApplicationTrustedJobReferenceResponse | None,
+        bool,
+        str,
+    ]:
+        """区分投递历史快照与当前可信快照；不匹配时不提供可交接目标。"""
+        record = self.trusted_registry.get(application.job.identity)
+        if record is None:
+            return (
+                None,
+                None,
+                False,
+                "该投递没有当前服务端可信岗位记录，无法建立精确的 AI 目标。"
+                "请先到岗位探索重新搜索并核验对应岗位；系统不会用投递快照伪造可信引用。",
+            )
+        current_snapshot = JobSnapshot.from_job(record.job)
+        matches = current_snapshot == application.job
+        reference = ApplicationTrustedJobReferenceResponse(
+            job_identity=application.job.identity,
+            snapshot_hash=record.snapshot_hash,
+            source_label=record.source_label,
+            origin=record.origin,
+            snapshot_kind=record.snapshot_kind,
+            recorded_at=record.recorded_at,
+            current_snapshot=current_snapshot,
+            matches_application_snapshot=matches,
+        )
+        if not matches:
+            return (
+                record,
+                reference,
+                False,
+                "投递记录保存的是历史岗位快照，与当前可信岗位快照不一致；系统不会静默替换。"
+                "请到岗位探索复核当前岗位后重新交接。",
+            )
+        return record, reference, True, ""
 
 
 __all__ = ["ApplicationManagementService"]

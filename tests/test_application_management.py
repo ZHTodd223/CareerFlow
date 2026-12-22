@@ -4,12 +4,14 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from career.api.app import create_app
+from career.agent_tools.job_tools import SESSION_CONFIG_KEY, make_match_jobs_tool
 from career.application_workspace import ApplicationManagementService
 from career.business_services import build_business_services
 from career.db.errors import RepositoryUnavailableError
@@ -26,6 +28,7 @@ from career.materials.models import (
     MaterialType,
 )
 from career.materials.service import MaterialService
+from career.matching.service import MatchingService
 from career.schedule.models import ScheduleItem, ScheduleKind, TimeRange
 from career.schemas import ConfirmedResume, EvidenceFact, JobPreferences, ResumeProfile
 
@@ -166,11 +169,14 @@ class ApplicationManagementApiTests(unittest.TestCase):
         event_type: MailEventType = MailEventType.INTERVIEW,
         event_time: datetime | None = None,
         deadline: datetime | None = None,
+        status: MailEventStatus = MailEventStatus.NEEDS_REVIEW,
+        message_key: str | None = None,
     ) -> JobMailEvent:
         mailbox = MailboxKey(account_id="synthetic-account", mailbox="INBOX")
+        key = message_key or event_type.value
         message = MailMessage(
             mailbox=mailbox,
-            message_id=f"synthetic-{job.source_job_id}-{event_type.value}",
+            message_id=f"synthetic-{job.source_job_id}-{key}",
             uid=1,
             uid_validity=1,
             subject="合成招聘事件测试邮件",
@@ -178,12 +184,12 @@ class ApplicationManagementApiTests(unittest.TestCase):
             body_text="合成招聘事件测试正文。",
         )
         event = JobMailEvent(
-            event_id=f"event-{job.source_job_id}-{event_type.value}",
+            event_id=f"event-{job.source_job_id}-{key}",
             mailbox=mailbox,
             source_message_id=message.message_id,
             event_index=0,
             event_type=event_type,
-            status=MailEventStatus.NEEDS_REVIEW,
+            status=status,
             company=job.company,
             position=job.title,
             event_time=event_time,
@@ -408,7 +414,7 @@ class ApplicationManagementApiTests(unittest.TestCase):
             updated_at=self.now,
         ))
         interview_at = self.now + timedelta(days=1)
-        self.add_mail_event(job=job, event_type=MailEventType.INTERVIEW, event_time=interview_at)
+        interview_event = self.add_mail_event(job=job, event_type=MailEventType.INTERVIEW, event_time=interview_at)
         wrong_company = make_job("c5-wrong", title=job.title, company="不匹配合成公司")
         self.add_mail_event(
             job=wrong_company,
@@ -418,12 +424,26 @@ class ApplicationManagementApiTests(unittest.TestCase):
         detail_actions = self.client.get(
             f"/api/applications/{application_id}/detail"
         ).json()
-        self.assertEqual([item["kind"] for item in detail_actions["next_actions"]], ["mail_event", "schedule"])
+        # 只有明确关联到该投递的日程进入行动；精确名称匹配但未确认的邮件事件仅作为候选。
+        self.assertEqual([item["kind"] for item in detail_actions["next_actions"]], ["schedule"])
+        self.assertEqual(len(detail_actions["recruitment_candidates"]), 1)
+        candidate = detail_actions["recruitment_candidates"][0]
+        self.assertEqual(candidate["kind"], "mail_event")
+        self.assertEqual(candidate["reference_id"], interview_event.event_id)
+        self.assertIn("待核对候选", candidate["title"])
+        self.assertIn("未经人工确认", candidate["detail"])
         self.assertEqual(len(detail_actions["recruitment_events"]), 1)
         self.assertEqual(detail_actions["recruitment_events"][0]["event_type"], "interview")
         self.assertEqual(len(detail_actions["feedbacks"]), 1)
         self.assertEqual(detail_actions["feedbacks"][0]["source"], "recruiter")
         self.assertNotIn("mailbox", detail_actions["recruitment_events"][0])
+        workspace_actions = self.client.get("/api/applications/workspace").json()
+        workspace_item = next(
+            item for item in workspace_actions["items"]
+            if item["application"]["application_id"] == application_id
+        )
+        self.assertEqual(workspace_item["next_action"]["kind"], "schedule")
+        self.assertEqual(workspace_item["recruitment_candidate_count"], 1)
         # 反馈只是反馈，不伪造状态变更。
         self.assertEqual(detail_actions["status_events"], [])
 
@@ -552,6 +572,13 @@ class ApplicationManagementApiTests(unittest.TestCase):
         job = make_job("c5-handoff-1", title="后端平台实习生", company="交接合成公司")
         application = self.create_application(job)
         application_id = application["application_id"]
+        record_before = self.registry.get(job.identity)
+        self.assertIsNotNone(record_before)
+        detail_before = self.client.get(f"/api/applications/{application_id}/detail").json()
+        self.assertTrue(detail_before["assistant_handoff_available"])
+        self.assertEqual(detail_before["assistant_handoff_reason"], "")
+        self.assertTrue(detail_before["trusted_job"]["matches_application_snapshot"])
+        self.assertEqual(detail_before["trusted_job"]["current_snapshot"]["title"], job.title)
         session_id = self.new_session("投递分析")
         baseline_session = self.client.get(f"/api/assistant/sessions/{session_id}").json()
         self.assertEqual(len(baseline_session.get("messages", [])), 0)
@@ -575,6 +602,31 @@ class ApplicationManagementApiTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/approvals").json(), [])
         trusted_state = self.app.state.assistant_service.session_store.for_session(session_id)
         self.assertEqual([item.identity for item in trusted_state.jobs()], [job.identity])
+        self.assertIsNotNone(trusted_state.handoff_target)
+        self.assertEqual(trusted_state.handoff_target.identity, job.identity)
+        self.assertEqual(trusted_state.handoff_target.snapshot_hash, record_before.snapshot_hash)
+        self.assertTrue(trusted_state.handoff_target_is_current())
+        self.assertFalse(trusted_state.application_consent_for_external_model)
+        self.assertFalse(trusted_state.consent_for_external_model)
+        target = self.registry.session_target(session_id)
+        self.assertEqual(target["job_identity"], job.identity)
+        self.assertEqual(target["snapshot_hash"], record_before.snapshot_hash)
+        self.assertTrue(target["is_current"])
+
+        # C4 的无 identity 工具调用仍直接使用刚绑定的目标，不触发重新搜索或其他岗位。
+        trusted_state.confirmed_resume = self.current_resume
+        self.assertTrue(trusted_state.grant_consent())
+        match_tool = make_match_jobs_tool(
+            MatchingService(),
+            store=self.app.state.assistant_service.session_store,
+            as_of=lambda: self.now.date(),
+        )
+        runtime = SimpleNamespace(config={"configurable": {SESSION_CONFIG_KEY: session_id}})
+        matched = match_tool.func(runtime=runtime)
+        self.assertEqual(matched["status"], "ok")
+        self.assertEqual(matched["data"]["matched_count"], 1)
+        self.assertEqual(matched["data"]["matches"][0]["identity"], job.identity)
+        self.assertFalse(trusted_state.application_consent_for_external_model)
 
         missing_session = self.client.post(
             f"/api/applications/{application_id}/assistant-handoff",
@@ -594,20 +646,171 @@ class ApplicationManagementApiTests(unittest.TestCase):
             422,
         )
 
-        # 旧记录没有岗位探索可信摘要时，只使用服务端已保存的投递快照，不信任浏览器对象。
+        # 旧记录没有可信登记时明确拒绝，不能把投递快照伪造成可信引用或静默换岗位。
         legacy_job = make_job("c5-handoff-legacy", title="旧接口岗位", company="旧记录合成公司")
         legacy = self.client.post(
             "/api/applications",
             json={"job": legacy_job.model_dump(mode="json"), "note": "旧接口"},
         )
         self.assertEqual(legacy.status_code, 201, legacy.text)
+        legacy_application_id = legacy.json()["application_id"]
+        legacy_detail = self.client.get(f"/api/applications/{legacy_application_id}/detail").json()
+        self.assertFalse(legacy_detail["assistant_handoff_available"])
+        self.assertIsNone(legacy_detail["trusted_job"])
+        self.assertIn("无法建立精确", legacy_detail["assistant_handoff_reason"])
         legacy_handoff = self.client.post(
-            f"/api/applications/{legacy.json()['application_id']}/assistant-handoff",
+            f"/api/applications/{legacy_application_id}/assistant-handoff",
             json={"session_id": session_id},
         )
-        self.assertEqual(legacy_handoff.status_code, 200, legacy_handoff.text)
-        self.assertEqual(legacy_handoff.json()["context_source"], "application_snapshot")
-        self.assertEqual(legacy_handoff.json()["job_identity"], legacy_job.identity)
+        self.assertEqual(legacy_handoff.status_code, 404, legacy_handoff.text)
+        self.assertEqual(legacy_handoff.json()["detail"]["code"], "job_reference_not_found")
+        self.assertEqual([item.identity for item in trusted_state.jobs()], [job.identity])
+
+        # 搜索/重新登记带来的新摘要不能覆盖已绑定快照，也不能绕过目标失效校验。
+        changed = make_job("c5-handoff-1", title=job.title, company=job.company)
+        changed = changed.model_copy(update={"description": "重新搜索得到的更新正文（不得覆盖已绑定快照）"})
+        trusted_state.remember_jobs([changed])
+        self.assertEqual(trusted_state.job(job.identity).description, job.description)
+        self.assertEqual(trusted_state.handoff_snapshot_preserved, 1)
+        self.assertTrue(trusted_state.handoff_target_is_current())
+        self.register(changed)
+        self.assertFalse(trusted_state.handoff_target_is_current())
+        self.assertEqual(trusted_state.job(job.identity).description, job.description)
+
+    def test_handoff_refuses_changed_snapshot_without_silent_replacement(self):
+        job = make_job("c5-mismatch-1", title="历史岗位名", company="快照合成公司")
+        item = self.register(job)[0]
+        created = self.create_from_ref(item)
+        self.assertEqual(created.status_code, 201, created.text)
+        application_id = created.json()["application_id"]
+        changed = job.model_copy(update={"title": "当前岗位名", "requirements": "更新后的当前要求"})
+        self.register(changed)
+
+        detail = self.client.get(f"/api/applications/{application_id}/detail").json()
+        self.assertEqual(detail["application"]["job"]["title"], "历史岗位名")
+        self.assertEqual(detail["trusted_job"]["current_snapshot"]["title"], "当前岗位名")
+        self.assertFalse(detail["trusted_job"]["matches_application_snapshot"])
+        self.assertFalse(detail["assistant_handoff_available"])
+        self.assertIn("历史岗位快照", detail["assistant_handoff_reason"])
+        self.assertIn("不会静默替换", detail["assistant_handoff_reason"])
+        self.assertEqual(detail["next_actions"], [])
+
+        session_id = self.new_session("快照冲突")
+        response = self.client.post(
+            f"/api/applications/{application_id}/assistant-handoff",
+            json={"session_id": session_id},
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "job_snapshot_stale")
+        state = self.app.state.assistant_service.session_store.for_session(session_id)
+        self.assertEqual(state.jobs(), [])
+        self.assertIsNone(state.handoff_target)
+        self.assertFalse(state.application_consent_for_external_model)
+        self.assertEqual(
+            self.client.get(f"/api/assistant/sessions/{session_id}").json()["messages"],
+            [],
+        )
+
+    def test_exact_name_matches_are_candidates_not_actions_and_inactive_events_excluded(self):
+        job = make_job("c5-candidate-1", title="节奏分析师", company="候选合成公司")
+        created = self.create_application(job)
+        application_id = created["application_id"]
+        interview = self.add_mail_event(
+            job=job,
+            event_type=MailEventType.INTERVIEW,
+            event_time=self.now + timedelta(days=2),
+        )
+        detail = self.client.get(f"/api/applications/{application_id}/detail").json()
+        self.assertEqual(detail["next_actions"], [])
+        self.assertEqual(len(detail["recruitment_candidates"]), 1)
+        self.assertEqual(detail["recruitment_candidates"][0]["reference_id"], interview.event_id)
+        self.assertIn("未经人工确认", detail["recruitment_candidates"][0]["detail"])
+        workspace = self.client.get("/api/applications/workspace").json()
+        item = next(
+            item for item in workspace["items"]
+            if item["application"]["application_id"] == application_id
+        )
+        self.assertIsNone(item["next_action"])
+        self.assertEqual(item["recruitment_candidate_count"], 1)
+
+        # linked 表示已进入后续流程，不能再次作为待处理候选；原始事件仍保留只读审计。
+        self.add_mail_event(
+            job=job,
+            event_type=MailEventType.INTERVIEW,
+            event_time=self.now + timedelta(days=3),
+            status=MailEventStatus.LINKED,
+            message_key="linked",
+        )
+        self.add_mail_event(
+            job=job,
+            event_type=MailEventType.WRITTEN_TEST,
+            event_time=self.now + timedelta(days=1),
+            status=MailEventStatus.EXTRACTED,
+            message_key="extracted",
+        )
+        self.add_mail_event(
+            job=job,
+            event_type=MailEventType.DEADLINE,
+            deadline=self.now - timedelta(hours=1),
+            message_key="past",
+        )
+        wrong_position = job.model_copy(update={"title": "另一个岗位"})
+        self.add_mail_event(
+            job=wrong_position,
+            event_type=MailEventType.INTERVIEW,
+            event_time=self.now + timedelta(hours=4),
+            message_key="wrong-position",
+        )
+        detail = self.client.get(f"/api/applications/{application_id}/detail").json()
+        self.assertEqual(detail["next_actions"], [])
+        self.assertEqual(len(detail["recruitment_candidates"]), 2)
+        self.assertEqual(
+            [candidate["reference_id"] for candidate in detail["recruitment_candidates"]],
+            ["event-c5-candidate-1-extracted", interview.event_id],
+        )
+        self.assertEqual(len(detail["recruitment_events"]), 4)
+        self.assertTrue(any(event["status"] == "linked" for event in detail["recruitment_events"]))
+
+        # 只有显式 linked_application_id 的日程才提升为下一步行动；候选不参与下一步行动。
+        future_start = self.now + timedelta(days=2)
+        self.app.state.schedule_service.create(ScheduleItem(
+            item_id="c5-candidate-schedule",
+            title="合成联系确认",
+            kind=ScheduleKind.INTERVIEW,
+            time_range=TimeRange(start=future_start, end=future_start + timedelta(hours=1)),
+            linked_application_id=application_id,
+            created_at=self.now,
+            updated_at=self.now,
+        ))
+        detail = self.client.get(f"/api/applications/{application_id}/detail").json()
+        self.assertEqual([action["kind"] for action in detail["next_actions"]], ["schedule"])
+        self.assertEqual(len(detail["recruitment_candidates"]), 2)
+        workspace = self.client.get("/api/applications/workspace").json()
+        item = next(
+            item for item in workspace["items"]
+            if item["application"]["application_id"] == application_id
+        )
+        self.assertEqual(item["next_action"]["kind"], "schedule")
+        self.assertEqual(item["recruitment_candidate_count"], 2)
+
+    def test_invalid_or_stale_approval_states_never_become_next_actions(self):
+        base = {
+            "taskId": "task-x",
+            "createdAt": self.now.isoformat(),
+            "materialVersion": 1,
+            "materialType": "cover_letter",
+            "executionStatus": "awaiting_decision",
+        }
+        self.assertIsNotNone(self.management._approval_action(base))
+        for field_name, value in (
+            ("staleReason", "材料或岗位已变更"),
+            ("checkpointError", "检查点不可读"),
+            ("executionStatus", "invalid"),
+            ("executionStatus", "rejected"),
+            ("executionStatus", "unknown"),
+        ):
+            case = {**base, field_name: value}
+            self.assertIsNone(self.management._approval_action(case))
 
     def test_auxiliary_failures_are_visible_and_primary_db_failure_is_not_mocked(self):
         job = make_job("c5-failure-1", title="稳定性实习生", company="错误合成公司")

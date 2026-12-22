@@ -139,13 +139,14 @@ export function useMockApplications(): ApplicationsController {
       items: sorted.map((record) => ({
         application: cloneMock(record),
         next_action: cloneMock(details[record.application_id]?.next_actions[0] ?? null),
+        recruitment_candidate_count: details[record.application_id]?.recruitment_candidates.length ?? 0,
       })),
       total_filtered: sorted.length,
       keyword: query.keyword.trim(),
       status: query.status === "all" ? null : query.status,
       sort: query.sort,
       generated_at: new Date().toISOString(),
-      warnings: [MOCK_APPLICATIONS_WARNING],
+      warnings: [],
       existing_job_identities: records.value.map((record) => identityOf(record.job)),
     };
     loading.value = false;
@@ -216,6 +217,7 @@ export function useMockApplications(): ApplicationsController {
       approvals: [],
       feedbacks: [],
       recruitment_events: [],
+      recruitment_candidates: [],
       direct_transitions: ["cancelled"],
       requires_approval_to_submit: true,
       trusted_job: {
@@ -225,7 +227,11 @@ export function useMockApplications(): ApplicationsController {
         origin: item.origin,
         snapshot_kind: item.snapshot_kind,
         recorded_at: item.recorded_at,
+        current_snapshot: snapshotOf(item.job),
+        matches_application_snapshot: true,
       },
+      assistant_handoff_available: true,
+      assistant_handoff_reason: "",
       warnings: [MOCK_APPLICATIONS_WARNING],
       generated_at: now,
     };

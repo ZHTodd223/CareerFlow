@@ -25,6 +25,9 @@ const nodePositions: Record<string, { x: number; y: number }> = {
 const stages = computed(() => JOURNEY_STAGE_DEFINITIONS.map((stage) => ({
   ...stage,
   count: summaryStageCount(props.summary, stage.key),
+  displayCount: stage.key === "written_test"
+    ? "—"
+    : String(summaryStageCount(props.summary, stage.key)),
   position: nodePositions[stage.key],
 })));
 
@@ -72,19 +75,19 @@ const closedCount = computed(() => summaryStageCount(props.summary, "closed"));
         ]"
         :style="{ left: `${stage.position.x}%`, top: `${stage.position.y}%` }"
         :aria-pressed="activeStage === stage.key"
-        :aria-label="`${stage.label}：${stage.count} 条记录。${stage.hint}`"
+        :aria-label="stage.key === 'written_test' ? `笔试：${stage.hint}` : `${stage.label}：${stage.count} 条记录。${stage.hint}`"
         @click="emit('select', stage.key)"
       >
-        <span class="journey-node__circle" aria-hidden="true">{{ stage.count }}</span>
+        <span class="journey-node__circle" aria-hidden="true">{{ stage.displayCount }}</span>
         <span class="journey-node__label">{{ stage.label }}</span>
-        <span v-if="stage.key === 'written_test'" class="journey-node__flag">状态机未单列</span>
+        <span v-if="stage.key === 'written_test'" class="journey-node__flag">暂未独立统计</span>
       </button>
     </div>
 
     <div class="journey-foot">
       <p>
         <ArrowRight :size="13" :stroke-width="1.8" aria-hidden="true" />
-        <span>点选阶段查看行动清单；“笔试”没有独立业务状态，因此不虚增记录数。</span>
+        <span>点选阶段查看行动清单；“笔试”暂未独立统计，不以 0 误报。</span>
       </p>
       <button
         type="button"

@@ -53,17 +53,19 @@ function nextActionsFor(status: ApplicationStatus, seed: number): ApplicationAct
       reference_id: `mock-schedule-${seed}`,
     }];
   }
-  if (status === "interviewing") {
-    return [{
-      kind: "mail_event",
-      title: "合成演示：笔试安排（招聘邮件事件）",
-      detail: "虚构邮件事件 · 尚未完成人工关联，请核对原文",
-      due_at: iso(NOW + 3 * DAY),
-      source: "招聘邮件事件（合成演示）",
-      reference_id: `mock-event-${seed}`,
-    }];
-  }
   return [];
+}
+
+function candidateActionFor(event: ApplicationRecruitmentEvent): ApplicationAction {
+  const label = event.event_type === "written_test" ? "笔试安排" : "面试安排";
+  return {
+    kind: "mail_event",
+    title: `合成演示：${label}（待核对候选）`,
+    detail: "虚构邮件事件 · 仅按公司与岗位名称精确匹配，未经人工确认",
+    due_at: event.event_time,
+    source: "招聘邮件事件候选（合成演示）",
+    reference_id: event.event_id,
+  };
 }
 
 function eventsFor(
@@ -275,6 +277,7 @@ export function createMockApplicationSeed(): MockApplicationSeed {
     const recruitmentEvents: ApplicationRecruitmentEvent[] = spec.status === "interviewing"
       ? [makeReplyEvent(record, seed)]
       : [];
+    const recruitmentCandidates = recruitmentEvents.map(candidateActionFor);
     const feedbacks: ApplicationFeedback[] = [];
     if (spec.id === "mock-app-6") {
       feedbacks.push({
@@ -304,6 +307,7 @@ export function createMockApplicationSeed(): MockApplicationSeed {
       approvals,
       feedbacks,
       recruitment_events: recruitmentEvents,
+      recruitment_candidates: recruitmentCandidates,
       direct_transitions: directTransitions(spec.status),
       requires_approval_to_submit: spec.status === "draft",
       trusted_job: {
@@ -313,8 +317,12 @@ export function createMockApplicationSeed(): MockApplicationSeed {
         origin: item.origin,
         snapshot_kind: item.snapshot_kind,
         recorded_at: item.recorded_at,
+        current_snapshot: snapshotOf(item),
+        matches_application_snapshot: true,
       },
-      warnings: ["Mock 合成演示数据：记录、时间线、材料与回执均为虚构。"],
+      assistant_handoff_available: true,
+      assistant_handoff_reason: "",
+      warnings: [],
       generated_at: iso(NOW),
     };
     records.push(record);

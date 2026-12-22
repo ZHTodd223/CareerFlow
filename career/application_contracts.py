@@ -49,7 +49,7 @@ class ApplicationAssistantHandoffResponse(BaseModel):
     snapshot_hash: str
     stored_count: int
     session_job_count: int
-    context_source: Literal["trusted_registry", "application_snapshot"]
+    context_source: Literal["trusted_registry"]
 
 
 class ApplicationActionResponse(BaseModel):
@@ -108,6 +108,8 @@ class ApplicationTrustedJobReferenceResponse(BaseModel):
     origin: str
     snapshot_kind: str
     recorded_at: AwareDatetime
+    current_snapshot: JobSnapshot | None = None
+    matches_application_snapshot: bool | None = None
 
 
 class MaterialFactResponse(BaseModel):
@@ -161,6 +163,7 @@ class MaterialResponse(BaseModel):
 class ApplicationListItemResponse(BaseModel):
     application: ApplicationResponse
     next_action: ApplicationActionResponse | None = None
+    recruitment_candidate_count: int = Field(default=0, ge=0)
 
 
 class ApplicationWorkspaceResponse(BaseModel):
@@ -183,9 +186,12 @@ class ApplicationDetailResponse(BaseModel):
     approvals: list[dict[str, Any]] = Field(default_factory=list)
     feedbacks: list[ApplicationFeedbackResponse] = Field(default_factory=list)
     recruitment_events: list[ApplicationRecruitmentEventResponse] = Field(default_factory=list)
+    recruitment_candidates: list[ApplicationActionResponse] = Field(default_factory=list)
     direct_transitions: list[ApplicationStatus] = Field(default_factory=list)
     requires_approval_to_submit: bool = False
     trusted_job: ApplicationTrustedJobReferenceResponse | None = None
+    assistant_handoff_available: bool = False
+    assistant_handoff_reason: str = ""
     warnings: list[str] = Field(default_factory=list)
     generated_at: AwareDatetime
 

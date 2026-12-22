@@ -36,6 +36,7 @@ export interface ApplicationAction {
 export interface ApplicationListItem {
   application: ApplicationRecord;
   next_action: ApplicationAction | null;
+  recruitment_candidate_count: number;
 }
 
 export interface ApplicationSummary {
@@ -203,6 +204,8 @@ export interface ApplicationTrustedJobRef {
   origin: string;
   snapshot_kind: string;
   recorded_at: string;
+  current_snapshot: JobSnapshot | null;
+  matches_application_snapshot: boolean | null;
 }
 
 export interface ApplicationDetail {
@@ -213,9 +216,12 @@ export interface ApplicationDetail {
   approvals: ApplicationApprovalView[];
   feedbacks: ApplicationFeedback[];
   recruitment_events: ApplicationRecruitmentEvent[];
+  recruitment_candidates: ApplicationAction[];
   direct_transitions: ApplicationStatus[];
   requires_approval_to_submit: boolean;
   trusted_job: ApplicationTrustedJobRef | null;
+  assistant_handoff_available: boolean;
+  assistant_handoff_reason: string;
   warnings: string[];
   generated_at: string;
 }
@@ -233,7 +239,7 @@ export interface ApplicationHandoffResult {
   snapshot_hash: string;
   stored_count: number;
   session_job_count: number;
-  context_source: "trusted_registry" | "application_snapshot";
+  context_source: "trusted_registry";
 }
 
 export interface ApplicationsController {

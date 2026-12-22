@@ -23,7 +23,7 @@ export interface JourneyStageDefinition {
 export const JOURNEY_STAGE_DEFINITIONS: JourneyStageDefinition[] = [
   { key: "draft", label: "待投递", status: "draft", hint: "当前仍为草稿" },
   { key: "submitted", label: "已投递", status: "submitted", hint: "已有本地模拟投递回执" },
-  { key: "written_test", label: "笔试", status: null, hint: "现有状态机未单列，笔试只能在招聘事件中查看" },
+  { key: "written_test", label: "笔试", status: null, hint: "暂未独立统计；现有状态机未单列，笔试只能从招聘事件中查看" },
   { key: "interviewing", label: "面试", status: "interviewing", hint: "当前处于面试阶段" },
   { key: "offered", label: "Offer", status: "offered", hint: "已获得 Offer" },
 ];

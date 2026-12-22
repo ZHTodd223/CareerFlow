@@ -59,6 +59,7 @@ export function useRealApplications(): ApplicationsController {
       return true;
     } catch (err: unknown) {
       if (seq !== workspaceRequestSeq) return false;
+      workspace.value = null;
       error.value = `读取投递管理数据失败：${messageOf(err)}`;
       return false;
     } finally {

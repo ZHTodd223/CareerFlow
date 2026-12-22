@@ -114,7 +114,7 @@ const stats = computed(() => [
     key: "interviewing",
     label: "笔试与面试",
     value: summary.value.counts.interviewing,
-    helper: "面试中阶段；笔试不单列状态",
+    helper: "面试阶段；笔试暂未独立统计",
     icon: CalendarDays,
     iconClass: "bg-[#E8F8F3] text-[#0B8874]",
     accentClass: "text-[#0B8874]",
@@ -258,7 +258,7 @@ const stageItems = computed<ApplicationListItem[]>(() => {
 function stageDescription(stage: JourneyStageKey): string {
   if (stage === "draft") return "当前待投递记录。下一步可准备确认材料并发起模拟投递审批；本页不会自动创建审批。";
   if (stage === "submitted") return "已记录本地模拟投递回执，等待后续招聘进展。";
-  if (stage === "written_test") return "现有投递状态机没有独立笔试状态，该视觉节点恒为 0；笔试安排只能作为招聘邮件事件在详情中查看，不会改写投递状态。";
+  if (stage === "written_test") return "现有投递状态机没有独立笔试状态，暂未独立统计，因此不以 0 误报；笔试安排只能作为待核对的招聘邮件候选在详情中查看，不会改写投递状态。";
   if (stage === "interviewing") return "当前处于面试阶段。具体面试时间仅来自已关联日程或招聘事件，不做推断。";
   if (stage === "offered") return "已记录获得 Offer 的投递记录。";
   return "已拒绝和已撤回的结束记录独立保留在此处，不会从页面隐藏或丢失。";
@@ -303,8 +303,9 @@ function stageDescription(stage: JourneyStageKey): string {
             </span>
           </div>
           <p class="stat-card__value" :class="stat.accentClass">
-            <span v-if="!hasSummary && controller.loading" class="inline-flex items-center"><LoaderCircle :size="18" class="animate-spin" /></span>
-            <template v-else>{{ stat.value }}</template>
+            <template v-if="hasSummary">{{ stat.value }}</template>
+            <span v-else-if="controller.loading" class="inline-flex items-center"><LoaderCircle :size="18" class="animate-spin" /></span>
+            <span v-else aria-label="暂不可用">—</span>
           </p>
           <p class="stat-card__helper">{{ stat.helper }}</p>
         </article>
@@ -347,7 +348,9 @@ function stageDescription(stage: JourneyStageKey): string {
             </button>
           </div>
           <span class="view-toolbar__hint">
-            {{ view === 'list' ? `共 ${summary.total} 条记录` : '当前状态分布 · 不代表历史转化率' }}
+            {{ !hasSummary
+              ? (controller.loading ? '加载中…' : '暂不可用')
+              : view === 'list' ? `共 ${summary.total} 条记录` : '当前状态分布 · 不代表历史转化率' }}
           </span>
         </header>
 
@@ -388,7 +391,7 @@ function stageDescription(stage: JourneyStageKey): string {
           <div v-if="controller.workspace?.warnings.length && !IS_MOCK_APPLICATIONS" class="inline-warning" role="status">
             <CircleAlert :size="14" class="mt-0.5 shrink-0" />
             <div class="min-w-0">
-              <p class="font-medium">部分只读数据源不可用，下一步行动可能不完整：</p>
+              <p class="font-medium">部分只读数据源不可用，下一步行动与招聘候选可能不完整：</p>
               <ul class="mt-0.5 list-disc space-y-0.5 pl-4">
                 <li v-for="(warning, index) in controller.workspace.warnings" :key="index" class="break-words">{{ warning }}</li>
               </ul>
@@ -402,6 +405,17 @@ function stageDescription(stage: JourneyStageKey): string {
               <span class="flex-1 space-y-2"><span class="block h-3 w-[34%] animate-pulse rounded bg-[#EEF0F8]" /><span class="block h-2.5 w-[24%] animate-pulse rounded bg-[#F2F3F9]" /></span>
               <span class="h-6 w-16 animate-pulse rounded-full bg-[#EEF0F8]" />
             </div>
+          </div>
+
+          <div v-else-if="!controller.workspace" class="empty-state" role="alert">
+            <span class="empty-state__icon empty-state__icon--error" aria-hidden="true">
+              <CircleAlert :size="22" :stroke-width="1.7" />
+            </span>
+            <h3 class="empty-state__title">投递数据暂不可用</h3>
+            <p class="empty-state__copy">未能读取真实投递数据；统计和记录总数暂不显示，不会用 0 冒充成功读取的数据。</p>
+            <Button variant="outline" size="sm" class="!h-8 !text-[12px]" :disabled="controller.loading" @click="refreshCurrentView">
+              <RefreshCw :size="12" class="mr-1" />重试
+            </Button>
           </div>
 
           <div v-else-if="controller.workspace && !workspaceItems.length" class="empty-state">
@@ -461,6 +475,9 @@ function stageDescription(stage: JourneyStageKey): string {
                     <span v-else class="mt-0.5 block truncate text-[10px] text-[#8A8EA4]">{{ item.next_action.source }}</span>
                   </span>
                   <span v-else class="text-[11px] text-[#9A9EB2]">暂无已关联安排</span>
+                  <span v-if="item.recruitment_candidate_count" class="mt-1 block text-[10px] leading-relaxed text-[#9A5B0B]">
+                    另有 {{ item.recruitment_candidate_count }} 条招聘事件候选待核对（不计入行动）
+                  </span>
                 </span>
                 <span class="list-row__date" role="cell">{{ formatRecordDate(item.application.created_at) }}</span>
                 <span class="list-row__chevron" aria-hidden="true"><ChevronRight :size="15" /></span>
@@ -491,8 +508,8 @@ function stageDescription(stage: JourneyStageKey): string {
                 <div class="min-w-0">
                   <div class="flex flex-wrap items-center gap-2">
                     <h3 class="stage-panel__title">{{ currentStage.label }} · 行动清单</h3>
-                    <span class="stage-panel__count">{{ currentStageCount }} 条记录</span>
-                    <span v-if="journeyStage === 'written_test'" class="rounded-full border border-dashed border-[#D6D9E8] bg-[#FAFAFE] px-2 py-0.5 text-[10px] text-[#8A8EA4]">状态机未单列</span>
+                    <span v-if="journeyStage === 'written_test'" class="stage-panel__count">暂未独立统计</span>
+                    <span v-else class="stage-panel__count">{{ currentStageCount }} 条记录</span>
                   </div>
                   <p class="mt-1.5 max-w-[760px] text-[11.5px] leading-relaxed text-[#7A7F96]">{{ stageDescription(journeyStage) }}</p>
                 </div>
@@ -503,7 +520,7 @@ function stageDescription(stage: JourneyStageKey): string {
 
               <div v-if="journeyStage === 'written_test'" class="stage-empty">
                 <CircleAlert :size="18" class="text-[#B0781F]" />
-                <p>当前后端状态机没有“笔试”状态，因此该节点不展示任何虚构记录；招聘邮件中的笔试事件可在对应投递详情中按公司 + 岗位匹配查看。</p>
+                <p>当前后端状态机没有“笔试”状态，该阶段暂未独立统计，因此显示“—”而不是 0；招聘邮件中的笔试事件可在对应投递详情中作为待核对候选查看。</p>
               </div>
               <div v-else-if="!stageItems.length" class="stage-empty">
                 <CheckCircle2 :size="18" class="text-[#8A8EA4]" />
@@ -537,6 +554,9 @@ function stageDescription(stage: JourneyStageKey): string {
                     <p class="text-[10px] font-medium uppercase tracking-[0.08em] text-[#8A8EA4]">下一步行动</p>
                     <p v-if="item.next_action" class="mt-1 break-words text-[11.5px] font-medium leading-snug text-[#4E5372]">{{ item.next_action.title }}</p>
                     <p v-else class="mt-1 text-[11.5px] text-[#9599AE]">暂无已关联安排</p>
+                    <p v-if="item.recruitment_candidate_count" class="mt-1 text-[10.5px] leading-relaxed text-[#9A5B0B]">
+                      待核对候选 {{ item.recruitment_candidate_count }} 条（不计入行动）
+                    </p>
                     <p v-if="item.next_action?.due_at" class="mt-1 text-[10.5px] text-[#8A8EA4]">{{ formatActionDate(item.next_action.due_at) }} · {{ item.next_action.source }}</p>
                   </div>
                   <div class="mt-3 flex items-center justify-between gap-2 text-[10.5px] text-[#8A8EA4]">
@@ -547,6 +567,10 @@ function stageDescription(stage: JourneyStageKey): string {
               </div>
             </section>
           </template>
+          <div v-else class="stage-empty">
+            <CircleAlert :size="18" class="text-[#B0781F]" />
+            <p>阶段分布暂不可用；读取失败时不把统计显示为 0。请稍后重试。</p>
+          </div>
         </div>
       </section>
 
@@ -663,6 +687,7 @@ function stageDescription(stage: JourneyStageKey): string {
 .list-skeleton__row:last-child { border-bottom: 0; }
 .empty-state { display: flex; flex-direction: column; align-items: center; padding: 48px 16px 42px; text-align: center; }
 .empty-state__icon { display: flex; width: 48px; height: 48px; align-items: center; justify-content: center; border-radius: 14px; background: #eef0ff; color: #6366f1; }
+.empty-state__icon--error { background: #fff1f1; color: #b43b47; }
 .empty-state__title { margin: 12px 0 0; color: #3f4462; font-size: 14px; font-weight: 600; }
 .empty-state__copy { max-width: 390px; margin: 5px 0 13px; color: #8a8ea4; font-size: 12px; line-height: 1.7; }
 .list-table { margin-top: 12px; border: 1px solid #eceef6; border-radius: 11px; overflow: hidden; }

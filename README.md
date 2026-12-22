@@ -84,9 +84,9 @@ npm run dev:mock     # 合成演示模式（不调用 /api，不调用外部模�
 
 新增 `/applications` 真实页面，复用原有投递、岗位可信登记、材料、反馈、日程与人工审批服务，不建立独立前端投递库。页面包含四张真实统计卡、可搜索/筛选/排序的投递列表、带真实阶段计数的 SVG 求职进程曲线，以及共用的右侧详情抽屉。
 
-- **后端入口**：`GET /api/applications/workspace` 返回真实统计与筛选列表；`GET /api/applications/{id}/detail` 聚合状态历史、材料草稿/确认快照、审批、反馈、招聘事件与下一步行动；`POST /api/applications/from-trusted-job` 只接受服务端可信岗位引用（`job_identity` + `snapshot_hash`），由服务端校验快照/重复并绑定当前已确认简历时间；`POST /api/applications/{id}/assistant-handoff` 仅绑定可信岗位上下文；`GET /api/jobs/trusted` 只读列出已有可信岗位供向导选择。原有 `PATCH /api/applications/{id}/status` 与 `/api/approvals/*` 的边界保持不变。
-- **状态与流程**：状态机未改。五个视觉节点按真实状态映射为待投递/已投递/笔试/面试/Offer；现有后端没有独立笔试状态，因此笔试节点恒为 0 并明确说明，绝不虚增。`rejected`、`cancelled` 独立保留在“结束记录”与状态筛选中。`draft → submitted` 只能由显式人工审批 + 有效 `channel=simulated` 回执完成；普通状态推进只显示后端允许的转换。
-- **下一步行动**：只聚合已关联日程、有效审批任务与按公司+岗位精确匹配的招聘事件；没有依据时显示“暂无已关联的下一步安排”。只读数据源失败会显示 warning，主业务数据读取失败（如 MySQL 不可用）映射为真实 503 错误，不回退到内存或 Mock。
+- **后端入口**：`GET /api/applications/workspace` 返回真实统计与筛选列表；`GET /api/applications/{id}/detail` 聚合状态历史、材料草稿/确认快照、审批、反馈、招聘事件候选（`recruitment_candidates`）与下一步行动；`POST /api/applications/from-trusted-job` 只接受服务端可信岗位引用（`job_identity` + `snapshot_hash`），由服务端校验快照/重复并绑定当前已确认简历时间；`POST /api/applications/{id}/assistant-handoff` 复用岗位探索的精确目标绑定（`handoff_job` / `bind_handoff_target`），仅在投递历史快照字段与当前可信记录一致时建立目标，不匹配或缺失时明确 409/404，不会静默替换或伪造引用；投递记录读取仍需独立授权。`GET /api/jobs/trusted` 只读列出已有可信岗位供向导选择。原有 `PATCH /api/applications/{id}/status` 与 `/api/approvals/*` 的边界保持不变。
+- **状态与流程**：状态机未改。五个视觉节点按真实状态映射为待投递/已投递/笔试/面试/Offer；现有后端没有独立笔试状态，因此笔试节点显示“— / 暂未独立统计”而不是 0，绝不虚增。`rejected`、`cancelled` 独立保留在“结束记录”与状态筛选中。`draft → submitted` 只能由显式人工审批 + 有效本地模拟回执完成；普通状态推进只显示后端允许的转换。普通界面将审批任务 UUID、岗位 identity、原始回执等收纳到可展开的“技术详情 / 审计信息”，保留完整原始数据。
+- **下一步行动**：只聚合明确关联到该投递的日程（`linked_application_id`）与有效审批任务；仅按公司+岗位名称精确匹配、未经人工确认的招聘事件只进入“待核对候选”，不计入下一步行动。`extracted`/`needs_review` 之外（如 `linked` 或非活动状态）不进入候选；没有依据时显示“暂无已关联的下一步安排”。只读数据源失败会显示 warning，主业务数据读取失败时统计/记录总数显示“—”或“暂不可用”，映射为真实 503 错误，不回退到内存或 Mock。
 - **创建向导**：居中三步弹窗，从我的收藏或服务端可信岗位选择；手动添加复用岗位探索的 JD 草稿→人工核验/显式授权→确认导入流程，不自动调用模型。创建时只提交可信引用和备注，服务端再次校验重复与快照；创建成功刷新统计、列表与求职进程。材料必须在投递创建后由 AI 助手生成并人工确认，不在向导中伪造关联。
 - **真实/Mock**：新增 `VITE_APPLICATIONS_MODE=real|mock`（未设置继承助手模式），`.env.mock` 显式启用 Mock。真实模式失败只显示错误并可重试；Mock 仅使用标注清楚的合成数据，覆盖筛选、排序、求职曲线、详情、审批演示与三步向导，不请求 `/api` 或外部服务。
 - **验证入口**：`tests/test_application_management.py` 覆盖可信创建/重复校验、统计筛选排序、详情聚合、下一步行动、审批回执/拒绝/幂等、助手交接与失败展示；`tests/test_application_management_mysql.py` 覆盖隔离 `*_test` MySQL 下的创建、审批回执和重启一致性。前端检查见 [前端说明](frontend/README.md)。
