@@ -500,14 +500,16 @@ class ResumeStore:
                 return None
             return ConfirmedResume.model_validate_json(row["snapshot_json"]).model_copy(deep=True)
 
-    def get_source_pdf(self) -> tuple[str, bytes] | None:
+    def get_source_pdf(self, *, expected_revision: int | None = None) -> tuple[str, bytes] | None:
         with self._lock, self._read_connection() as connection:
             row = connection.execute(
-                "SELECT source_filename, source_pdf FROM resume_workspaces WHERE id = ?",
+                "SELECT draft_revision, source_filename, source_pdf FROM resume_workspaces WHERE id = ?",
                 (WORKSPACE_ID,),
             ).fetchone()
             if row is None:
                 return None
+            if expected_revision is not None and int(row["draft_revision"]) != expected_revision:
+                raise ResumeConflictError("简历草稿已更新，请刷新后再查看 PDF 原件。")
             return str(row["source_filename"]), bytes(row["source_pdf"])
 
 

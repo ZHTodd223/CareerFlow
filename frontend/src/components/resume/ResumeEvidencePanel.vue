@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import {
   BookOpen,
   ChevronLeft,
@@ -23,12 +23,15 @@ const props = defineProps<{
   evidencePage: number | null
   isMock: boolean
   sourceUrl: string | null
+  viewMode: 'text' | 'pdf'
 }>()
-const emit = defineEmits<{ 'change-page': [page: number]; 'retry-page': [] }>()
+const emit = defineEmits<{
+  'change-page': [page: number]
+  'retry-page': []
+  'request-view': [mode: 'text' | 'pdf']
+}>()
 
-const viewMode = ref<'text' | 'pdf'>('text')
 const pdfAvailable = computed(() => !props.isMock && Boolean(props.sourceUrl))
-watch(pdfAvailable, (available) => { if (!available) viewMode.value = 'text' })
 
 interface TextSegment { text: string; highlight: boolean }
 const segments = computed<TextSegment[]>(() => {
@@ -83,8 +86,8 @@ function movePage(delta: number): void {
         <h2>PDF 原文预览</h2>
       </div>
       <div v-if="!isMock" class="view-switch" role="group" aria-label="原文视图">
-        <button type="button" :class="{ 'is-active': viewMode === 'text' }" @click="viewMode = 'text'">解析原文</button>
-        <button v-if="pdfAvailable" type="button" :class="{ 'is-active': viewMode === 'pdf' }" @click="viewMode = 'pdf'">PDF 原件</button>
+        <button type="button" :class="{ 'is-active': viewMode === 'text' }" @click="emit('request-view', 'text')">解析原文</button>
+        <button v-if="pdfAvailable" type="button" :class="{ 'is-active': viewMode === 'pdf' }" @click="emit('request-view', 'pdf')">PDF 原件</button>
       </div>
     </header>
 
@@ -109,29 +112,31 @@ function movePage(delta: number): void {
       <p>当前字段为空、没有原文证据；缺失信息保持未知，不会自动编造。</p>
     </div>
 
-    <template v-if="viewMode === 'text' || !pdfAvailable">
-      <div class="preview-toolbar">
-        <span class="preview-label"><BookOpen :size="13" />解析原文</span>
-        <div class="page-nav" role="group" aria-label="原文页码">
-          <button type="button" aria-label="上一页" :disabled="currentPage <= 1" @click="movePage(-1)"><ChevronLeft :size="15" /></button>
-          <span>{{ currentPage }} / {{ Math.max(totalPages, 1) }}</span>
-          <button type="button" aria-label="下一页" :disabled="currentPage >= totalPages" @click="movePage(1)"><ChevronRight :size="15" /></button>
+    <div class="evidence-preview-area">
+      <template v-if="viewMode === 'text' || !pdfAvailable">
+        <div class="preview-toolbar">
+          <span class="preview-label"><BookOpen :size="13" />解析原文</span>
+          <div class="page-nav" role="group" aria-label="原文页码">
+            <button type="button" aria-label="上一页" :disabled="currentPage <= 1" @click="movePage(-1)"><ChevronLeft :size="15" /></button>
+            <span>{{ currentPage }} / {{ Math.max(totalPages, 1) }}</span>
+            <button type="button" aria-label="下一页" :disabled="currentPage >= totalPages" @click="movePage(1)"><ChevronRight :size="15" /></button>
+          </div>
         </div>
-      </div>
-      <div class="source-preview" :aria-busy="pageLoading">
-        <div v-if="pageLoading" class="preview-state"><LoaderCircle :size="18" class="spin" />正在读取原文…</div>
-        <div v-else-if="pageError" class="preview-state is-error"><span>{{ pageError }}</span><button type="button" class="retry-button" @click="emit('retry-page')"><RefreshCw :size="12" />重试</button></div>
-        <div v-else-if="pageTextEmpty" class="preview-state">本页未提取到文本，可能为空白页或图片型页面；本工具不提供 OCR，也不伪造内容。</div>
-        <div v-else class="page-text"><template v-for="(segment, index) in segments" :key="index"><mark v-if="segment.highlight">{{ segment.text }}</mark><span v-else>{{ segment.text }}</span></template></div>
-      </div>
-    </template>
+        <div class="source-preview" :aria-busy="pageLoading">
+          <div v-if="pageLoading" class="preview-state"><LoaderCircle :size="18" class="spin" />正在读取原文…</div>
+          <div v-else-if="pageError" class="preview-state is-error"><span>{{ pageError }}</span><button type="button" class="retry-button" @click="emit('retry-page')"><RefreshCw :size="12" />重试</button></div>
+          <div v-else-if="pageTextEmpty" class="preview-state">本页未提取到文本，可能为空白页或图片型页面；本工具不提供 OCR，也不伪造内容。</div>
+          <div v-else class="page-text"><template v-for="(segment, index) in segments" :key="index"><mark v-if="segment.highlight">{{ segment.text }}</mark><span v-else>{{ segment.text }}</span></template></div>
+        </div>
+      </template>
 
-    <template v-else>
-      <div class="pdf-toolbar">
-        <a :href="sourceUrl ?? undefined" target="_blank" rel="noopener noreferrer">在新窗口打开 PDF <ExternalLink :size="12" /></a>
-      </div>
-      <iframe class="pdf-frame" :src="sourceUrl ?? undefined" title="当前简历 PDF 原件预览"></iframe>
-    </template>
+      <template v-else>
+        <div class="pdf-toolbar">
+          <a :href="sourceUrl ?? undefined" target="_blank" rel="noopener noreferrer">在新窗口打开 PDF <ExternalLink :size="12" /></a>
+        </div>
+        <iframe class="pdf-frame" :src="sourceUrl ?? undefined" title="当前简历 PDF 原件预览"></iframe>
+      </template>
+    </div>
 
     <footer class="evidence-foot">
       <p v-if="isMock">演示模式仅提供合成原文文本，不生成或解析真实 PDF 文件。</p>
@@ -162,6 +167,7 @@ function movePage(delta: number): void {
 .evidence-banner blockquote { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #4e3b1c; font-family: inherit; font-size: 12px; line-height: 1.75; }
 .evidence-banner p { margin: 0; font-size: 11px; line-height: 1.65; }
 .locate-note { color: #956b2d; font-size: 10px !important; }
+.evidence-preview-area { display: flex; min-height: 0; flex-direction: column; }
 .preview-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; padding-bottom: 7px; }
 .preview-label { display: inline-flex; align-items: center; gap: 5px; color: #4b4e66; font-size: 11.5px; font-weight: 600; }
 .page-nav { display: inline-flex; align-items: center; gap: 6px; color: #74788f; font-size: 10.5px; }
@@ -184,6 +190,15 @@ function movePage(delta: number): void {
 .spin { animation: resume-spin 850ms linear infinite; }
 @keyframes resume-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+@media (min-width: 960px) {
+  .evidence-panel { height: 100%; min-height: 0; overflow: hidden; }
+  .evidence-head, .evidence-banner, .evidence-foot { flex: 0 0 auto; }
+  .evidence-banner blockquote { max-height: 112px; overflow-y: auto; }
+  .evidence-preview-area { flex: 1 1 auto; overflow: hidden; }
+  .preview-toolbar, .pdf-toolbar { flex: 0 0 auto; }
+  .source-preview { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; overscroll-behavior: contain; }
+  .pdf-frame { flex: 1 1 auto; min-height: 0; height: auto; }
+}
 @media (max-width: 959px) {
   .evidence-panel { padding: 14px; }
   .source-preview { max-height: 430px; }

@@ -70,7 +70,7 @@ const steps = computed<Array<{ label: string; state: StepState; hint: string }>>
   list-style: none;
 }
 .resume-step { display: flex; min-width: 0; align-items: flex-start; }
-.step-main { display: flex; min-width: 0; flex: 0 1 auto; align-items: flex-start; gap: 9px; }
+.step-main { display: flex; min-width: 0; flex: 0 0 auto; align-items: flex-start; gap: 9px; }
 .step-marker {
   display: flex;
   width: 22px;
@@ -96,15 +96,15 @@ const steps = computed<Array<{ label: string; state: StepState; hint: string }>>
   background: repeating-linear-gradient(90deg, #d9ddeb 0, #d9ddeb 3px, transparent 3px, transparent 7px);
 }
 .is-done .step-line { background: #c9ccf7; }
-.step-copy { display: grid; min-width: 0; flex: 0 1 auto; gap: 2px; }
-.step-copy strong { overflow: hidden; color: #3d3f56; font-size: 11.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.step-copy { display: grid; min-width: 0; flex: 0 0 auto; gap: 2px; }
+.step-copy strong { color: #3d3f56; font-size: 11.5px; font-weight: 600; line-height: 1.45; white-space: nowrap; }
 .is-active .step-copy strong { color: #4f53c8; }
 .is-pending .step-copy strong { color: #7d8198; }
 .step-copy span { color: #8a8ea4; font-size: 10px; line-height: 1.4; white-space: nowrap; }
 
 @media (max-width: 760px) {
   .resume-steps { padding: 12px 14px; }
-  .resume-steps ol { min-width: 560px; }
+  .resume-steps ol { min-width: 680px; }
   .step-copy span { display: none; }
 }
 @media (max-width: 639px) {
@@ -116,6 +116,6 @@ const steps = computed<Array<{ label: string; state: StepState; hint: string }>>
   }
   .step-main { flex: 1 1 auto; }
   .step-line { display: none; }
-  .step-copy strong { font-size: 11px; }
+  .step-copy strong { font-size: 11px; line-height: 1.35; white-space: normal; }
 }
 </style>

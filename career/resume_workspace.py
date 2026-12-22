@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Callable
 
 from career.resume_service import (
@@ -29,6 +30,9 @@ class ResumeWorkspaceService:
         self.store = store
         self.resume_service = resume_service if resume_service is not None else ResumeService()
         self._confirmed_listeners: list[Callable[[], None]] = []
+        # 单进程 FastAPI 的工作区实例串行化提取；模型响应后再次校验修订号，
+        # 同一修订的并发请求只允许一个真正调用外部模型，其余请求得到冲突错误。
+        self._extract_lock = threading.Lock()
 
     def add_confirmed_listener(self, callback: Callable[[], None]) -> None:
         """在确认快照提交后通知受控后端服务（例如同步助手可信上下文）。"""
@@ -56,15 +60,16 @@ class ResumeWorkspaceService:
             raise ResumeConsentRequiredError(
                 "上传文件不代表同意外发。请先明确勾选同意，才能将简历文本发送给外部模型提取。"
             )
-        workspace = self.store.get_workspace()
-        if workspace is None:
-            raise ResumeNotFoundError("当前没有可提取的简历草稿，请先上传 PDF。")
-        if workspace.record.revision != expected_revision:
-            raise ResumeConflictError("简历草稿已更新，请刷新后重新确认授权。")
-        if workspace.record.extracted:
-            raise ResumeConflictError("当前草稿已完成信息提取；如需重新提取，请上传新的 PDF。")
-        updated = self.resume_service.extract(workspace.record)
-        return self.store.save_draft(updated, expected_revision=expected_revision)
+        with self._extract_lock:
+            workspace = self.store.get_workspace()
+            if workspace is None:
+                raise ResumeNotFoundError("当前没有可提取的简历草稿，请先上传 PDF。")
+            if workspace.record.revision != expected_revision:
+                raise ResumeConflictError("简历草稿已更新，请刷新后重新确认授权。")
+            if workspace.record.extracted:
+                raise ResumeConflictError("当前草稿已完成信息提取；如需重新提取，请上传新的 PDF。")
+            updated = self.resume_service.extract(workspace.record)
+            return self.store.save_draft(updated, expected_revision=expected_revision)
 
     def update_draft(
         self,
@@ -96,16 +101,18 @@ class ResumeWorkspaceService:
         self._notify_confirmed()
         return workspace
 
-    def get_source_pdf(self) -> tuple[str, bytes]:
-        source = self.store.get_source_pdf()
+    def get_source_pdf(self, *, expected_revision: int | None = None) -> tuple[str, bytes]:
+        source = self.store.get_source_pdf(expected_revision=expected_revision)
         if source is None:
             raise ResumeNotFoundError("当前草稿没有可用的 PDF 原件。")
         return source
 
-    def get_page(self, page: int) -> tuple[str, int]:
+    def get_page(self, page: int, *, expected_revision: int | None = None) -> tuple[str, int]:
         workspace = self.store.get_workspace()
         if workspace is None:
             raise ResumeNotFoundError("当前没有简历原文。")
+        if expected_revision is not None and workspace.record.revision != expected_revision:
+            raise ResumeConflictError("简历草稿已更新，请刷新后再查看原文。")
         total = workspace.page_count
         if page < 1 or page > total:
             raise ResumeNotFoundError(f"页码超出范围：{page}（共 {total} 页）。")

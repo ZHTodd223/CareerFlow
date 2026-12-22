@@ -96,8 +96,10 @@ export const resumeApi = {
   listVersions: () => requestJson<ResumeVersionSummary[]>('/api/resumes/versions'),
   getVersion: (versionId: string) =>
     requestJson<ResumeVersionDetail>(`/api/resumes/versions/${encodeURIComponent(versionId)}`),
-  getPage: (page: number) =>
-    requestJson<ResumePage>(`/api/resumes/draft/pages/${encodeURIComponent(String(page))}`),
-  sourceUrl: (updatedAt: string) =>
-    `${apiUrl('/api/resumes/draft/source')}?updated=${encodeURIComponent(updatedAt)}`,
+  getPage: (page: number, revision: number) =>
+    requestJson<ResumePage>(
+      `/api/resumes/draft/pages/${encodeURIComponent(String(page))}?revision=${encodeURIComponent(String(revision))}`,
+    ),
+  sourceUrl: (updatedAt: string, revision: number) =>
+    `${apiUrl('/api/resumes/draft/source')}?revision=${encodeURIComponent(String(revision))}&updated=${encodeURIComponent(updatedAt)}`,
 }

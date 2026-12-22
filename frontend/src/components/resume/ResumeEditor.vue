@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import {
   FolderKanban,
   GraduationCap,
@@ -33,7 +33,13 @@ import {
 } from '@/lib/resume'
 import ResumeSourceBadge from './ResumeSourceBadge.vue'
 
-const props = defineProps<{ draft: ResumeDraft; editing: boolean; busy?: boolean; selectedKey?: string | null }>()
+const props = defineProps<{
+  draft: ResumeDraft
+  editing: boolean
+  busy?: boolean
+  selectedKey?: string | null
+  hasActiveVersion: boolean
+}>()
 const emit = defineEmits<{
   'select-evidence': [selection: EvidenceSelection]
   'start-edit': []
@@ -52,6 +58,16 @@ const tabs: Array<{ key: ResumeTabKey; label: string; icon: typeof UserRound }> 
   { key: 'other', label: '其他经历', icon: Layers },
 ]
 const activeTab = ref<ResumeTabKey>('basic')
+const draftState = computed<'confirmed' | 'inactive' | 'pending'>(() => {
+  if (props.draft.matches_active) return 'confirmed'
+  if (props.hasActiveVersion) return 'inactive'
+  return 'pending'
+})
+const draftStateLabel = computed(() => {
+  if (draftState.value === 'confirmed') return '已确认'
+  if (draftState.value === 'inactive') return '未生效草稿'
+  return '待确认草稿'
+})
 
 const joined = (values: string[]) => (values.length ? values.join('、') : '未填写')
 
@@ -163,7 +179,10 @@ const educationFields: Array<{ field: 'school' | 'major' | 'grade'; label: strin
   <section class="resume-editor surface-card">
     <header class="editor-head">
       <div>
-        <div class="editor-eyebrow"><span>结构化简历</span><span class="draft-tag">草稿</span></div>
+        <div class="editor-eyebrow">
+          <span>结构化简历</span>
+          <span class="draft-tag" :class="`is-${draftState}`">{{ draftStateLabel }}</span>
+        </div>
         <h2>{{ draft.profile.name.value || '待完善的基本信息' }}</h2>
       </div>
       <div class="editor-actions">
@@ -412,7 +431,10 @@ const educationFields: Array<{ field: 'school' | 'major' | 'grade'; label: strin
   font-weight: 500;
   letter-spacing: 0.02em;
 }
-.draft-tag { padding: 2px 6px; border-radius: 5px; background: #f1f2f8; color: #81859c; font-size: 9.5px; }
+.draft-tag { padding: 2px 6px; border-radius: 5px; background: #f1f2f8; color: #81859c; font-size: 9.5px; font-weight: 600; }
+.draft-tag.is-confirmed { background: #eaf8f0; color: #198554; }
+.draft-tag.is-pending { background: #eef0ff; color: #5156c9; }
+.draft-tag.is-inactive { background: #fff3da; color: #936014; }
 .editor-head h2 { margin: 5px 0 0; color: #242438; font-size: 16px; font-weight: 600; letter-spacing: -0.015em; }
 .editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .editor-tabs {
@@ -567,5 +589,10 @@ const educationFields: Array<{ field: 'school' | 'major' | 'grade'; label: strin
   .editor-body { padding: 14px; }
   .two-col { grid-template-columns: 1fr; }
   .editor-tab { font-size: 11px; padding: 0 7px; }
+}
+@media (min-width: 960px) {
+  .resume-editor { display: flex; height: 100%; min-height: 0; flex-direction: column; }
+  .editor-head, .editor-tabs { flex: 0 0 auto; }
+  .editor-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 }
 </style>

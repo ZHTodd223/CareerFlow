@@ -132,7 +132,7 @@ export interface ResumeWorkspaceController {
   confirmDraft: (acknowledged: boolean, expectedRevision: number) => Promise<boolean>
   loadVersions: () => Promise<boolean>
   getVersion: (versionId: string) => Promise<ResumeVersionDetail | null>
-  getPage: (page: number) => Promise<ResumePage | null>
-  sourceUrl: (updatedAt: string) => string | null
+  getPage: (page: number, revision: number) => Promise<ResumePage | null>
+  sourceUrl: (updatedAt: string, revision: number) => string | null
   clearFeedback: () => void
 }

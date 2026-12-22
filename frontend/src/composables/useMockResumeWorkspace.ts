@@ -241,7 +241,11 @@ export function useMockResumeWorkspace(): ResumeWorkspaceController {
     return cloneResume(version)
   }
 
-  async function getPage(page: number): Promise<ResumePage | null> {
+  async function getPage(page: number, revision: number): Promise<ResumePage | null> {
+    if (workspace.value?.draft?.revision !== revision) {
+      error.value = '演示草稿已更新，请刷新后再查看原文。'
+      return null
+    }
     const total = workspace.value?.draft?.page_count ?? MOCK_PAGE_TEXTS.length
     if (page < 1 || page > total || page > MOCK_PAGE_TEXTS.length) {
       error.value = `页码超出范围：${page}（共 ${total} 页）。`
@@ -271,7 +275,7 @@ export function useMockResumeWorkspace(): ResumeWorkspaceController {
     loadVersions,
     getVersion,
     getPage,
-    sourceUrl: () => null,
+    sourceUrl: (_updatedAt: string, _revision: number) => null,
     clearFeedback,
   }
 }

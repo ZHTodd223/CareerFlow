@@ -129,9 +129,10 @@ let evidenceRequestToken = 0
 
 const totalPages = computed(() => Math.max(draft.value?.page_count ?? 0, 1))
 const currentText = computed(() => pageCache[currentPage.value] ?? '')
+const evidenceViewMode = ref<'text' | 'pdf'>('text')
 const currentSourceUrl = computed(() => {
   const current = draft.value
-  return current && !isMock ? sourceUrl(current.updated_at) : null
+  return current && !isMock ? sourceUrl(current.updated_at, current.revision) : null
 })
 
 async function loadPage(page: number, force = false): Promise<boolean> {
@@ -143,7 +144,7 @@ async function loadPage(page: number, force = false): Promise<boolean> {
   const token = ++pageRequestToken
   pageLoading.value = true
   pageError.value = ''
-  const result = await getPage(page)
+  const result = await getPage(page, draft.value.revision)
   if (token !== pageRequestToken) return false
   pageLoading.value = false
   if (!result) {
@@ -159,12 +160,30 @@ function changePage(page: number): void {
   currentPage.value = page
 }
 
+async function handleEvidenceView(mode: 'text' | 'pdf'): Promise<void> {
+  if (mode === 'text') {
+    evidenceViewMode.value = 'text'
+    return
+  }
+  const current = draft.value
+  if (!current || isMock || !currentSourceUrl.value) {
+    evidenceViewMode.value = 'text'
+    return
+  }
+  // 打开 PDF 原件前先按当前修订号向服务端核对原文；多标签页上传新草稿后
+  // 旧页面会收到 409，保持解析原文视图并展示冲突错误，不加载不匹配的新 PDF。
+  const verified = await loadPage(currentPage.value, true)
+  if (!verified || !draft.value || draft.value.revision !== current.revision) return
+  evidenceViewMode.value = 'pdf'
+}
+
 function resetDraftView(): void {
   editing.value = false
   selectedEvidence.value = null
   evidencePage.value = null
   mobilePane.value = 'structure'
   pageError.value = ''
+  evidenceViewMode.value = 'text'
 }
 
 watch(
@@ -173,6 +192,7 @@ watch(
     if (nextKey === previousKey) return
     pageRequestToken += 1
     evidenceRequestToken += 1
+    evidenceViewMode.value = 'text'
     editedSelectionReset()
     for (const key of Object.keys(pageCache)) delete pageCache[Number(key)]
     currentPage.value = 1
@@ -379,6 +399,7 @@ onBeforeUnmount(() => {
               :draft="draft"
               :editing="editing"
               :busy="isBusy"
+              :has-active-version="Boolean(active)"
               :selected-key="selectedEvidence?.key ?? null"
               @select-evidence="selectEvidence"
               @start-edit="beginEdit"
@@ -396,8 +417,10 @@ onBeforeUnmount(() => {
               :evidence-page="evidencePage"
               :is-mock="isMock"
               :source-url="currentSourceUrl"
+              :view-mode="evidenceViewMode"
               @change-page="changePage"
               @retry-page="loadPage(currentPage, true)"
+              @request-view="handleEvidenceView"
             />
           </div>
 
@@ -567,7 +590,6 @@ onBeforeUnmount(() => {
 .feedback-banner.is-success { border-color: #cae8d8; background: #f1fbf5; color: #22784d; }
 .workspace-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; gap: 14px; }
 .workspace-grid > * { min-width: 0; }
-.workspace-grid :deep(.evidence-panel) { position: sticky; top: 12px; }
 .mobile-pane-switch { display: none; }
 .extract-callout {
   display: flex;
@@ -618,9 +640,14 @@ onBeforeUnmount(() => {
 @media (max-width: 1179px) {
   .resume-page { padding: 18px 24px 32px; }
 }
+@media (min-width: 960px) {
+  .workspace-grid {
+    height: clamp(440px, calc(100dvh - 355px), 720px);
+    align-items: stretch;
+  }
+}
 @media (max-width: 959px) {
   .workspace-grid { grid-template-columns: 1fr; }
-  .workspace-grid > :deep(.evidence-panel) { position: static; }
   .mobile-pane-switch {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

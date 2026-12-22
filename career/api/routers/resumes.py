@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Path, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Path, Query, Response, UploadFile
 
 from career.api.deps import get_resume_workspace as require_resume_workspace
 from career.api.errors import ERROR_RESPONSES
@@ -233,9 +233,10 @@ def get_resume_version(
     response_class=Response,
 )
 def get_resume_source(
+    revision: Annotated[int, Query(ge=0)],
     service: ResumeWorkspaceService = Depends(require_resume_workspace),
 ) -> Response:
-    _filename, pdf_bytes = service.get_source_pdf()
+    _filename, pdf_bytes = service.get_source_pdf(expected_revision=revision)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
@@ -254,11 +255,12 @@ def get_resume_source(
 )
 def get_resume_page(
     page: Annotated[int, Path(ge=1)],
+    revision: Annotated[int, Query(ge=0)],
     response: Response,
     service: ResumeWorkspaceService = Depends(require_resume_workspace),
 ) -> ResumePageResponse:
     _no_store(response)
-    text, total = service.get_page(page)
+    text, total = service.get_page(page, expected_revision=revision)
     return ResumePageResponse(page=page, total_pages=total, text=text)
 
 

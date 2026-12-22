@@ -28,7 +28,12 @@ from career.assistant.store import AssistantStore
 from career.business_services import build_business_services
 from career.jobs.models import Job, RecruitType
 from career.matching.service import MatchingService
-from career.resume_service import MAX_RESUME_BYTES, ResumePersistenceError, ResumeService
+from career.resume_service import (
+    MAX_RESUME_BYTES,
+    ResumeConflictError,
+    ResumePersistenceError,
+    ResumeService,
+)
 from career.resume_store import ResumeStore
 from career.resume_workspace import ResumeWorkspaceService
 from career.schemas import (
@@ -84,12 +89,21 @@ class GatedModel(ScriptedModel):
         return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
 
 
+class CountingModel(ScriptedModel):
+    calls: int = 0
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self.calls += 1
+        return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+
 class FakeResumeModel:
     """受控结构化模型替身：不访问外部服务，记录调用次数并返回逐字证据。"""
 
     def __init__(self) -> None:
         self.calls = 0
         self.fail_next = False
+        self.delay = 0.0
         self.messages: list[Any] = []
 
     def with_structured_output(self, schema):
@@ -98,6 +112,8 @@ class FakeResumeModel:
     def invoke(self, messages):
         self.calls += 1
         self.messages = list(messages)
+        if self.delay:
+            sleep(self.delay)
         if self.fail_next:
             self.fail_next = False
             raise RuntimeError("synthetic model unavailable")
@@ -357,8 +373,8 @@ class ResumeUploadAndExtractionApiTests(ResumeApiTestBase):
             {"draft": None, "active": None, "draft_matches_active": False, "version_count": 0},
         )
         self.assertEqual(client.get("/api/resumes/draft").status_code, 404)
-        self.assertEqual(client.get("/api/resumes/draft/source").status_code, 404)
-        self.assertEqual(client.get("/api/resumes/draft/pages/1").status_code, 404)
+        self.assertEqual(client.get("/api/resumes/draft/source", params={"revision": 0}).status_code, 404)
+        self.assertEqual(client.get("/api/resumes/draft/pages/1", params={"revision": 0}).status_code, 404)
         self.assertIsNone(client.get("/api/resumes/active").json())
         self.assertEqual(client.get("/api/resumes/versions").json(), [])
         self.assertEqual(self.fake_model.calls, 0)
@@ -414,18 +430,18 @@ class ResumeUploadAndExtractionApiTests(ResumeApiTestBase):
         self.assertEqual(workspace["version_count"], 0)
         self.assertEqual(self.fake_model.calls, 0)
 
-        source = client.get("/api/resumes/draft/source")
+        source = client.get("/api/resumes/draft/source", params={"revision": draft["revision"]})
         self.assertEqual(source.status_code, 200)
         self.assertEqual(source.content, data)
         self.assertTrue(source.headers["content-type"].startswith("application/pdf"))
         self.assertIn("inline", source.headers["content-disposition"])
         self.assertEqual(source.headers["x-content-type-options"], "nosniff")
         self.assertEqual(source.headers["cache-control"], "no-store")
-        page = client.get("/api/resumes/draft/pages/1")
+        page = client.get("/api/resumes/draft/pages/1", params={"revision": draft["revision"]})
         self.assertEqual(page.status_code, 200, page.text)
         self.assertEqual(page.json()["total_pages"], 1)
         self.assertIn("林知夏", page.json()["text"])
-        out_of_range = client.get("/api/resumes/draft/pages/2")
+        out_of_range = client.get("/api/resumes/draft/pages/2", params={"revision": draft["revision"]})
         self.assertEqual(out_of_range.status_code, 404, out_of_range.text)
         self.assertEqual(out_of_range.json()["detail"]["code"], "resume_not_found")
         self.assertEqual(self.fake_model.calls, 0)
@@ -435,14 +451,75 @@ class ResumeUploadAndExtractionApiTests(ResumeApiTestBase):
         data = merged_two_page_pdf()
         workspace = self.upload_ok(client, data)
         self.assertEqual(workspace["draft"]["page_count"], 2)
-        first = client.get("/api/resumes/draft/pages/1")
-        second = client.get("/api/resumes/draft/pages/2")
+        revision = workspace["draft"]["revision"]
+        first = client.get("/api/resumes/draft/pages/1", params={"revision": revision})
+        second = client.get("/api/resumes/draft/pages/2", params={"revision": revision})
         self.assertEqual(first.status_code, 200, first.text)
         self.assertEqual(second.status_code, 200, second.text)
         self.assertEqual(first.json()["total_pages"], 2)
         self.assertIn("林知夏", first.json()["text"])
         self.assertIn("林知夏", second.json()["text"])
-        self.assertEqual(client.get("/api/resumes/draft/pages/3").status_code, 404)
+        self.assertEqual(client.get("/api/resumes/draft/pages/3", params={"revision": revision}).status_code, 404)
+
+    def test_concurrent_extract_same_revision_calls_model_only_once(self):
+        client = self.make_client()
+        workspace = self.upload_ok(client)
+        revision = workspace["draft"]["revision"]
+        self.fake_model.delay = 0.2
+        barrier = threading.Barrier(2)
+
+        def run_once(_index: int):
+            barrier.wait(timeout=5)
+            try:
+                return "ok", self.workspace.extract_draft(revision, consented=True)
+            except Exception as exc:  # noqa: BLE001 - 测试需要记录并发请求的受控异常
+                return "error", exc
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(run_once, range(2)))
+
+        self.assertEqual(self.fake_model.calls, 1)
+        success = [payload for kind, payload in results if kind == "ok"]
+        errors = [payload for kind, payload in results if kind == "error"]
+        self.assertEqual(len(success), 1)
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], ResumeConflictError)
+        self.assertTrue(success[0].record.extracted)
+        self.assertEqual(success[0].record.revision, revision + 1)
+        stored = self.resume_store.get_workspace()
+        self.assertIsNotNone(stored)
+        self.assertEqual(stored.version_count, 0)
+
+    def test_page_and_source_reads_reject_stale_revision_after_new_upload(self):
+        client = self.make_client()
+        fixture_a = (FIXTURES / "synthetic_resume_a.pdf").read_bytes()
+        fixture_b = (FIXTURES / "synthetic_resume_b.pdf").read_bytes()
+        first = self.upload_ok(client, fixture_a)
+        old_revision = first["draft"]["revision"]
+        old_source = client.get("/api/resumes/draft/source", params={"revision": old_revision})
+        self.assertEqual(old_source.status_code, 200, old_source.text)
+        self.assertEqual(old_source.content, fixture_a)
+
+        second = self.upload_ok(client, fixture_b)
+        new_revision = second["draft"]["revision"]
+        self.assertGreater(new_revision, old_revision)
+        stale_source = client.get("/api/resumes/draft/source", params={"revision": old_revision})
+        stale_page = client.get("/api/resumes/draft/pages/1", params={"revision": old_revision})
+        self.assertEqual(stale_source.status_code, 409, stale_source.text)
+        self.assertEqual(stale_page.status_code, 409, stale_page.text)
+        self.assertEqual(stale_source.json()["detail"]["code"], "resume_conflict")
+        self.assertEqual(stale_page.json()["detail"]["code"], "resume_conflict")
+
+        current_source = client.get("/api/resumes/draft/source", params={"revision": new_revision})
+        current_page = client.get("/api/resumes/draft/pages/1", params={"revision": new_revision})
+        self.assertEqual(current_source.status_code, 200, current_source.text)
+        self.assertEqual(current_page.status_code, 200, current_page.text)
+        self.assertEqual(current_source.content, fixture_b)
+        self.assertNotEqual(current_source.content, fixture_a)
+        self.assertIn("周予安", current_page.json()["text"])
+        self.assertNotIn("林知夏", current_page.json()["text"])
+        self.assertEqual(client.get("/api/resumes/draft/source").status_code, 422)
+        self.assertEqual(client.get("/api/resumes/draft/pages/1").status_code, 422)
 
     def test_explicit_consent_extraction_failure_is_retryable_and_uses_real_evidence(self):
         client = self.make_client()
@@ -484,7 +561,7 @@ class ResumeUploadAndExtractionApiTests(ResumeApiTestBase):
         self.assertEqual(draft["user_fields"], [])
         self.assertIsNone(extracted["active"])
         self.assertEqual(draft["page_count"], 1)
-        page = client.get("/api/resumes/draft/pages/1").json()["text"]
+        page = client.get("/api/resumes/draft/pages/1", params={"revision": draft["revision"]}).json()["text"]
         self.assertIn(draft["profile"]["name"]["evidence"], page)
         self.assertIn(draft["profile"]["projects"][0]["evidence"], page)
         sent_text = str(self.fake_model.messages[-1].content)
@@ -972,6 +1049,75 @@ class ResumeAssistantIntegrationApiTests(ResumeApiTestBase):
         finally:
             gate.set()
 
+    def test_resume_storage_failure_blocks_new_run_instead_of_using_stale_context(self):
+        client = self.make_client([AIMessage(content="不应被调用")], model_cls=CountingModel)
+        self.confirmed_workspace(client)
+        session_id = self.create_session(client)
+        allowed = client.put(
+            f"/api/assistant/sessions/{session_id}/authorizations/resume",
+            json={"decision": "allowed"},
+        )
+        self.assertEqual(allowed.status_code, 200, allowed.text)
+        before_messages = len(self.last_assistant.store.list_messages(session_id))
+
+        def broken_provider():
+            raise ResumePersistenceError("合成简历存储故障")
+
+        self.last_assistant._confirmed_resume_provider = broken_provider
+        response = client.post(
+            f"/api/assistant/sessions/{session_id}/messages",
+            json={"prompt": "请按旧简历匹配", "request_id": "req-storage-fail"},
+        )
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "resume_storage_unavailable")
+        self.assertEqual(self.last_model.calls, 0)
+        self.assertEqual(len(self.last_assistant.store.list_messages(session_id)), before_messages)
+        self.assertNotIn("req-storage-fail", self.last_assistant._active_by_request)
+
+    def test_resume_storage_failure_during_run_stops_inflight_agent(self):
+        client = self.make_client([AIMessage(content="不应完成的旧回复")], model_cls=GatedModel)
+        self.confirmed_workspace(client)
+        session_id = self.create_session(client)
+        allowed = client.put(
+            f"/api/assistant/sessions/{session_id}/authorizations/resume",
+            json={"decision": "allowed"},
+        )
+        self.assertEqual(allowed.status_code, 200, allowed.text)
+        started = threading.Event()
+        gate = threading.Event()
+        self.last_model.started = started
+        self.last_model.gate = gate
+
+        def send_message():
+            return client.post(
+                f"/api/assistant/sessions/{session_id}/messages",
+                json={"prompt": "请慢一点回答", "request_id": "req-storage-run"},
+            )
+
+        def broken_provider():
+            raise ResumePersistenceError("合成简历存储故障")
+
+        try:
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future = executor.submit(send_message)
+                self.assertTrue(started.wait(timeout=5))
+                self.wait_active(self.last_assistant, "req-storage-run")
+                self.last_assistant._confirmed_resume_provider = broken_provider
+                gate.set()
+                response = future.result(timeout=10)
+            self.assertEqual(response.status_code, 200, response.text)
+            events = parse_sse(response.text)
+            names = event_names(events)
+            self.assertIn("message.failed", names)
+            self.assertNotIn("message.completed", names)
+            failed = next(data for name, data in events if name == "message.failed")
+            self.assertEqual(failed["error"]["code"], "authorization_changed")
+            stored = self.last_assistant.store.get_message(failed["message"]["id"])
+            self.assertIsNotNone(stored)
+            self.assertEqual(stored["status"], "failed")
+        finally:
+            gate.set()
+
     def test_host_trusted_resume_cannot_override_canonical_and_material_provider_uses_active(self):
         client = self.make_client()
         v1_workspace = self.confirmed_workspace(client)
@@ -1065,7 +1211,12 @@ class ResumeAssistantIntegrationApiTests(ResumeApiTestBase):
         self.assertEqual(restored_state.confirmed_resume.confirmed_at.isoformat(), active["snapshot"]["confirmed_at"].replace("Z", "+00:00"))
         self.assertFalse(restored_state.consent_for_external_model)
         self.assertEqual(restarted_store.get_active_confirmed().profile.name.value, "林知夏")
-        self.assertIn("林知夏", restarted_client.get("/api/resumes/draft/pages/1").json()["text"])
+        self.assertIn(
+            "林知夏",
+            restarted_client.get(
+                "/api/resumes/draft/pages/1", params={"revision": restored["draft"]["revision"]}
+            ).json()["text"],
+        )
 
         # 重启后新建会话同样获得当前确认版本，但不会自动授权。
         fresh_id = self.create_session(restarted_client)

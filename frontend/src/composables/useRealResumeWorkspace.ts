@@ -111,9 +111,9 @@ export function useRealResumeWorkspace(): ResumeWorkspaceController {
     }
   }
 
-  async function getPage(page: number): Promise<ResumePage | null> {
+  async function getPage(page: number, revision: number): Promise<ResumePage | null> {
     try {
-      return await resumeApi.getPage(page)
+      return await resumeApi.getPage(page, revision)
     } catch (caught) {
       error.value = messageOf(caught)
       return null
@@ -141,7 +141,7 @@ export function useRealResumeWorkspace(): ResumeWorkspaceController {
     loadVersions,
     getVersion,
     getPage,
-    sourceUrl: (updatedAt: string) => resumeApi.sourceUrl(updatedAt),
+    sourceUrl: (updatedAt: string, revision: number) => resumeApi.sourceUrl(updatedAt, revision),
     clearFeedback,
   }
 }

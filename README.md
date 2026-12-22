@@ -73,12 +73,12 @@ npm run dev          # 真实模式：http://127.0.0.1:5173/resume
 npm run dev:mock     # 合成演示模式（不调用 /api，不调用外部模型）
 ```
 
-- **持久化**：草稿、PDF 原件、逐页文本和不可变确认快照保存在 `.runtime/resume.db`（WAL + `BEGIN IMMEDIATE` 事务；可用 `CAREERFLOW_RESUME_DB` 指定路径）。刷新或服务重启后恢复；确认事务成功后一次性切换 `active_version_id`，确认失败回滚，不丢失原生效版本；相同草稿与同一 PDF 的重复/并发确认幂等，只生成一个快照；新源文件的 PDF 摘要（SHA-256）也参与版本身份，源文件变化时即使抽取内容相同也会生成新版本。历史版本仅提供只读查询，没有改/删路由。
-- **接口**（`/api/resumes`）：`GET /workspace`、`GET/PATCH /draft`、`POST /upload`、`POST /draft/extract`、`POST /draft/confirm`、`GET /active`、`GET /versions`、`GET /versions/{version_id}`、`GET /draft/source`、`GET /draft/pages/{page}`。上传/提取/确认的请求都带 `expected_revision`；提取必须 `consented: true`，确认必须 `acknowledged: true`（均为严格布尔）。错误统一为受控 `{detail:{code,message}}`，不把简历正文放入 URL 或错误中。
-- **原文与证据**：pypdf 逐页提取真实文本，记录真实页数；前端可按页切换、在真实原文中精确匹配证据并做淡黄高亮，无法匹配时只展示真实证据文本并明确提示，不伪造坐标。扫描版、加密、空文件、损坏文件、类型/大小超限均明确报错；没有 OCR。用户修改或补充的字段清除旧证据并标记为“用户补充”，不会伪装成原文提取。
+- **持久化**：草稿、PDF 原件、逐页文本和不可变确认快照保存在 `.runtime/resume.db`（WAL + `BEGIN IMMEDIATE` 事务；可用 `CAREERFLOW_RESUME_DB` 指定路径）。刷新或服务重启后恢复；确认事务成功后一次性切换 `active_version_id`，确认失败回滚，不丢失原生效版本；相同草稿与同一 PDF 的重复/并发确认幂等，只生成一个快照；同一修订的并发提取在单进程内串行校验，后到请求只得到冲突，不重复调用外部模型。新源文件的 PDF 摘要（SHA-256）也参与版本身份，源文件变化时即使抽取内容相同也会生成新版本。历史版本仅提供只读查询，没有改/删路由。
+- **接口**（`/api/resumes`）：`GET /workspace`、`GET/PATCH /draft`、`POST /upload`、`POST /draft/extract`、`POST /draft/confirm`、`GET /active`、`GET /versions`、`GET /versions/{version_id}`、`GET /draft/source?revision=…`、`GET /draft/pages/{page}?revision=…`。上传/提取/确认的请求都带 `expected_revision`；原文/PDF 读取必须带当前草稿修订号，不匹配返回 409 `resume_conflict`，避免多标签页把旧结构化信息与新原文关联；提取必须 `consented: true`，确认必须 `acknowledged: true`（均为严格布尔）。错误统一为受控 `{detail:{code,message}}`，不把简历正文放入 URL 或错误中。
+- **原文与证据**：pypdf 逐页提取真实文本，记录真实页数；前端可按页切换、在真实原文中精确匹配证据并做淡黄高亮，无法匹配时只展示真实证据文本并明确提示，不伪造坐标。结构化区标题按真实状态显示「已确认 / 待确认草稿 / 未生效草稿」。桌面端双栏高度受视口约束，编辑器与原文区各自内部滚动，确认按钮保持在近处；移动端保留自然堆叠与结构/证据面板切换。扫描版、加密、空文件、损坏文件、类型/大小超限均明确报错；没有 OCR。用户修改或补充的字段清除旧证据并标记为“用户补充”，不会伪装成原文提取。
 - **真实/ Mock 隔离**：默认不设变量为 real；`npm run dev:mock` / `.env.mock` 同时设置 `VITE_RESUME_MODE=mock`，页面显著标注“演示模式”，只用合成数据并保存在当前页面内存，不调用外部模型或真实接口。真实模式接口失败只显示真实错误，不回退 Mock。
 - **AI 助手可信简历联动**：确认成功后由 `ResumeWorkspaceService` 的后端内部监听调用 `AssistantService.sync_confirmed_resume()`，从服务端唯一生效记录同步到各助手会话的 `ToolSessionStore`；新建会话可获得当前已确认简历，但不会自动获得 `resume`/`material_generation` 授权。已有会话在读取/授权/运行边界按服务端记录校验。新版本确认会撤销旧的 `resume` 与 `material_generation` 授权（其他独立 scope 保留），并通过 `context_version` + `RunGuard` 在下一个模型/工具边界停止依赖旧简历的在途运行（`authorization_changed`）；历史消息不删除、不改写。重启后恢复可信简历上下文，但所有实时授权默认清空。材料生成的可信来源也优先读取服务端已确认记录。
-- **自动化**：离线全量 `Ran 943 tests ... OK (skipped=26)`（26 项为真实模型/MySQL 等门控项默认跳过）；另在隔离 `*_test` MySQL 库运行四组相关套件 28 项全部通过；单独运行一个真实模型合成简历提取用例通过，并已在浏览器真实走通上传→授权提取→编辑→确认→版本记录；`npm run typecheck`、`npm run build`、`npm run build:mock` 均通过；已检查真实及 Mock 构建产物不包含宿主令牌。页面截图与浏览器检查见 `docs/evidence/p6c3/`。
+- **自动化**：离线全量 `Ran 947 tests ... OK (skipped=26)`（26 项为真实模型/MySQL 等门控项默认跳过）；另在隔离 `*_test` MySQL 库运行四组相关套件 28 项全部通过；单独运行一个真实模型合成简历提取用例通过，并已在浏览器真实走通上传→授权提取→编辑→确认→版本记录；`npm run typecheck`、`npm run build`、`npm run build:mock` 均通过；已检查真实及 Mock 构建产物不包含宿主令牌。页面截图与浏览器检查见 `docs/evidence/p6c3/`。
 
 ## 合成演示环境（P6-A）
 
