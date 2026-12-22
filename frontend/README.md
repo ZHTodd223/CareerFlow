@@ -1,6 +1,6 @@
 # OfferPilot（职航）前端
 
-P6-C1/P6-C2A/P6-C2B：前端工程初始化、公共导航布局、求职工作台首页与 AI 助手页。AI 助手默认接入真实 FastAPI Agent；首页仍为 Mock 数据；Mock 演示模式通过显式配置保留。
+P6-C1/P6-C2A/P6-C2B/P6-C3：前端工程初始化、公共导航布局、求职工作台首页、AI 助手页与「我的简历」页。AI 助手与简历页默认接入真实 FastAPI；首页仍为 Mock 数据；Mock 演示模式通过显式配置保留。
 
 ## 技术栈
 
@@ -30,15 +30,20 @@ npm run build:mock
 - `src/components/assistant`：AI 助手历史栏、聊天消息、输入区、工具/授权/审批及结构化结果组件
 - `src/components/ui`：shadcn-vue 风格基础组件
 - `src/data`：导航配置、32 条本地每日寄语与助手范围定义
-- `src/mocks`、`src/services`：Mock 数据、真实 HTTP/SSE 客户端（`assistantApi.ts`）与展示格式化
+- `src/mocks`、`src/services`：Mock 数据、真实 HTTP/SSE 客户端（`assistantApi.ts`、`resumeApi.ts`）与展示格式化
 - `src/composables`：`useAssistantSession` 按 `src/config/assistantMode.ts` 选择 `useRealAssistantSession`（会话 CRUD、SSE reducer、授权/审批）或 `useMockAssistantSession`（保留原演示状态机）
-- `src/views`：首页、AI 助手页及轻量占位页
+- `src/components/resume`：简历摘要/空状态、四步状态、结构化编辑、原文证据面板、上传/授权/确认/版本记录弹窗
+- `src/composables`：`useResumeWorkspace` 按 `src/config/resumeMode.ts` 选择 `useRealResumeWorkspace`（真实 `/api/resumes/*`）或 `useMockResumeWorkspace`（合成数据、内存状态）
+- `src/views`：首页、AI 助手页、我的简历页及轻量占位页
 
 ## 边界说明
 
 - 首页所有数值、待办与日程均为 Mock 示例；“累计投递”与“草稿”的统计口径未在 UI 侧作业务定义，接入后端时需单独确认。
 - 首页 AI 输入仅支持填写、快捷指令预填和会话内临时状态带入 AI 助手页，不写入 URL。
 - 真实模式：历史对话来自后端，回复/工具状态/授权/审批/结构化结果来自真实接口；接口失败显示真实错误，不会自动回退 Mock。历史与实时授权由后端 SQLite 持久化，授权重启后不自动恢复。
-- Mock 模式：`npm run dev:mock` 或 `npm run build:mock` 读取 `.env.mock` 的 `VITE_ASSISTANT_MODE=mock`，页面明显显示“演示模式”，数据只存在当前页面内存；与真实模式的会话、授权和业务状态不混用。
+- Mock 模式：`npm run dev:mock` 或 `npm run build:mock` 读取 `.env.mock` 的 `VITE_ASSISTANT_MODE=mock`、`VITE_RESUME_MODE=mock`，页面明显显示“演示模式”，数据只存在当前页面内存；与真实模式的会话、授权和业务状态不混用。
 - 数据授权按对话隔离，5 个 scope 独立管理：简历、投递记录、招聘邮件事件、日程、材料生成。简历/材料授权绑定当前简历确认版本；撤销只停止后续依赖步骤，不删除已展示的历史结果。审批卡片只记录本地模拟结果，不向企业发送真实简历或邮件。
 - 其他业务页面仅保留路由和“模块准备中”占位。
+- **我的简历**：`/resume` 支持 PDF 上传解析、先授权后 AI 提取、编辑/取消/保存、字段与真实原文证据联动、人工确认和只读版本记录。编辑或新上传只改草稿，确认成功后才切换生效版本；用户补充字段清除旧证据并显示“用户补充”。真实模式的接口错误只展示真实原因，不自动降级 Mock。
+- 简历 Mock 模式：`npm run dev:mock` 读取 `.env.mock` 的 `VITE_RESUME_MODE=mock`，显著显示“演示模式”，使用合成原文/画像与内存版本，不调用 `/api` 或外部模型，也不与真实模式共享数据。
+- 简历原文/证据 API：`/api/resumes/workspace`、`/draft`、`/upload`、`/draft/extract`、`/draft/confirm`、`/draft/source`、`/draft/pages/{page}`、`/active`、`/versions`、`/versions/{id}`。浏览器只携带业务数据与显式布尔授权，不携带任何宿主令牌。

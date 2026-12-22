@@ -53,6 +53,22 @@ class ResumeWorkflowError(ResumeError):
     """修正或确认操作的输入不符合当前流程。"""
 
 
+class ResumeConsentRequiredError(ResumeError):
+    """尚未明确同意把简历文本发送给外部模型。"""
+
+
+class ResumeConflictError(ResumeError):
+    """草稿版本已变化，不能覆盖或重复执行当前操作。"""
+
+
+class ResumeNotFoundError(ResumeError):
+    """简历草稿、页面或确认版本不存在。"""
+
+
+class ResumePersistenceError(ResumeError):
+    """本地简历存储不可用。"""
+
+
 def clean_resume_text(text: str) -> str:
     """清理空白、控制字符和换行，同时保留段落、标点和技术名称。"""
     if not isinstance(text, str):
@@ -427,13 +443,24 @@ class ResumeService:
 
         # 按后缀选择策略；新增解析器注册到工厂后，这里不需要修改。
         parser = ParserFactory.create(safe_name)
-        raw_text = parser.parse(binary)
+        parse_pages = getattr(parser, "parse_pages", None)
+        if callable(parse_pages):
+            raw_pages = parse_pages(binary)
+            raw_text = "\n".join(raw_pages)
+            page_texts = [clean_resume_text(page_text) for page_text in raw_pages]
+            page_count = len(raw_pages)
+        else:
+            raw_text = parser.parse(binary)
+            page_texts = []
+            page_count = 0
         cleaned_text = clean_resume_text(raw_text)
         self._check_text(raw_text, cleaned_text)
         return ResumeRecord(
             filename=safe_name,
             raw_text=raw_text,
             cleaned_text=cleaned_text,
+            page_count=page_count,
+            page_texts=page_texts,
         )
 
     def import_text(self, text: str) -> ResumeRecord:

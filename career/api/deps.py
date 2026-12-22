@@ -13,6 +13,7 @@ from career.api.schemas import MaterialGenerateRequest
 from career.api.trusted_inputs import TrustedMaterialContext, TrustedMaterialContextProvider
 from career.db.service import ApplicationService, MaterialRecordService
 from career.db.errors import ApplicationNotFoundError
+from career.resume_workspace import ResumeWorkspaceService
 
 
 # A3 既有名称保留为同一数据类的别名，create_app(services=...) 等调用方不变。
@@ -54,6 +55,13 @@ def get_assistant_service(request: Request):
     service = getattr(request.app.state, "assistant_service", None)
     if service is None:
         raise RuntimeError("应用未装配 AssistantService")
+    return service
+
+
+def get_resume_workspace(request: Request) -> ResumeWorkspaceService:
+    service = getattr(request.app.state, "resume_workspace", None)
+    if service is None:
+        raise RuntimeError("应用未装配简历工作区服务")
     return service
 
 

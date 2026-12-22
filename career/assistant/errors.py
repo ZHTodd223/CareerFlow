@@ -42,6 +42,10 @@ class AssistantInvalidRequestError(AssistantError):
     """请求不符合助手协议。"""
 
 
+class AssistantTrustedResumeManagedError(AssistantError):
+    """已启用服务端确认简历记录，宿主不能再注入另一份简历事实。"""
+
+
 __all__ = [
     "AssistantAgentUnavailableError",
     "AssistantApprovalUnavailableError",
@@ -53,4 +57,5 @@ __all__ = [
     "AssistantRequestConflictError",
     "AssistantSessionBusyError",
     "AssistantSessionNotFoundError",
+    "AssistantTrustedResumeManagedError",
 ]

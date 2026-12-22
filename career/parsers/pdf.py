@@ -11,7 +11,8 @@ MAX_PDF_PAGES = 20
 class PdfParser(ResumeParser):
     """逐页提取 PDF 文本，不做 OCR，也不清洗文本。"""
 
-    def parse(self, data: bytes) -> str:
+    def parse_pages(self, data: bytes) -> list[str]:
+        """按真实页序返回文本；页数来自 PDF 文档本身，不估造坐标。"""
         if not isinstance(data, bytes):
             raise TypeError("PDF 解析器只接受 bytes 类型的数据")
         if not data:
@@ -33,19 +34,18 @@ class PdfParser(ResumeParser):
                     "请确认上传的是简历后重试。"
                 )
 
-            page_texts = []
-            for page in reader.pages:
-                page_text = page.extract_text() or ""
-                page_texts.append(page_text)
-            text = "\n".join(page_texts)
+            page_texts = [page.extract_text() or "" for page in reader.pages]
         except ResumeParseError:
             raise
         except Exception as exc:
             raise ResumeParseError("PDF 文件无效或已损坏，无法读取。") from exc
 
-        if not text.strip():
+        if not any(text.strip() for text in page_texts):
             raise ResumeParseError(
                 "PDF 未提取到文本。若为扫描版或图片型 PDF，请先进行 OCR；"
                 "本工具暂不支持 OCR。"
             )
-        return text
+        return page_texts
+
+    def parse(self, data: bytes) -> str:
+        return "\n".join(self.parse_pages(data))

@@ -14,7 +14,7 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event, RLock
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 from uuid import uuid4
 
 from langchain_core.messages import AIMessage, ToolMessage
@@ -33,6 +33,7 @@ from career.assistant.errors import (
     AssistantRequestNotFoundError,
     AssistantSessionBusyError,
     AssistantSessionNotFoundError,
+    AssistantTrustedResumeManagedError,
 )
 from career.assistant.guard import AssistantRunStopped, RunGuard, use_run_guard
 from career.assistant.mapping import build_tool_block, structured_blocks_for_tool, tool_meta
@@ -56,6 +57,7 @@ from career.workflows.state import ApprovalDecision, RunStage
 from config import settings
 
 log = logging.getLogger("careerflow")
+_PROVIDER_UNSET = object()
 
 # create_approval 的“业务任务创建/复用 + 会话审批消息去重”需要原子地串行执行；
 # 并发请求（FastAPI 线程池）共享导出式 AssistantService 实例。
@@ -149,6 +151,7 @@ class AssistantService:
         agent_factory=None,
         model=None,
         max_history_turns: int | None = None,
+        confirmed_resume_provider: Callable[[], ConfirmedResume | None] | None = None,
     ) -> None:
         self.services = services
         self.store = store if store is not None else AssistantStore()
@@ -162,6 +165,9 @@ class AssistantService:
         self.mail_event_repository_factory = mail_event_repository_factory
         self._agent_factory = agent_factory
         self._model = model
+        # 配置后，已确认简历记录是唯一事实来源；None 保留旧宿主注入的兼容入口。
+        self._confirmed_resume_provider = confirmed_resume_provider
+        self._resume_context_hydrated = False
         self._max_history_turns = max_history_turns or settings.max_history_turns
         self._agent: ReactAgent | None = None
         self._career_tools = None
@@ -179,6 +185,8 @@ class AssistantService:
 
     def _ensure_ready(self) -> None:
         if self._ready:
+            if not self._resume_context_hydrated:
+                self._hydrate_resume_context()
             return
         with self._ready_lock:
             if self._ready:
@@ -203,6 +211,8 @@ class AssistantService:
                     },
                 )
             self._ready = True
+        # 首次就绪时从持久化确认记录恢复每个会话的可信简历（不恢复任何授权）。
+        self._hydrate_resume_context()
 
     def _require_session(self, session_id: str) -> dict:
         self._ensure_ready()
@@ -226,6 +236,86 @@ class AssistantService:
         if scope == MATERIAL_SCOPE:
             return state.material_consent_for_external_model is True
         return False
+
+    @staticmethod
+    def _same_resume(left: ConfirmedResume | None, right: ConfirmedResume | None) -> bool:
+        if left is None or right is None:
+            return left is right
+        return left.model_dump(mode="json") == right.model_dump(mode="json")
+
+    def _fetch_canonical_resume(self) -> tuple[bool, ConfirmedResume | None]:
+        if self._confirmed_resume_provider is None:
+            return False, None
+        resume = self._confirmed_resume_provider()
+        if resume is not None and not isinstance(resume, ConfirmedResume):
+            raise AssistantInvalidRequestError("服务端可信简历来源返回了无效数据。")
+        return True, resume.model_copy(deep=True) if resume is not None else None
+
+    def _sync_session_resume_locked(
+        self,
+        session_id: str,
+        *,
+        canonical: object = _PROVIDER_UNSET,
+    ) -> bool:
+        """持有授权锁时按唯一生效记录同步会话；简历变化即撤销旧简历/材料授权。"""
+        if self._confirmed_resume_provider is None:
+            return False
+        if canonical is _PROVIDER_UNSET:
+            configured, canonical = self._fetch_canonical_resume()
+            if not configured:
+                return False
+        if canonical is not None and not isinstance(canonical, ConfirmedResume):
+            canonical = None
+        state = self.session_store.for_session(session_id)
+        old = state.confirmed_resume
+        if old is None and canonical is None:
+            return False
+        if old is not None and canonical is not None and self._same_resume(old, canonical):
+            return False
+        state.confirmed_resume = (
+            canonical.model_copy(deep=True) if isinstance(canonical, ConfirmedResume) else None
+        )
+        # 更新/移除可信简历时，旧版本绑定的两个授权立即失效，其他独立授权不受影响。
+        state.revoke_consent()
+        state.revoke_material_consent()
+        for scope in (RESUME_SCOPE, MATERIAL_SCOPE):
+            self.store.set_authorization(
+                session_id,
+                scope,
+                status="none",
+                bump=True,
+                requested_at=None,
+                decided_at=None,
+                resume_confirmed_at=None,
+            )
+            self.store.delete_pending_authorization(session_id, scope)
+        self._context_versions[session_id] = self._context_versions.get(session_id, 0) + 1
+        return True
+
+    def _hydrate_resume_context(self) -> None:
+        if self._confirmed_resume_provider is None or self._resume_context_hydrated:
+            return
+        with self._auth_lock:
+            if self._resume_context_hydrated:
+                return
+            _configured, canonical = self._fetch_canonical_resume()
+            for session in self.store.list_sessions():
+                self._sync_session_resume_locked(session["id"], canonical=canonical)
+            self._resume_context_hydrated = True
+
+    def sync_confirmed_resume(self) -> int:
+        """由简历确认事务提交后的内部调用触发；将所有会话切到唯一生效版本。"""
+        if self._confirmed_resume_provider is None:
+            return 0
+        self._ensure_ready()
+        with self._auth_lock:
+            _configured, canonical = self._fetch_canonical_resume()
+            changed = 0
+            for session in self.store.list_sessions():
+                if self._sync_session_resume_locked(session["id"], canonical=canonical):
+                    changed += 1
+            self._resume_context_hydrated = True
+            return changed
 
     @staticmethod
     def _grant_state(state, scope: str) -> bool:
@@ -274,6 +364,8 @@ class AssistantService:
         return result
 
     def _sync_effective_authorizations(self, session_id: str) -> dict[str, dict]:
+        # 已启用确认记录时，每次读取/授权都先验证当前可信版本是否仍有效。
+        self._sync_session_resume_locked(session_id)
         state = self.session_store.for_session(session_id)
         rows = self.store.get_authorization_rows(session_id)
         resume = state.confirmed_resume
@@ -378,6 +470,18 @@ class AssistantService:
         self._require_session(session_id)
         if not isinstance(resume, ConfirmedResume):
             raise AssistantInvalidRequestError("resume 必须是 ConfirmedResume。")
+        if self._confirmed_resume_provider is not None:
+            with self._auth_lock:
+                _configured, canonical = self._fetch_canonical_resume()
+            if canonical is None or not self._same_resume(canonical, resume):
+                raise AssistantTrustedResumeManagedError(
+                    "可信简历已由服务端已确认记录管理，宿主接口不能写入或覆盖；"
+                    "请先在「我的简历」完成人工确认。"
+                )
+            resume = canonical
+        return self._apply_trusted_resume(session_id, resume)
+
+    def _apply_trusted_resume(self, session_id: str, resume: ConfirmedResume) -> dict:
         state = self.session_store.for_session(session_id)
         with self._auth_lock:
             old = state.confirmed_resume
@@ -397,8 +501,7 @@ class AssistantService:
                         resume_confirmed_at=None,
                     )
                     self.store.delete_pending_authorization(session_id, scope)
-                with self._auth_lock:
-                    self._context_versions[session_id] = self._context_versions.get(session_id, 0) + 1
+                self._context_versions[session_id] = self._context_versions.get(session_id, 0) + 1
         return {
             "sessionId": session_id,
             "confirmedAt": resume.confirmed_at.isoformat(),
@@ -789,6 +892,13 @@ class AssistantService:
         if self.store.get_session(active.session_id) is None:
             return True
         with self._auth_lock:
+            try:
+                # 在模型/工具边界读取当前唯一生效版本；新快照会递增 context_version
+                # 并撤销旧授权，保证已依赖旧简历的运行不再继续。
+                self._sync_session_resume_locked(active.session_id)
+            except Exception as exc:
+                log.warning("assistant trusted resume check failed: %s", type(exc).__name__)
+                return True
             version = self._context_versions.get(active.session_id, 0)
         if version != active.context_version:
             return True

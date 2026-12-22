@@ -187,6 +187,16 @@ class ApiDocsAndHealthTests(ApiTestBase):
         self.assertEqual(schema["info"]["title"], "CareerFlow API")
         expected = {
             "/api/health": {"get"},
+            "/api/resumes/workspace": {"get"},
+            "/api/resumes/draft": {"get", "patch"},
+            "/api/resumes/upload": {"post"},
+            "/api/resumes/draft/extract": {"post"},
+            "/api/resumes/draft/confirm": {"post"},
+            "/api/resumes/active": {"get"},
+            "/api/resumes/versions": {"get"},
+            "/api/resumes/versions/{version_id}": {"get"},
+            "/api/resumes/draft/source": {"get"},
+            "/api/resumes/draft/pages/{page}": {"get"},
             "/api/materials/generate": {"post"},
             "/api/materials/{material_id}": {"get"},
             "/api/materials/{material_id}/confirm": {"post"},
@@ -226,6 +236,10 @@ class ApiDocsAndHealthTests(ApiTestBase):
             "MaterialResponse",
             "FavoriteCreateRequest",
             "JobFavoriteResponse",
+            "ResumeWorkspaceResponse",
+            "ResumeDraftUpdateRequest",
+            "ResumeExtractRequest",
+            "ResumeConfirmRequest",
         ):
             self.assertIn(name, schemas)
         serialized = str(schema)
@@ -237,6 +251,9 @@ class ApiDocsAndHealthTests(ApiTestBase):
         self.assertNotIn("resume", generate_props)
         self.assertNotIn("job", generate_props)
         self.assertIn("acknowledged", schemas["MaterialConfirmRequest"]["properties"])
+        self.assertIn("consented", schemas["ResumeExtractRequest"]["properties"])
+        self.assertIn("acknowledged", schemas["ResumeConfirmRequest"]["properties"])
+        self.assertNotIn("raw_text", schemas["ResumeWorkspaceResponse"]["properties"])
 
 
 class ApplicationApiTests(ApiTestBase):

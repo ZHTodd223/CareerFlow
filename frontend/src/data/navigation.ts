@@ -73,7 +73,7 @@ export const placeholderDefinitions: Record<string, PlaceholderDefinition> = {
     title: '我的简历',
     code: 'Resume / 03',
     icon: 'resume',
-    description: '简历编辑、版本管理与简历分析能力将在后续阶段接入。',
+    description: '上传 PDF、授权 AI 提取、人工核验原文证据并管理确认版本。',
   },
   jobs: {
     routeName: 'jobs',

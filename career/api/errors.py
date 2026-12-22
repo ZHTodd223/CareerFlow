@@ -23,6 +23,17 @@ from career.materials.models import (
     MaterialUnresolvedClaims,
     MaterialValidationError,
 )
+from career.parsers import ResumeParseError, UnsupportedResumeTypeError
+from career.resume_service import (
+    ResumeConflictError,
+    ResumeConsentRequiredError,
+    ResumeError,
+    ResumeExtractionError,
+    ResumeFileError,
+    ResumeNotFoundError,
+    ResumePersistenceError,
+    ResumeWorkflowError,
+)
 from career.workflows.errors import ApplicationApprovalRequiredError
 from career.assistant.errors import (
     AssistantAgentUnavailableError,
@@ -34,6 +45,7 @@ from career.assistant.errors import (
     AssistantRequestNotFoundError,
     AssistantSessionBusyError,
     AssistantSessionNotFoundError,
+    AssistantTrustedResumeManagedError,
 )
 from career.workflows.errors import (
     ApprovalTaskNotFoundError,
@@ -76,6 +88,17 @@ ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     AssistantConfirmedResumeRequiredError: (409, "confirmed_resume_required"),
     AssistantApprovalUnavailableError: (503, "assistant_approval_unavailable"),
     AssistantInvalidRequestError: (400, "assistant_invalid_request"),
+    AssistantTrustedResumeManagedError: (409, "trusted_resume_managed"),
+    ResumeConsentRequiredError: (403, "resume_consent_required"),
+    ResumeConflictError: (409, "resume_conflict"),
+    ResumeNotFoundError: (404, "resume_not_found"),
+    ResumePersistenceError: (503, "resume_storage_unavailable"),
+    ResumeExtractionError: (502, "resume_extraction_failed"),
+    ResumeFileError: (400, "resume_file_invalid"),
+    ResumeWorkflowError: (400, "resume_workflow_invalid"),
+    ResumeError: (400, "resume_invalid"),
+    UnsupportedResumeTypeError: (415, "resume_unsupported_type"),
+    ResumeParseError: (422, "resume_parse_failed"),
     ApprovalTaskNotFoundError: (404, "approval_task_not_found"),
     ApprovalTaskValidationError: (409, "approval_task_invalid"),
     WorkflowNotStartedError: (409, "workflow_not_started"),

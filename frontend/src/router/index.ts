@@ -3,14 +3,17 @@ import AppShell from '@/components/layout/AppShell.vue'
 import AssistantView from '@/views/AssistantView.vue'
 import DashboardView from '@/views/DashboardView.vue'
 import PlaceholderView from '@/views/PlaceholderView.vue'
+import ResumeView from '@/views/ResumeView.vue'
 import { placeholderDefinitions } from '@/data/navigation'
 
-const placeholderRoutes: RouteRecordRaw[] = Object.values(placeholderDefinitions).map((page) => ({
+const placeholderRoutes: RouteRecordRaw[] = Object.values(placeholderDefinitions)
+  .filter((page) => page.routeName !== 'resume')
+  .map((page) => ({
   path: page.routeName,
   name: page.routeName,
   component: PlaceholderView,
   meta: { title: page.title, code: page.code },
-}))
+  }))
 
 const routes: RouteRecordRaw[] = [
   {
@@ -28,6 +31,12 @@ const routes: RouteRecordRaw[] = [
         name: 'assistant',
         component: AssistantView,
         meta: { title: 'AI 助手', code: 'Assistant / 02', fullHeight: true },
+      },
+      {
+        path: 'resume',
+        name: 'resume',
+        component: ResumeView,
+        meta: { title: '我的简历', code: 'Resume / 03' },
       },
       ...placeholderRoutes,
     ],

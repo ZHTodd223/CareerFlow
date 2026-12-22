@@ -7,9 +7,12 @@ from fastapi import FastAPI
 
 from career.api.deps import ApiServices, build_services
 from career.api.errors import register_exception_handlers
-from career.api.routers import applications, approvals, assistant, favorites, health, materials
+from career.api.routers import applications, approvals, assistant, favorites, health, materials, resumes
 from career.assistant.service import AssistantService
 from career.assistant.store import AssistantStore
+from career.resume_service import ResumeService
+from career.resume_store import ResumeStore
+from career.resume_workspace import ResumeWorkspaceService
 from career.schedule import ScheduleService
 from career.schedule.repository import build_schedule_repository
 from career.api.trusted_inputs import ToolSessionMaterialContextProvider, TrustedMaterialContextProvider
@@ -22,6 +25,7 @@ DESCRIPTION = (
 
 TAGS_METADATA = [
     {"name": "系统", "description": "健康检查"},
+    {"name": "我的简历", "description": "PDF 解析、授权 AI 提取、人工核验、确认快照与版本记录"},
     {"name": "求职材料", "description": "服务端材料草稿与确认快照"},
     {"name": "投递记录", "description": "本地模拟投递记录与状态机"},
     {"name": "岗位收藏", "description": "岗位收藏的幂等增删查"},
@@ -38,9 +42,14 @@ def create_app(
     assistant_service: AssistantService | None = None,
     assistant_store_path: str | None = None,
     host_token: str | None = None,
+    resume_workspace: ResumeWorkspaceService | None = None,
+    resume_store_path: str | None = None,
+    resume_service: ResumeService | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app):
+        # 重启后按持久化确认记录恢复各会话可信简历；不会恢复授权。
+        assistant_service.sync_confirmed_resume()
         yield
         await assistant_service.shutdown()
 
@@ -53,10 +62,18 @@ def create_app(
     )
     services = services if services is not None else build_services(storage_backend=storage_backend)
     app.state.services = services
+    if resume_workspace is None:
+        resume_store = ResumeStore(resume_store_path)
+        resume_workspace = ResumeWorkspaceService(resume_store, resume_service=resume_service)
+    else:
+        resume_store = resume_workspace.store
+    app.state.resume_workspace = resume_workspace
+    app.state.resume_store = resume_store
     # 可信上下文接口只接受带宿主令牌的本地宿主进程；未配置令牌时一律拒绝。
     app.state.trusted_host_token = (
         host_token if host_token is not None else settings.careerflow_host_token.get_secret_value()
     ).strip()
+    assistant_was_injected = assistant_service is not None
     if assistant_service is None:
         shared_store = None
         if trusted_material_provider is not None:
@@ -69,15 +86,23 @@ def create_app(
             store=AssistantStore(assistant_store_path) if assistant_store_path is not None else None,
             session_store=shared_store,
             schedule_service=schedule_service,
+            confirmed_resume_provider=resume_store.get_active_confirmed,
         )
     app.state.assistant_service = assistant_service
-    app.state.trusted_material_provider = (
-        trusted_material_provider
-        if trusted_material_provider is not None
-        else ToolSessionMaterialContextProvider(assistant_service.session_store)
-    )
+    resume_workspace.add_confirmed_listener(assistant_service.sync_confirmed_resume)
+    if trusted_material_provider is None:
+        canonical_resume_enabled = (
+            not assistant_was_injected
+            or getattr(assistant_service, "_confirmed_resume_provider", None) is not None
+        )
+        trusted_material_provider = ToolSessionMaterialContextProvider(
+            assistant_service.session_store,
+            confirmed_resume_provider=resume_store.get_active_confirmed if canonical_resume_enabled else None,
+        )
+    app.state.trusted_material_provider = trusted_material_provider
     register_exception_handlers(app)
     app.include_router(health.router)
+    app.include_router(resumes.router)
     app.include_router(materials.router)
     app.include_router(applications.router)
     app.include_router(favorites.router)
