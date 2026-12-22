@@ -10,7 +10,7 @@
 """
 from datetime import date
 
-from career.jobs.models import Job, JobFreshness, JobStatus
+from career.jobs.models import Job, JobFreshness, JobStatus, RecruitType
 from career.matching.models import (
     CriterionKind,
     CriterionResult,
@@ -27,6 +27,16 @@ CLOSED_STATUS_LABELS = {
     JobStatus.EXPIRED: "来源已标记过期",
 }
 
+# 招聘类型的中文展示名（只用于 reason 文案；requirement 仍保留来源原始枚举值）。
+RECRUIT_TYPE_LABELS = {
+    RecruitType.INTERN: "实习",
+    RecruitType.CAMPUS: "校招",
+    RecruitType.SOCIAL: "社招",
+    RecruitType.FULL_TIME: "全职",
+    RecruitType.PART_TIME: "兼职",
+    RecruitType.OTHER: "其他",
+}
+
 # 简历模型目前没有学历、毕业届次与招聘类型偏好，这三项无法与岗位侧比对。
 # 缺失原因写进 reason，让用户知道该补什么，而不是得到一个含糊的"未知"。
 MISSING_RESUME_FIELD_HINTS = {
@@ -41,8 +51,8 @@ CITY_STRIP_SUFFIXES = ("市",)
 
 # 数据时效旧时给用户的待核实提示。只提示核实，不改变任何硬条件判定。
 STALE_FRESHNESS_HINTS = {
-    JobFreshness.STALE: "该岗位数据可能已迟滞，请核实是否仍在招聘。",
-    JobFreshness.NOT_SEEN: "该岗位在最近一次成功采集中未重现，请核实是否仍在招聘。",
+    JobFreshness.STALE: "招聘信息可能已过期，请核实是否仍在招聘。",
+    JobFreshness.NOT_SEEN: "该岗位在最近一次成功采集中未重现，招聘信息可能已过期，请核实是否仍在招聘。",
 }
 
 
@@ -106,13 +116,14 @@ def _recruit_type_criterion(job: Job) -> CriterionResult | None:
     if not job.recruit_types:
         return None
     labels = "、".join(item.value for item in job.recruit_types)
+    display_labels = "、".join(RECRUIT_TYPE_LABELS.get(item, item.value) for item in job.recruit_types)
     return CriterionResult(
         kind=CriterionKind.RECRUIT_TYPE,
         verdict=MatchVerdict.UNKNOWN,
         requirement=labels,
         candidate="",
         reason=(
-            f"岗位招聘类型为 {labels}；{MISSING_RESUME_FIELD_HINTS[CriterionKind.RECRUIT_TYPE]}，"
+            f"岗位招聘类型为 {display_labels}；{MISSING_RESUME_FIELD_HINTS[CriterionKind.RECRUIT_TYPE]}，"
             "不做资格判断。"
         ),
     )

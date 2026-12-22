@@ -93,9 +93,9 @@ def job_risk_flags(job: Job) -> list[str]:
     """数据时效与招聘状态风险独立展示，不等同于简历匹配程度。"""
     flags: list[str] = []
     if job.freshness is JobFreshness.STALE:
-        flags.append("数据可能迟滞，请核实是否仍在招聘")
+        flags.append("招聘信息可能已过期，请核实是否仍在招聘")
     elif job.freshness is JobFreshness.NOT_SEEN:
-        flags.append("最近一次采集未重现，请核实是否仍在招聘")
+        flags.append("最近一次采集未重现，招聘信息可能已过期，请核实是否仍在招聘")
     if job.status.value == "unknown":
         flags.append("来源未确认招聘状态")
     if job.validity_note:
@@ -140,13 +140,13 @@ def classify_match(match, resume: ConfirmedResume) -> dict:
         category = "condition_match"
     notes: list[str] = []
     if unverifiable:
-        kinds = "、".join(item.kind.value for item in unverifiable)
-        notes.append(f"{kinds}：当前简历模型无对应判断字段，保留 UNKNOWN，未计为待核对或满足")
+        kinds = "、".join(CRITERION_DISPLAY_LABELS.get(item.kind.value, item.kind.value) for item in unverifiable)
+        notes.append(f"{kinds}：当前简历没有对应偏好信息，无法判断是否符合（信息不足，待核实）")
     if match.preference_mismatches:
         notes.append("存在求职偏好差异，仅影响排序与提示，不判定为硬性不符")
     risk_flags = job_risk_flags(match.job)
     if category == "condition_match":
-        notes.append("条件匹配不代表仍在招聘，请核对来源状态与时效")
+        notes.append("条件匹配不代表招聘仍然有效，请核对招聘信息是否已过期")
     return {
         "category": category,
         "label": MATCH_CATEGORY_LABELS[category],
@@ -156,6 +156,14 @@ def classify_match(match, resume: ConfirmedResume) -> dict:
         "risk_flags": risk_flags,
     }
 
+
+CRITERION_DISPLAY_LABELS = {
+    CriterionKind.STATUS: "招聘状态",
+    CriterionKind.RECRUIT_TYPE: "招聘类型",
+    CriterionKind.DEGREE: "最低学历要求",
+    CriterionKind.GRAD_YEAR: "毕业届次",
+    CriterionKind.DEADLINE: "截止日期",
+}
 
 CATEGORY_RANK = {"condition_match": 0, "needs_review": 1, "hard_mismatch": 2, "unmatched": 3}
 
@@ -183,6 +191,9 @@ class TrustedJobRegistry:
         self._records: OrderedDict[str, TrustedJobRecord] = OrderedDict()
         # 会话 → 精确目标岗位绑定 (job_identity, snapshot_hash)，不依赖自然语言名称。
         self._session_targets: dict[str, tuple[str, str]] = {}
+        # 通过可信引用收藏时的快照摘要。收藏仓储只保留 JobSnapshot 白名单字段，
+        # 不能在登记表更新后把旧收藏“自动升级”成新快照；这里记录收藏当时绑定的摘要。
+        self._favorite_refs: dict[str, str] = {}
         self._load()
 
     def _load(self) -> None:
@@ -194,6 +205,13 @@ class TrustedJobRegistry:
             for raw in items:
                 record = TrustedJobRecord.model_validate(raw)
                 self._records[record.identity] = record
+            refs = payload.get("favorite_refs") if isinstance(payload, dict) else None
+            if isinstance(refs, dict):
+                self._favorite_refs = {
+                    str(identity): str(snapshot_hash)
+                    for identity, snapshot_hash in refs.items()
+                    if isinstance(identity, str) and isinstance(snapshot_hash, str)
+                }
         except (OSError, ValueError, TypeError):
             # 运行时缓存损坏时从空表开始，不影响真实查询或简历可信源。
             self._records.clear()
@@ -201,7 +219,10 @@ class TrustedJobRegistry:
     def _save(self) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            payload = {"records": [record.model_dump(mode="json") for record in self._records.values()]}
+            payload = {
+                "records": [record.model_dump(mode="json") for record in self._records.values()],
+                "favorite_refs": dict(self._favorite_refs),
+            }
             temporary = self.path.with_suffix(".tmp")
             temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
             temporary.replace(self.path)
@@ -282,6 +303,20 @@ class TrustedJobRegistry:
     def get(self, identity: str) -> TrustedJobRecord | None:
         record = self._records.get(identity)
         return record.model_copy(deep=True) if record is not None else None
+
+    def remember_favorite_reference(self, identity: str, snapshot_hash: str) -> None:
+        """记录可信引用收藏所对应的快照摘要，随登记表一起持久化。"""
+        self._favorite_refs[identity] = snapshot_hash
+        self._save()
+
+    def favorite_snapshot_hash(self, identity: str) -> str | None:
+        """该岗位的收藏在保存时绑定的快照摘要；没有可信引用收藏时返回 None。"""
+        return self._favorite_refs.get(identity)
+
+    def is_current(self, identity: str, snapshot_hash: str) -> bool:
+        """登记表中的当前快照是否仍是这个引用；供会话交接目标的执行前校验使用。"""
+        record = self._records.get(identity) if isinstance(identity, str) else None
+        return record is not None and record.snapshot_hash == snapshot_hash
 
     def require(self, identity: str, snapshot_hash: str) -> TrustedJobRecord:
         record = self.get(identity)
@@ -442,6 +477,7 @@ class JobExplorationService:
             raise JobExplorationInvalidRequestError("收藏服务未装配。")
         record = self.registry.require(ref.job_identity, ref.snapshot_hash)
         self.favorite_service.add(record.job)
+        self.registry.remember_favorite_reference(record.identity, record.snapshot_hash)
         return self.registry.to_item(record, source_status="saved")
 
     def list_favorites(self, limit: int = 100) -> list[JobExplorationItem]:
@@ -454,7 +490,15 @@ class JobExplorationService:
             snapshot = favorite.job
             identity = snapshot.identity
             record = self.registry.get(identity)
-            if record is not None and record.snapshot_hash == job_snapshot_hash(record.job):
+            if (
+                record is not None
+                and record.snapshot_hash == job_snapshot_hash(record.job)
+                and self.registry.favorite_snapshot_hash(identity) == record.snapshot_hash
+                and snapshot.title == record.job.title
+                and snapshot.company == record.job.company
+                and list(snapshot.cities) == list(record.job.cities)
+                and snapshot.source_url == record.job.source_url
+            ):
                 items.append(self.registry.to_item(record, source_status="saved"))
                 continue
             # 只展示收藏摘要，不写入可信登记表；快照摘要为空，后续匹配/交接必然被拒。
@@ -567,6 +611,13 @@ class JobExplorationService:
             raise JobExplorationInvalidRequestError("助手服务未装配，无法建立可信上下文。")
         record = self.registry.require(payload.job_identity, payload.snapshot_hash)
         result = self.assistant_service.set_trusted_jobs(payload.session_id, [record.job])
+        # 目标绑定写入同一个 ToolSessionState（模型不可见、不可改）；工具在执行前用它校验引用。
+        self.assistant_service.bind_handoff_target(
+            payload.session_id,
+            record.identity,
+            record.snapshot_hash,
+            is_current=self.registry.is_current,
+        )
         self.registry.bind_session_target(payload.session_id, record.identity, record.snapshot_hash)
         return TrustedJobHandoffResponse(
             session_id=payload.session_id,

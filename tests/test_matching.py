@@ -401,7 +401,8 @@ class FreshnessHintTests(unittest.TestCase):
         gaps = build_gaps(evaluate_criteria(make_resume(), job, as_of=AS_OF), job)
         hints = [g for g in gaps if g.startswith("[数据时效]")]
         self.assertEqual(len(hints), 1)
-        self.assertIn("迟滞", hints[0])
+        self.assertIn("招聘信息可能已过期", hints[0])
+        self.assertIn("核实", hints[0])
 
     def test_not_seen_freshness_adds_hint(self):
         job = make_job(freshness=JobFreshness.NOT_SEEN, deadline=date(2026, 12, 31))
@@ -439,7 +440,8 @@ class FreshnessHintTests(unittest.TestCase):
         gaps = build_gaps(evaluate_criteria(make_resume(), job, as_of=AS_OF), job)
         hint = next(g for g in gaps if g.startswith("[数据时效]"))
         self.assertNotIn("已关闭", hint)
-        self.assertNotIn("已过期", hint)
+        self.assertIn("可能已过期", hint)
+        self.assertNotIn("岗位已过期", hint)
         self.assertIn("核实", hint)
 
     def test_hint_appears_after_criterion_gaps(self):

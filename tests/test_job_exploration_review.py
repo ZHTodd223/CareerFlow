@@ -102,7 +102,7 @@ class ReviewServiceTests(unittest.TestCase):
         by_id = {m.item.job.source_job_id: m for m in batch.matches}
         self.assertEqual(by_id["social"].category, "condition_match")
         self.assertEqual(by_id["social"].unverifiable_criteria_count, 1)
-        self.assertTrue(any("数据可能迟滞" in flag for flag in by_id["social"].risk_flags))
+        self.assertTrue(any("招聘信息可能已过期" in flag for flag in by_id["social"].risk_flags))
         self.assertEqual(by_id["review"].category, "needs_review")
         self.assertEqual(by_id["review"].review_criteria_count, 1)
         self.assertEqual(by_id["hard"].category, "hard_mismatch")
@@ -158,14 +158,29 @@ class ReviewServiceTests(unittest.TestCase):
         target_info = self.service.get_handoff_target(session_a)
         self.assertEqual(target_info["job_identity"], target.identity)
         self.assertTrue(target_info["is_current"])
+        state_a = assistant.session_store.for_session(session_a)
         state_b = assistant.session_store.for_session(session_b)
+        # 同一份服务端可信上下文绑定了精确目标快照，另一个会话看不到该目标。
+        self.assertEqual(state_a.handoff_target.identity, target.identity)
+        self.assertEqual(state_a.handoff_target.snapshot_hash, job_snapshot_hash(target))
+        self.assertTrue(state_a.handoff_target_is_current())
+        self.assertIsNone(state_b.handoff_target)
         self.assertEqual(state_b.job(other.identity).company, "乙公司")
-        # 快照变化后目标绑定失效。
+        # 给模型的上下文说明含岗位名/公司，不暴露快照摘要或身份引用。
+        note = assistant._trusted_target_note(session_a)
+        self.assertIn("同名岗位", note)
+        self.assertIn("甲公司", note)
+        self.assertNotIn(job_snapshot_hash(target), note)
+        self.assertIn("省略 job_identity", note)
+        # 快照变化后目标绑定失效；工具执行前的校验器来自可信登记表。
         changed = target.model_copy(update={"title": "同名岗位（已更新）"})
         self.registry.record_jobs([changed], origin="search", source_label="Job Radar", snapshot_kind="historical_snapshot")
         self.assertFalse(self.service.get_handoff_target(session_a)["is_current"])
+        self.assertFalse(state_a.handoff_target_is_current())
         with self.assertRaises(Exception):
             self.service.handoff_job(req)
+        # 会话内的交接快照没有被改写；但登记表失效后不再允许使用。
+        self.assertEqual(state_a.job(target.identity).title, "同名岗位")
 
     def test_match_batch_validity_checks_resume_date_and_snapshot(self):
         job = make_job(source_job_id="stability")
