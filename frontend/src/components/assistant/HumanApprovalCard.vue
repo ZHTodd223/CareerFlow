@@ -7,9 +7,12 @@ import { formatClockTime } from '@/services/assistant'
 import { IS_MOCK_ASSISTANT } from '@/config/assistantMode'
 import type { ApprovalBlock } from '@/types/assistant'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   block: ApprovalBlock
-}>()
+  collapseTechnical?: boolean
+}>(), {
+  collapseTechnical: false,
+})
 
 const emit = defineEmits<{
   decide: [decision: 'approved' | 'rejected']
@@ -83,6 +86,13 @@ const canDecide = computed(() =>
   && !props.block.staleReason
   && !props.block.checkpointError,
 )
+
+const displayResultNote = computed(() => {
+  if (props.collapseTechnical && isExecuted.value) {
+    return '已记录本地模拟投递回执。该结果仅表示本地模拟提交，不代表真实投递成功。'
+  }
+  return props.block.resultNote
+})
 </script>
 
 <template>
@@ -115,7 +125,7 @@ const canDecide = computed(() =>
         <dt>材料版本</dt>
         <dd>{{ block.materialVersion }}</dd>
       </div>
-      <div v-if="block.approvalKey">
+      <div v-if="block.approvalKey && !collapseTechnical">
         <dt>审批任务 ID</dt>
         <dd class="break-all">{{ block.approvalKey }}</dd>
       </div>
@@ -125,6 +135,18 @@ const canDecide = computed(() =>
       <ShieldCheck :size="15" :stroke-width="1.9" aria-hidden="true" />
       <span>此操作不会向企业发送真实简历或邮件，仅记录本地模拟投递审批结果。</span>
     </div>
+
+    <details v-if="collapseTechnical" class="approval-card__technical">
+      <summary>技术详情 / 审计信息</summary>
+      <dl>
+        <div v-if="block.approvalKey"><dt>审批任务 ID</dt><dd>{{ block.approvalKey }}</dd></div>
+        <div v-if="block.applicationId"><dt>投递记录 ID</dt><dd>{{ block.applicationId }}</dd></div>
+        <div v-if="block.materialId"><dt>材料 ID</dt><dd>{{ block.materialId }}</dd></div>
+        <div v-if="isExecuted"><dt>回执渠道</dt><dd>{{ block.receiptChannel }}</dd></div>
+        <div v-if="block.receiptSubmittedAt"><dt>回执时间</dt><dd>{{ block.receiptSubmittedAt }}</dd></div>
+        <div v-if="block.receiptMessage || block.resultNote"><dt>原始回执说明</dt><dd>{{ block.receiptMessage || block.resultNote }}</dd></div>
+      </dl>
+    </details>
 
     <p v-if="block.staleReason" class="approval-card__warning" role="alert">{{ block.staleReason }}</p>
     <p v-if="block.checkpointError" class="approval-card__warning" role="alert">检查点异常：{{ block.checkpointError }}</p>
@@ -154,9 +176,9 @@ const canDecide = computed(() =>
       <ShieldCheck v-else :size="16" :stroke-width="1.9" aria-hidden="true" />
       <div class="min-w-0">
         <p class="approval-card__result-title">{{ resultTitle }}</p>
-        <p class="approval-card__result-text">{{ block.resultNote }}</p>
+        <p class="approval-card__result-text">{{ displayResultNote }}</p>
         <p v-if="block.decidedAt" class="approval-card__result-time">记录时间：{{ formatClockTime(block.decidedAt) }} · 已完成审批，不可重复操作</p>
-        <p v-if="isExecuted" class="approval-card__result-time">业务回执：{{ block.receiptChannel }}<span v-if="block.receiptSubmittedAt"> · {{ block.receiptSubmittedAt }}</span></p>
+        <p v-if="isExecuted && !collapseTechnical" class="approval-card__result-time">业务回执：{{ block.receiptChannel }}<span v-if="block.receiptSubmittedAt"> · {{ block.receiptSubmittedAt }}</span></p>
         <Button v-if="block.canResume" size="sm" class="mt-2 h-8 rounded-[8px] px-3 text-[11.5px]" @click="emit('resume')">恢复执行</Button>
       </div>
     </div>
@@ -246,6 +268,46 @@ const canDecide = computed(() =>
 .approval-card__notice > svg {
   flex-shrink: 0;
   margin-top: 2px;
+}
+
+.approval-card__technical {
+  margin-top: 10px;
+  border: 1px solid #e4e7f1;
+  border-radius: 8px;
+  background: #fafbff;
+  padding: 8px 10px;
+  color: #62668d;
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.approval-card__technical summary {
+  cursor: pointer;
+  color: #656bb0;
+  font-weight: 500;
+}
+
+.approval-card__technical dl {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0 0;
+}
+
+.approval-card__technical dl > div {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 6px;
+}
+
+.approval-card__technical dt {
+  margin: 0;
+  color: #8a8ea4;
+}
+
+.approval-card__technical dd {
+  margin: 0;
+  color: #555a72;
+  overflow-wrap: anywhere;
 }
 
 .approval-card__warning {

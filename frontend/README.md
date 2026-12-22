@@ -1,6 +1,6 @@
 # OfferPilot（职航）前端
 
-P6-C1/P6-C2A/P6-C2B/P6-C3：前端工程初始化、公共导航布局、求职工作台首页、AI 助手页与「我的简历」页。AI 助手与简历页默认接入真实 FastAPI；首页仍为 Mock 数据；Mock 演示模式通过显式配置保留。
+P6-C1/P6-C2A/P6-C2B/P6-C3/P6-C4/P6-C5：前端工程初始化、公共导航布局、求职工作台首页、AI 助手页、「我的简历」页、「岗位探索」页与「投递管理」页。助手、简历、岗位与投递管理默认接入真实 FastAPI；首页仍为 Mock 数据；Mock 演示模式通过显式配置保留。
 
 ## 技术栈
 
@@ -33,6 +33,7 @@ npm run build:mock
 - `src/mocks`、`src/services`：Mock 数据、真实 HTTP/SSE 客户端（`assistantApi.ts`、`resumeApi.ts`）与展示格式化
 - `src/composables`：`useAssistantSession` 按 `src/config/assistantMode.ts` 选择 `useRealAssistantSession`（会话 CRUD、SSE reducer、授权/审批）或 `useMockAssistantSession`（保留原演示状态机）
 - `src/components/resume`：简历摘要/空状态、四步状态、结构化编辑、原文证据面板、上传/授权/确认/版本记录弹窗
+- `src/components/applications`：投递管理三阶段向导、SVG 求职进程曲线与右侧详情抽屉；`src/components/ui/select` 是基于 reka-ui 的 shadcn-vue 风格 Select（白色菜单、淡紫选中、勾选标记与状态圆点），页面不依赖原生 select 下拉。
 - `src/composables`：`useResumeWorkspace` 按 `src/config/resumeMode.ts` 选择 `useRealResumeWorkspace`（真实 `/api/resumes/*`）或 `useMockResumeWorkspace`（合成数据、内存状态）
 - `src/views`：首页、AI 助手页、我的简历页及轻量占位页
 
@@ -44,6 +45,8 @@ npm run build:mock
 - Mock 模式：`npm run dev:mock` 或 `npm run build:mock` 读取 `.env.mock` 的 `VITE_ASSISTANT_MODE=mock`、`VITE_RESUME_MODE=mock`，页面明显显示“演示模式”，数据只存在当前页面内存；与真实模式的会话、授权和业务状态不混用。
 - 数据授权按对话隔离，5 个 scope 独立管理：简历、投递记录、招聘邮件事件、日程、材料生成。简历/材料授权绑定当前简历确认版本；撤销只停止后续依赖步骤，不删除已展示的历史结果。审批卡片只记录本地模拟结果，不向企业发送真实简历或邮件。
 - 其他业务页面仅保留路由和“模块准备中”占位。
+- **投递管理（P6-C5）**：`/applications` 默认真实模式，统计、列表筛选/排序、求职进程、详情时间线、材料版本、反馈、招聘事件、审批与回执都来自 `/api/applications/workspace`、`/api/applications/{id}/detail`、`/api/applications/from-trusted-job`、`/api/applications/{id}/assistant-handoff` 与既有审批/状态接口；`VITE_APPLICATIONS_MODE=real|mock` 独立控制模式（未设继承助手模式）。`npm run dev:mock` 同时启用 `VITE_APPLICATIONS_MODE=mock`，使用标注清楚的合成数据与本地状态机演示，不请求 `/api` 或模型；真实接口失败只显示错误并可重试，不回退 Mock。
+- 投递管理页面边界：待投递 → 已投递必须走人工审批与有效本地模拟回执；视觉上的「笔试」节点暂未独立统计，显示“—”而不是 0；拒绝/撤回保留在结束记录；下一步行动只来自明确关联的日程与有效审批，按名称精确匹配但未确认的招聘事件只作为待核对候选；详情中的审批 UUID、岗位 identity、原始回执等技术信息收纳在可展开的审计详情中；AI 助手入口复用精确可信岗位目标绑定并只预填意图，不能静默替换快照、不自动授权投递读取、不自动发送或建审批。
 - **我的简历**：`/resume` 支持 PDF 上传解析、先授权后 AI 提取、编辑/取消/保存、字段与真实原文证据联动、人工确认和只读版本记录。编辑或新上传只改草稿，确认成功后才切换生效版本；用户补充字段清除旧证据并显示“用户补充”。真实模式的接口错误只展示真实原因，不自动降级 Mock。
 - 简历 Mock 模式：`npm run dev:mock` 读取 `.env.mock` 的 `VITE_RESUME_MODE=mock`，显著显示“演示模式”，使用合成原文/画像与内存版本，不调用 `/api` 或外部模型，也不与真实模式共享数据。
 - 简历原文/证据 API：`/api/resumes/workspace`、`/draft`、`/upload`、`/draft/extract`、`/draft/confirm`、`/draft/source`、`/draft/pages/{page}`、`/active`、`/versions`、`/versions/{id}`。浏览器只携带业务数据与显式布尔授权，不携带任何宿主令牌。

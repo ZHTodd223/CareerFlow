@@ -75,13 +75,6 @@ export const placeholderDefinitions: Record<string, PlaceholderDefinition> = {
     icon: 'resume',
     description: '上传 PDF、授权 AI 提取、人工核验原文证据并管理确认版本。',
   },
-  applications: {
-    routeName: 'applications',
-    title: '投递管理',
-    code: 'Applications / 05',
-    icon: 'applications',
-    description: '投递进度、审批与沟通记录将在后续阶段接入。',
-  },
   schedule: {
     routeName: 'schedule',
     title: '智能日程',

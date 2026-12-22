@@ -1,16 +1,25 @@
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Query
 
-from career.api.deps import get_application_service
+from career.api.deps import (
+    get_application_management_service,
+    get_application_service,
+)
 from career.api.errors import ERROR_RESPONSES
 from career.api.schemas import (
+    ApplicationAssistantHandoffRequest,
+    ApplicationAssistantHandoffResponse,
     ApplicationCreateRequest,
+    ApplicationDetailResponse,
     ApplicationResponse,
     ApplicationStatusUpdateRequest,
+    ApplicationTrustedCreateRequest,
+    ApplicationWorkspaceResponse,
 )
+from career.application_workspace import ApplicationManagementService
 from career.db.errors import ApplicationNotFoundError
 from career.db.models import ApplicationStatus
 from career.db.service import ApplicationService
@@ -41,6 +50,35 @@ def create_application(
     )
 
 
+@router.get(
+    "/workspace",
+    response_model=ApplicationWorkspaceResponse,
+    summary="投递管理页聚合：真实统计、筛选、排序与下一步行动",
+)
+def application_workspace(
+    keyword: str = Query(default="", max_length=100),
+    status: ApplicationStatus | None = Query(default=None),
+    sort: Literal["updated_desc", "created_desc", "created_asc"] = Query(
+        default="updated_desc"
+    ),
+    service: ApplicationManagementService = Depends(get_application_management_service),
+) -> ApplicationWorkspaceResponse:
+    return service.workspace(keyword=keyword, status=status, sort=sort)
+
+
+@router.post(
+    "/from-trusted-job",
+    response_model=ApplicationResponse,
+    status_code=201,
+    summary="由服务端可信岗位引用创建本地草稿（不接受浏览器完整岗位对象）",
+)
+def create_application_from_trusted_job(
+    payload: ApplicationTrustedCreateRequest,
+    service: ApplicationManagementService = Depends(get_application_management_service),
+) -> ApplicationResponse:
+    return service.create_from_trusted_job(payload)
+
+
 @router.get("", response_model=list[ApplicationResponse], summary="列表（可按状态筛选）")
 def list_applications(
     status: ApplicationStatus | None = Query(default=None),
@@ -60,6 +98,31 @@ def get_application(
     if application is None:
         raise ApplicationNotFoundError(f"投递记录不存在：{application_id}")
     return application
+
+
+@router.get(
+    "/{application_id}/detail",
+    response_model=ApplicationDetailResponse,
+    summary="投递详情抽屉：真实历史、材料、审批、反馈、招聘事件与合法转换",
+)
+def get_application_detail(
+    application_id: ApplicationId,
+    service: ApplicationManagementService = Depends(get_application_management_service),
+) -> ApplicationDetailResponse:
+    return service.detail(application_id)
+
+
+@router.post(
+    "/{application_id}/assistant-handoff",
+    response_model=ApplicationAssistantHandoffResponse,
+    summary="按服务端投递与可信岗位绑定助手上下文；不发送消息也不调用模型",
+)
+def handoff_application_to_assistant(
+    application_id: ApplicationId,
+    payload: ApplicationAssistantHandoffRequest,
+    service: ApplicationManagementService = Depends(get_application_management_service),
+) -> ApplicationAssistantHandoffResponse:
+    return service.handoff_to_assistant(application_id, payload)
 
 
 @router.patch(

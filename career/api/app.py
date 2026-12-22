@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 
 from career.api.deps import ApiServices, build_services
 from career.api.errors import register_exception_handlers
 from career.api.routers import applications, approvals, assistant, favorites, health, jobs_exploration, materials, resumes
+from career.application_workspace import ApplicationManagementService
 from career.jobs.exploration_service import JobExplorationService
 from career.jobs.snapshot_update import read_snapshot_status
 from career.assistant.service import AssistantService
@@ -17,6 +19,8 @@ from career.resume_store import ResumeStore
 from career.resume_workspace import ResumeWorkspaceService
 from career.schedule import ScheduleService
 from career.schedule.repository import build_schedule_repository
+from career.mail.event_repository import MailEventRepository, SqliteMailEventRepository
+from career.mail.settings import MailSettings
 from career.api.trusted_inputs import ToolSessionMaterialContextProvider, TrustedMaterialContextProvider
 from config import settings
 
@@ -48,13 +52,29 @@ def create_app(
     resume_workspace: ResumeWorkspaceService | None = None,
     resume_store_path: str | None = None,
     resume_service: ResumeService | None = None,
+    application_management_service: ApplicationManagementService | None = None,
+    mail_event_repository: MailEventRepository | None = None,
 ) -> FastAPI:
+    owned_mail_events: SqliteMailEventRepository | None = None
+    if mail_event_repository is None:
+        try:
+            mail_path = Path(MailSettings().database_path)
+        except Exception:
+            mail_path = None
+        if mail_path is not None and mail_path.is_file():
+            mail_event_repository = SqliteMailEventRepository(mail_path)
+            owned_mail_events = mail_event_repository
+
     @asynccontextmanager
     async def lifespan(_app):
         # 重启后按持久化确认记录恢复各会话可信简历；不会恢复授权。
         assistant_service.sync_confirmed_resume()
-        yield
-        await assistant_service.shutdown()
+        try:
+            yield
+        finally:
+            await assistant_service.shutdown()
+            if owned_mail_events is not None:
+                owned_mail_events.close()
 
     app = FastAPI(
         title="CareerFlow API",
@@ -91,7 +111,14 @@ def create_app(
             schedule_service=schedule_service,
             confirmed_resume_provider=resume_store.get_active_confirmed,
         )
+    else:
+        schedule_service = getattr(assistant_service, "schedule_service", None)
+        if schedule_service is None:
+            schedule_service = ScheduleService(
+                build_schedule_repository(storage_backend=storage_backend)
+            )
     app.state.assistant_service = assistant_service
+    app.state.schedule_service = schedule_service
     resume_workspace.add_confirmed_listener(assistant_service.sync_confirmed_resume)
     if trusted_material_provider is None:
         canonical_resume_enabled = (
@@ -108,6 +135,20 @@ def create_app(
         assistant_service=assistant_service,
         confirmed_resume_provider=resume_store.get_active_confirmed,
         snapshot_status_reader=read_snapshot_status,
+    )
+    app.state.application_management_service = (
+        application_management_service
+        if application_management_service is not None
+        else ApplicationManagementService(
+            applications=services.applications,
+            materials=services.materials,
+            feedbacks=services.feedbacks,
+            assistant_service=assistant_service,
+            job_exploration_service=app.state.job_exploration_service,
+            resume_provider=resume_store.get_active_confirmed,
+            schedule_service=schedule_service,
+            mail_events=mail_event_repository,
+        )
     )
     register_exception_handlers(app)
     app.include_router(health.router)
