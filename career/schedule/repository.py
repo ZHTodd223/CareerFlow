@@ -74,6 +74,34 @@ class MemoryScheduleRepository(ScheduleRepository):
         with self._lock:
             return [self._copy(item) for item in self._items.values()]
 
+    def replace_owned_schedules(self, old_item_ids: set[str], items: list[ScheduleItem]) -> None:
+        """课程表确认专用：在仓储锁内一次替换归属明确的日程，失败不改变原数据。"""
+        with self._lock:
+            new_ids = {item.item_id for item in items}
+            if len(new_ids) != len(items):
+                raise ScheduleConflictError("待写入的课程日程标识重复")
+            untouched_collision = new_ids.intersection(self._items).difference(old_item_ids)
+            if untouched_collision:
+                raise ScheduleConflictError("课程日程标识与非课程日程冲突")
+            backup = {key: self._items.get(key) for key in old_item_ids}
+            try:
+                for key in old_item_ids:
+                    self._items.pop(key, None)
+                for item in items:
+                    self._items[item.item_id] = self._copy(item)
+            except Exception:
+                for key in old_item_ids | new_ids:
+                    self._items.pop(key, None)
+                for key, value in backup.items():
+                    if value is not None:
+                        self._items[key] = value
+                raise
+
+    def remove_owned_schedules(self, item_ids: set[str]) -> None:
+        with self._lock:
+            for item_id in item_ids:
+                self._items.pop(item_id, None)
+
 
 def build_schedule_repository(*, storage_backend: str | None = None, mysql_config=None) -> ScheduleRepository:
     """按 I2 的 CAREERFLOW_STORAGE_BACKEND / MySQLConfig 装配；失败不静默降级。"""

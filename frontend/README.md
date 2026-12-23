@@ -1,6 +1,6 @@
 # OfferPilot（职航）前端
 
-P6-C1/P6-C2A/P6-C2B/P6-C3/P6-C4/P6-C5：前端工程初始化、公共导航布局、求职工作台首页、AI 助手页、「我的简历」页、「岗位探索」页与「投递管理」页。助手、简历、岗位与投递管理默认接入真实 FastAPI；首页仍为 Mock 数据；Mock 演示模式通过显式配置保留。
+P6-C1/P6-C2A/P6-C2B/P6-C3/P6-C4/P6-C5/P6-C6：前端工程初始化、公共导航布局、求职工作台首页、AI 助手页、「我的简历」页、「岗位探索」页、「投递管理」页与「智能日程」页。助手、简历、岗位、投递管理与智能日程默认接入真实 FastAPI；首页仍为 Mock 数据；Mock 演示模式通过显式配置保留。
 
 ## 技术栈
 
@@ -35,7 +35,9 @@ npm run build:mock
 - `src/components/resume`：简历摘要/空状态、四步状态、结构化编辑、原文证据面板、上传/授权/确认/版本记录弹窗
 - `src/components/applications`：投递管理三阶段向导、SVG 求职进程曲线与右侧详情抽屉；`src/components/ui/select` 是基于 reka-ui 的 shadcn-vue 风格 Select（白色菜单、淡紫选中、勾选标记与状态圆点），页面不依赖原生 select 下拉。
 - `src/composables`：`useResumeWorkspace` 按 `src/config/resumeMode.ts` 选择 `useRealResumeWorkspace`（真实 `/api/resumes/*`）或 `useMockResumeWorkspace`（合成数据、内存状态）
-- `src/views`：首页、AI 助手页、我的简历页及轻量占位页
+- `src/components/schedule`：周/月日历、日程表单与详情、课程表导入草稿核验、邮件证据/授权、规划工作流与准备任务建议
+- `src/composables`：`useScheduleWorkspace` 按 `src/config/scheduleMode.ts` 选择真实 `/api/schedule/*` 或显式 Mock；真实模式失败只显示错误、不回退演示数据
+- `src/views`：首页、AI 助手页、我的简历页、智能日程页及轻量占位页
 
 ## 边界说明
 
@@ -49,4 +51,5 @@ npm run build:mock
 - 投递管理页面边界：待投递 → 已投递必须走人工审批与有效本地模拟回执；视觉上的「笔试」节点暂未独立统计，显示“—”而不是 0；拒绝/撤回保留在结束记录；下一步行动只来自明确关联的日程与有效审批，按名称精确匹配但未确认的招聘事件只作为待核对候选；详情中的审批 UUID、岗位 identity、原始回执等技术信息收纳在可展开的审计详情中；AI 助手入口复用精确可信岗位目标绑定并只预填意图，不能静默替换快照、不自动授权投递读取、不自动发送或建审批。
 - **我的简历**：`/resume` 支持 PDF 上传解析、先授权后 AI 提取、编辑/取消/保存、字段与真实原文证据联动、人工确认和只读版本记录。编辑或新上传只改草稿，确认成功后才切换生效版本；用户补充字段清除旧证据并显示“用户补充”。真实模式的接口错误只展示真实原因，不自动降级 Mock。
 - 简历 Mock 模式：`npm run dev:mock` 读取 `.env.mock` 的 `VITE_RESUME_MODE=mock`，显著显示“演示模式”，使用合成原文/画像与内存版本，不调用 `/api` 或外部模型，也不与真实模式共享数据。
+- **智能日程**：`/schedule` 读取真实 `/api/schedule/workspace`，周视图按真实分钟定位、重叠并排、后端冲突与空闲计算；课程导入草稿不是正式日程，确认后写入，截图识别受当前模型视觉能力与独立授权约束。移除课程表发送页面持有的 `expected_revision`，模拟招聘方回复发送页面看到的 `plan_version`/`communication_id`；后端判定过期时显示冲突错误且不推进。招聘事件中心按后端 `event_states`（待核对、待规划、等待人工确认、已完成、已过期等）展示，规划/邮件读取异常显示错误或“状态不可用”，不伪装成零条。日程/规划交接只调用 `/api/schedule/assistant-handoff` 生成提示词并填入助手输入框，不自动发送。Mock 模式由 `VITE_SCHEDULE_MODE=mock`（未设时继承助手模式）启用，使用页面内存中的合成数据与契约对齐的本地模拟；真实接口失败不回退 Mock。
 - 简历原文/证据 API：`/api/resumes/workspace`、`/draft`、`/upload`、`/draft/extract`、`/draft/confirm`、`/draft/source`、`/draft/pages/{page}`、`/active`、`/versions`、`/versions/{id}`。浏览器只携带业务数据与显式布尔授权，不携带任何宿主令牌。

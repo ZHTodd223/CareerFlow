@@ -74,6 +74,13 @@ def get_job_exploration_service(request: Request) -> JobExplorationService:
     return service
 
 
+def get_schedule_workspace(request: Request):
+    service = getattr(request.app.state, "schedule_workspace", None)
+    if service is None:
+        raise RuntimeError("应用未装配智能日程工作区服务")
+    return service
+
+
 def get_application_management_service(request: Request) -> ApplicationManagementService:
     service = getattr(request.app.state, "application_management_service", None)
     if service is None:

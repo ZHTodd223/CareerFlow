@@ -6,10 +6,11 @@ import DashboardView from '@/views/DashboardView.vue'
 import PlaceholderView from '@/views/PlaceholderView.vue'
 import ResumeView from '@/views/ResumeView.vue'
 import JobsView from '@/views/JobsView.vue'
+import ScheduleView from '@/views/ScheduleView.vue'
 import { placeholderDefinitions } from '@/data/navigation'
 
 const placeholderRoutes: RouteRecordRaw[] = Object.values(placeholderDefinitions)
-  .filter((page) => !['resume', 'applications'].includes(page.routeName))
+  .filter((page) => !['resume', 'applications', 'schedule'].includes(page.routeName))
   .map((page) => ({
   path: page.routeName,
   name: page.routeName,
@@ -51,6 +52,12 @@ const routes: RouteRecordRaw[] = [
         name: 'applications',
         component: ApplicationsView,
         meta: { title: '投递管理', code: 'Applications / 05' },
+      },
+      {
+        path: 'schedule',
+        name: 'schedule',
+        component: ScheduleView,
+        meta: { title: '智能日程', code: 'Schedule / 06' },
       },
       ...placeholderRoutes,
     ],
