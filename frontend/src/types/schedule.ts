@@ -202,6 +202,7 @@ export interface CourseDraft {
   replace_table_id: string | null
   base_table_revision: number | null
   confirmed_table_id: string | null
+  confirmed_table_revision: number | null
   created_at: string
   updated_at: string
   expires_at: string
@@ -416,6 +417,8 @@ export interface PlanningDecisionRequest {
 }
 
 export interface PlanningReplyRequest {
+  plan_version: number
+  communication_id: string
   reply_type: RecruiterReplyType
   proposed_time?: TimeRange | null
   confirmed: boolean
@@ -423,12 +426,31 @@ export interface PlanningReplyRequest {
 
 /* ------------------------------ 工作区与请求 ------------------------------ */
 
+export type MailEventCategory =
+  | 'needs_review'
+  | 'ready_to_plan'
+  | 'waiting_confirmation'
+  | 'completed'
+  | 'expired'
+  | 'informational'
+  | 'unavailable'
+
+export interface MailEventDispositionView {
+  event_id: string
+  category: MailEventCategory
+  label: string
+  can_plan: boolean
+  reason: string
+  task_id: string | null
+}
+
 export interface ScheduleSummary {
   today_count: number
   week_interview_count: number
   pending_count: number
   pending_mail_count: number
   pending_planning_count: number
+  planning_status_error_count: number
   conflict_count: number
 }
 
@@ -459,6 +481,7 @@ export interface ScheduleWorkspaceView {
   upcoming: ScheduleItem[]
   course_table: CourseTable | null
   mail: MailWorkspaceView
+  event_states: MailEventDispositionView[]
   planning: PlanningTaskView[]
   vision: VisionStatusView
 }
@@ -567,7 +590,7 @@ export interface ScheduleWorkspaceController {
   saveCourseDraft: (draftId: string, payload: CourseDraftUpdateRequest) => Promise<CourseDraft | null>
   confirmCourseDraft: (draftId: string, expectedRevision: number, acknowledged: boolean) => Promise<CourseConfirmResponse | null>
   cancelCourseDraft: (draftId: string, expectedRevision: number) => Promise<CourseDraft | null>
-  removeCourseTable: (tableId: string, acknowledged: boolean) => Promise<boolean>
+  removeCourseTable: (tableId: string, expectedRevision: number, acknowledged: boolean) => Promise<boolean>
   findFreeSlots: (payload: FreeSlotsRequest) => Promise<FreeSlotResponse | null>
   generatePreparationPlan: (payload: PreparationPlanRequest) => Promise<PreparationPlanView | null>
   createPlanningTask: (payload: PlanningCreateRequest) => Promise<PlanningTaskView | null>
@@ -576,7 +599,7 @@ export interface ScheduleWorkspaceController {
   chooseCandidate: (taskId: string, planVersion: number, candidateId: string, confirmed: boolean) => Promise<PlanningTaskView | null>
   decideCommunication: (taskId: string, planVersion: number, decision: ConfirmationDecision, acknowledged: boolean) => Promise<PlanningTaskView | null>
   decideRegistration: (taskId: string, planVersion: number, decision: ConfirmationDecision, acknowledged: boolean) => Promise<PlanningTaskView | null>
-  submitReply: (taskId: string, replyType: RecruiterReplyType, proposedTime: TimeRange | null, confirmed: boolean) => Promise<PlanningTaskView | null>
+  submitReply: (taskId: string, planVersion: number, communicationId: string, replyType: RecruiterReplyType, proposedTime: TimeRange | null, confirmed: boolean) => Promise<PlanningTaskView | null>
   resumePlanningTask: (taskId: string, confirmed: boolean) => Promise<PlanningTaskView | null>
   assistantHandoff: (payload: AssistantHandoffRequest) => Promise<AssistantHandoffView | null>
   courseTemplateUrl: (format: 'xlsx' | 'csv') => string

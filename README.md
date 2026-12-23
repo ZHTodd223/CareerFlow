@@ -37,13 +37,13 @@ npm run dev
 
 新增 `/schedule` 真实页面与 `/api/schedule/*` 接口：统一侧边栏入口“智能日程 / Schedule / 06”，周视图按真实起止分钟排布周一至周日 24 小时时间轴，支持月视图、上一周/下一周、返回今天、分类筛选、重叠并排、冲突标记与空白时段新建。页面四张统计卡、右侧事务中心以及新建/编辑/删除均读取后端真实日程，不使用前端模拟冲突或空闲计算。
 
-- **课程表导入**：支持标准 `.xlsx` / `.csv`（可从页面或 `GET /api/schedule/course-template?format=xlsx|csv` 下载不含示例课程的模板）、手动录入与截图识别。所有方式只创建可编辑草稿；`PATCH /api/schedule/course-import/{draft_id}` 携带 `expected_revision` 做乐观并发，用户必须填写学期、第一教学周（周一）、时区、真实起止时间或节次映射，逐项修正后以 `acknowledged: true` 确认。确认事务重新校验全部字段，在既有 `schedule_write_locks` 写锁内生成固定课程日程并检测与面试/笔试等日程的冲突；重复确认幂等，取消草稿不改动正式课程表，重新导入仅替换旧课程表归属的日程，绝不影响面试、笔试、准备任务或个人日程。
+- **课程表导入**：支持标准 `.xlsx` / `.csv`（可从页面或 `GET /api/schedule/course-template?format=xlsx|csv` 下载不含示例课程的模板）、手动录入与截图识别。所有方式只创建可编辑草稿；`PATCH /api/schedule/course-import/{draft_id}` 携带 `expected_revision` 做乐观并发，用户必须填写学期、第一教学周（周一）、时区、真实起止时间或节次映射，逐项修正后以 `acknowledged: true` 确认。确认事务重新校验全部字段，在既有 `schedule_write_locks` 写锁内生成固定课程日程并检测与面试/笔试等日程的冲突；确认结果绑定 `confirmed_table_revision`，旧草稿重复确认只会幂等返回其确认过的版本，课程表被后续替换后返回 409 冲突，旧版本兼容仅在 revision=1 未替换时生效。取消草稿不改动正式课程表，重新导入仅替换旧课程表归属的日程，绝不影响面试、笔试、准备任务或个人日程。移除课程表必须提交 `expected_revision`，写锁事务内比较当前版本后才清理；旧页面不能用旧 revision 删除已替换的新版本。
 - **截图识别边界**：启动时按当前配置模型名保守判定视觉能力；当前 `deepseek-flash` 不支持图片输入，页面显示真实限制并禁用提交，不发送截图、不换模型、不伪造结果。仅当当前模型已知支持视觉且用户显式同意后，才将截图交给模型生成待核验草稿。
-- **邮件与规划**：复用现有只读 IMAP 同步与 SQLite 邮件/事件仓储；`POST /api/schedule/mail/sync` 仅拉取，`POST /api/schedule/mail/extract` 必须先由用户针对邮件勾选授权。页面展示同步状态、原始逐字证据、警告与待确认招聘事件。`/api/schedule/planning/tasks/*` 封装既有 `PlanningWorkflowService` / LangGraph 工作流：从事件创建并启动任务、查看候选与冲突原因、选择候选、确认模拟沟通、记录招聘方模拟回复、确认最终登记、恢复执行中断。没有真实发信、自动接受或自动改期；登记最终仍由 `register_planned_schedule` 在写锁内重查并写入真实日程。
+- **邮件与规划**：复用现有只读 IMAP 同步与 SQLite 邮件/事件仓储；`POST /api/schedule/mail/sync` 仅拉取，`POST /api/schedule/mail/extract` 必须先由用户针对邮件勾选授权。页面展示同步状态、原始逐字证据、警告与待确认招聘事件。工作区为每个事件返回派生态 `event_states`（待核对、待规划、等待人工确认、已完成、已过期、无需处理、状态不可用）：过期、已关联、已直接登记、已消费回复与已结束任务不重复计入待处理；旧事件在服务端同样不能绕过限制新建规划任务。规划任务或邮件读取异常时明确报错/标记状态不可用，不显示为 0 条。`/api/schedule/planning/tasks/*` 封装既有 `PlanningWorkflowService` / LangGraph 工作流：从事件创建并启动任务、查看候选与冲突原因、选择候选、确认模拟沟通、记录招聘方模拟回复、确认最终登记、恢复执行中断。模拟回复请求必须携带页面看到的 `plan_version` 与 `communication_id`，服务端严格核对；目标被替换或重规划后返回 409 `planning_reply_version_conflict`，不绑定新一轮沟通，仍由原工作流检查重复/过期回复。没有真实发信、自动接受或自动改期；登记最终仍由 `register_planned_schedule` 在写锁内重查并写入真实日程。
 - **准备建议与空闲时间**：`POST /api/schedule/free-slots` 复用 `ScheduleService.find_free`；`POST /api/schedule/preparation-plan` 基于同一空闲算法只返回未来的面试/笔试准备任务建议，不自动写入，用户点击“创建准备任务”后才走普通日程创建接口并再次检测冲突。
 - **AI 助手交接**：`POST /api/schedule/assistant-handoff` 只从服务端日程/规划任务生成不超过 300 字的提示词；Vue 把提示词填入 AI 助手输入框并跳转，不自动发送消息、不注入授权、不暴露宿主令牌。真正发送仍由用户点击，日程工具仍需会话级 `schedule` 独立授权。
-- **持久化**：MySQL 模式新增 `course_drafts`、`course_tables`、`course_table_schedules`，部署需在既有 schema 之后手工执行 [`career/db/course_schema.sql`](career/db/course_schema.sql)；事务覆盖草稿确认、整表替换、仅归属课程清理与并发控制，服务重启后课程表、已确认课程日程、规划任务和登记结果均可恢复。默认 memory 模式仍只保存在当前进程内（离线演示用途）。
-- **验证**：后端离线全量 `Ran 1002 tests ... OK (skipped=33)`；隔离 MySQL 测试库的课程/规划/投递/审批/集成套件 `Ran 35 tests ... OK`；前端 `npm run typecheck`、`npm run build`、`npm run build:mock` 通过；真实 FastAPI(MySQL) + 只读 IMAP 测试邮箱 + `deepseek-flash` 模型完成导入/修改/确认、冲突、空闲、招聘事件识别、LangGraph 登记与重启恢复，并在 1920×1080、1440×900、1280×720、390×844 完成页面检查。
+- **持久化**：MySQL 模式新增 `course_drafts`、`course_tables`、`course_table_schedules`，部署需按上文「业务数据持久化」的新库/升级命令手工执行 [`career/db/course_schema.sql`](career/db/course_schema.sql)（只建缺失表、可重复执行；演示初始化清单也已包含该脚本）；事务覆盖草稿确认、整表替换、仅归属课程清理与并发控制，服务重启后课程表、已确认课程日程、规划任务和登记结果均可恢复。默认 memory 模式仍只保存在当前进程内（离线演示用途）。
+- **验证**：后端离线全量 `Ran 1008 tests ... OK (skipped=35)`；隔离 MySQL 测试库的课程/规划/投递/审批/集成套件 `Ran 37 tests ... OK`；前端 `npm run typecheck`、`npm run build`、`npm run build:mock` 通过；真实 FastAPI(MySQL) + 只读 IMAP 测试邮箱 + `deepseek-flash` 模型完成导入/修改/确认、冲突、空闲、招聘事件识别、LangGraph 登记与重启恢复，并在 1920×1080、1440×900、1280×720、390×844 完成页面检查。最终审查补齐：旧版本草稿/移除保护、模拟回复版本绑定、事件派生状态与失败提示、全新建库与已有库幂等升级命令，并用隔离 MySQL 与真实浏览器复查导入、替换、旧页面移除冲突、旧页面模拟回复冲突和后端不可用错误页。
 - 真实联调证据、四尺寸截图与限制见 [`docs/evidence/p6c6/README.md`](docs/evidence/p6c6/README.md)。
 
 ## AI 助手真实 Agent（P6-C2B）
@@ -175,7 +175,24 @@ CAREERFLOW_MYSQL_DATABASE=careerflow
 ```
 
 - 默认 `CAREERFLOW_STORAGE_BACKEND=memory`：同一 Streamlit 浏览器会话（页面切换/普通重跑）或同一 FastAPI 应用内共享；**不同进程/不同 Streamlit 会话不共享，重启即丢**。
-- `mysql`：Streamlit 与 FastAPI 使用同一配置（环境变量优先于 `config.py` 读取的项目 `.env`）和同一套 A2 MySQL Repository/表结构。首次部署须先创建数据库并手工依次执行 `career/db/schema.sql`、`career/db/approval_schema.sql`（L4-C 两张审批表）、`career/db/planning_schema.sql`（L5-C 日程/规划任务/回复消费/登记记录等表）、`career/db/feedback_schema.sql`、`career/db/course_schema.sql`（P6-C6 课程草稿/正式课程表/归属映射）；脚本可重复执行且不清空数据，不修改已有表；MySQL 8.0+）。应用启动与页面重跑不会执行 DDL，也不会清空已有数据。连接或查询失败会明确报错（FastAPI 映射 503 `repository_unavailable`），不会悄悄降级到内存数据。
+- `mysql`：Streamlit 与 FastAPI 使用同一配置和同一套 MySQL 仓储；要求 MySQL 8.0+。应用启动与页面重跑**不执行 DDL、不清空数据**；连接或查询失败明确报错（FastAPI 映射 503 `repository_unavailable`），不会降级到内存/Mock。
+
+  **全新空库**（先建库，再按依赖顺序执行全部幂等脚本）：
+
+  ```powershell
+  mysql --default-character-set=utf8mb4 --host=127.0.0.1 --port=3306 --user=root --password -e "CREATE DATABASE IF NOT EXISTS careerflow CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
+  foreach ($file in 'schema.sql','approval_schema.sql','planning_schema.sql','feedback_schema.sql','course_schema.sql') {
+    Get-Content "career/db/$file" -Raw -Encoding UTF8 | mysql --default-character-set=utf8mb4 --host=127.0.0.1 --port=3306 --user=root --password --database=careerflow
+    if ($LASTEXITCODE -ne 0) { throw "schema failed: $file" }
+  }
+  ```
+
+  **已有业务库升级到 P6-C6**（只新增 `course_drafts`、`course_tables`、`course_table_schedules`；只读建表，不删除、不清空既有数据，可重复执行；要求既有 `schedules` / `planning_schema.sql` 已存在）：
+
+  ```powershell
+  Get-Content career/db/course_schema.sql -Raw -Encoding UTF8 | mysql --default-character-set=utf8mb4 --host=127.0.0.1 --port=3306 --user=root --password --database=careerflow
+  if ($LASTEXITCODE -ne 0) { throw 'course_schema.sql failed' }
+  ```
 - MySQL 只共享投递/材料/收藏业务记录，**不共享 `ToolSessionStore` 的可信简历/岗位上下文**；独立 FastAPI 进程没有可信上下文时，材料生成仍明确返回 409 `trusted_material_context_missing`。密码不要提交到仓库，仅放在未提交的 `.env` 或环境变量中。
 - L4-C 起，投递页的 `draft → submitted` 改为正式模拟投递审批：必须选择该投递下已人工确认的材料并显式批准，批准后仅由本地事务把状态改为 `submitted` 并写入模拟回执；不访问真实招聘平台、不发送邮件。普通 FastAPI 状态入口不能直接完成 draft→submitted（409 `application_approval_required`），其他合法状态推进保持原行为。已有业务回执时以回执为准——即使 SQLite 检查点落后、缺失或仍停留在旧审批等待状态，也不会重新审批或重复提交；无法正常同步的检查点会明确显示异常。详见 [L4-C 阶段说明](docs/P3-03-L4-C.md)。
 - L5-C 起，`CAREERFLOW_STORAGE_BACKEND=mysql` 时日程页、Agent 日程工具与日程规划工作流统一使用同一个 `MySQLScheduleRepository`（保留 UTC 时刻与原始时区表示，失败不降级）；规划任务、来源邮件关联、已核对回复消费记录与最终登记记录持久化到 MySQL，正式规划工作流使用 `planning:{task_id}` 的 SQLite 检查点，可在重启后从规划页已有任务列表继续。回复事件唯一约束防止重复消费；最终登记在日程写锁事务内重新检查冲突并幂等写入；邮件直接登记与规划创建/来源绑定共用 `schedule_write_locks` 行锁互斥（事务内先锁再检查）。`memory` 模式仍可离线使用，仅当前会话有效。详见 [L5-C 阶段说明](docs/P5-L5C.md)。
@@ -190,7 +207,7 @@ CAREERFLOW_MYSQL_DATABASE=careerflow
 - **搜索建议预填**：复盘给出的关键词/城市/招聘类型建议可以只采纳其中一部分并手动编辑，采纳后**只预填岗位搜索表单**，不发起查询、不消耗 OfferDao 额度、不写入长期偏好；需要你自己在「岗位搜索」页点“搜索”。预填参数只消费一次，后续操作不会覆盖你的修改。
 - **待办提醒（只读）**：投递记录页顶部汇总未来 24 小时内的面试与笔试、等待你人工审批的模拟投递、等待你确认的日程规划、等待招聘方回复的规划任务、需要人工介入的规划任务。每次渲染即时读取现有业务状态，不写库、不轮询、不发通知、不调用模型；某类数据源不可读时显示“数据源不可用 + 原因”，**不会显示成“没有待办”**。规划类提醒优先使用当前方案的目标时段；审批与规划各最多扫描 50 条，命中上限会提示“列表可能不完整”，部分任务读取失败时同时展示已读到的条目和不可用警告。
 
-MySQL 模式需要额外执行 `career/db/feedback_schema.sql`（只新增 `application_feedback` 表，不改已有表）；合成演示环境的建表清单已包含该文件。
+MySQL 模式需要额外执行 `career/db/feedback_schema.sql`（只新增 `application_feedback` 表，不改已有表）；合成演示环境的建表清单已包含 `feedback_schema.sql` 与 P6-C6 的 `course_schema.sql`。已有业务库升级命令见上文「业务数据持久化」节。
 
 ## 启用向量能力
 

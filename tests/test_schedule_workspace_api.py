@@ -6,6 +6,7 @@ from io import BytesIO
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
@@ -21,6 +22,14 @@ from career.mail.schedule_service import MailScheduleService
 from career.mail.settings import MailSettings
 from career.mail.sync import MailSyncService
 from career.db.planning_repository import MemoryPlanningStore
+from career.planning.models import TargetSchedule
+from career.schedule.mail_models import ScheduleMailSource
+from career.schedule.models import ScheduleKind, TimeRange
+from career.workflows.planning_state import (
+    PlanningReplyConsumption,
+    PlanningTask,
+    RecruiterReplyType,
+)
 from career.mail_recognition_service import MailRecognitionConsentRequired, MailEventRecognitionService
 from career.schedule.course_parser import build_template_xlsx
 from career.schedule.planning_workspace_service import SchedulePlanningWorkspaceService
@@ -83,6 +92,7 @@ def make_event(
     message: MailMessage,
     *,
     event_id: str = "evt-p6c6-synthetic-1",
+    event_index: int = 0,
     event_type: MailEventType = MailEventType.INTERVIEW,
     event_time: datetime | None = None,
     company: str = "合成科技",
@@ -93,7 +103,7 @@ def make_event(
         event_id=event_id,
         mailbox=message.mailbox,
         source_message_id=message.message_id,
-        event_index=0,
+        event_index=event_index,
         event_type=event_type,
         status=MailEventStatus.EXTRACTED,
         company=company,
@@ -560,19 +570,208 @@ class ScheduleWorkspaceApiTests(unittest.TestCase):
         refused = self.client.request(
             "DELETE",
             f"/api/schedule/course-tables/{first['table_id']}",
-            json={"acknowledged": False},
+            json={"expected_revision": table["revision"], "acknowledged": False},
         )
         self.assertEqual(refused.status_code, 400)
+        stale_remove = self.client.request(
+            "DELETE",
+            f"/api/schedule/course-tables/{first['table_id']}",
+            json={"expected_revision": first["revision"], "acknowledged": True},
+        )
+        self.assertEqual(stale_remove.status_code, 409, stale_remove.text)
+        self.assertEqual(stale_remove.json()["detail"]["code"], "course_revision_conflict")
+        self.assertEqual(len(self.h.schedules.list_all()), len(current))
+        self.assertEqual(self.h.workspace.course.table().revision, table["revision"])
         removed = self.client.request(
             "DELETE",
             f"/api/schedule/course-tables/{first['table_id']}",
-            json={"acknowledged": True},
+            json={"expected_revision": table["revision"], "acknowledged": True},
         )
         self.assertEqual(removed.status_code, 200, removed.text)
         self.assertTrue(removed.json()["removed"])
         remaining = {item.item_id for item in self.h.schedules.list_all()}
         self.assertEqual(remaining, {interview["item_id"], exam["item_id"], personal["item_id"]})
 
+    def test_event_dispositions_pending_stats_expired_and_old_event_bypass_blocked(self):
+        future = datetime(2026, 12, 29, 10, 0, tzinfo=BEIJING)
+        def event(i: int, event_id: str, event_type: MailEventType, moment: datetime, *, status: MailEventStatus = MailEventStatus.EXTRACTED):
+            return make_event(
+                self.h.message,
+                event_id=event_id,
+                event_index=i,
+                event_type=event_type,
+                event_time=moment,
+            ).model_copy(update={"status": status})
+
+        events = [
+            event(0, "evt-ready", MailEventType.INTERVIEW, future),
+            event(1, "evt-review", MailEventType.INTERVIEW, future, status=MailEventStatus.NEEDS_REVIEW),
+            event(2, "evt-expired", MailEventType.INTERVIEW, datetime(2026, 12, 21, 10, 0, tzinfo=BEIJING)),
+            event(3, "evt-expired-review", MailEventType.RESCHEDULE, datetime(2026, 12, 21, 11, 0, tzinfo=BEIJING), status=MailEventStatus.NEEDS_REVIEW),
+            event(4, "evt-linked", MailEventType.WRITTEN_TEST, future, status=MailEventStatus.LINKED),
+            event(5, "evt-direct", MailEventType.INTERVIEW, future),
+            event(6, "evt-reply", MailEventType.INTERVIEW, future),
+            event(7, "evt-waiting", MailEventType.INTERVIEW, datetime(2026, 12, 29, 14, 0, tzinfo=BEIJING)),
+            event(8, "evt-finished", MailEventType.INTERVIEW, datetime(2026, 12, 30, 10, 0, tzinfo=BEIJING)),
+            event(9, "evt-deadline", MailEventType.DEADLINE, future),
+            event(10, "evt-unknown", MailEventType.UNKNOWN, future),
+        ]
+        self.h.event_repository.save_extraction(self.h.message, events)
+        self.h.planning_store.record_direct_schedule(
+            ScheduleMailSource(
+                item_id="synthetic-direct-schedule",
+                account_id=ACCOUNT,
+                mailbox=MAILBOX,
+                event_id="evt-direct",
+                created_at=NOW,
+            )
+        )
+        self.h.planning_store.reserve_reply(
+            PlanningReplyConsumption(
+                operation_id="op-reply-event-state",
+                content_fingerprint="a" * 64,
+                task_id="task-reply-source",
+                plan_version=1,
+                communication_id="comm-reply-source",
+                source_account_id=ACCOUNT,
+                source_mailbox=MAILBOX,
+                source_event_id="evt-reply",
+                reply_type=RecruiterReplyType.ACCEPT,
+                created_at=NOW,
+                updated_at=NOW,
+            )
+        )
+        waiting_window = TimeRange(start=future.replace(hour=9), end=future.replace(hour=12))
+        waiting_target = TimeRange(start=future.replace(hour=14), end=future.replace(hour=15))
+        waiting = self.h.planning_service.create_from_event(
+            event_id="evt-waiting",
+            title="等待确认的合成面试",
+            start=waiting_target.start,
+            end=waiting_target.end,
+            candidate_windows=[waiting_window],
+            confirmed=True,
+        )
+        self.assertEqual(waiting.run.waiting_type.value, "registration_confirmation")
+        finished_at = datetime(2026, 12, 30, 10, 0, tzinfo=BEIJING)
+        finished = self.h.planning_service.create_from_event(
+            event_id="evt-finished",
+            title="已登记的合成面试",
+            start=finished_at,
+            end=finished_at + timedelta(hours=1),
+            candidate_windows=[TimeRange(start=finished_at.replace(hour=9), end=finished_at.replace(hour=12))],
+            confirmed=True,
+        )
+        registered = self.h.planning_service.decide_registration(
+            finished.task_id,
+            plan_version=finished.run.plan_version,
+            decision="approved",
+            acknowledged=True,
+        )
+        self.assertEqual(registered.run.outcome.value, "registered")
+        tasks_before = len(self.h.planning_store.list_task_records(limit=500))
+
+        response = self.client.get("/api/schedule/workspace", params={"start": "2026-12-28T00:00:00+08:00", "end": "2027-01-04T00:00:00+08:00"})
+        self.assertEqual(response.status_code, 200, response.text)
+        view = response.json()
+        states = {item["event_id"]: item for item in view["event_states"]}
+        self.assertEqual(states["evt-ready"]["category"], "ready_to_plan")
+        self.assertTrue(states["evt-ready"]["can_plan"])
+        self.assertEqual(states["evt-review"]["category"], "needs_review")
+        self.assertTrue(states["evt-review"]["can_plan"])
+        self.assertEqual(states["evt-expired"]["category"], "expired")
+        self.assertFalse(states["evt-expired"]["can_plan"])
+        self.assertEqual(states["evt-expired-review"]["category"], "expired")
+        for event_id in ("evt-linked", "evt-direct", "evt-reply", "evt-finished"):
+            self.assertEqual(states[event_id]["category"], "completed", event_id)
+            self.assertFalse(states[event_id]["can_plan"], event_id)
+        self.assertEqual(states["evt-waiting"]["category"], "waiting_confirmation")
+        self.assertFalse(states["evt-waiting"]["can_plan"])
+        self.assertEqual(states["evt-waiting"]["task_id"], waiting.task_id)
+        self.assertEqual(states["evt-deadline"]["category"], "needs_review")
+        self.assertFalse(states["evt-deadline"]["can_plan"])
+        self.assertEqual(states["evt-unknown"]["category"], "informational")
+        self.assertFalse(states["evt-unknown"]["can_plan"])
+        summary = view["summary"]
+        self.assertEqual(summary["pending_mail_count"], 3)
+        self.assertEqual(summary["pending_planning_count"], 1)
+        self.assertEqual(summary["pending_count"], 4)
+        self.assertEqual(summary["planning_status_error_count"], 0)
+
+        def create_payload(event_id: str, moment: datetime) -> dict:
+            return {
+                "event_id": event_id,
+                "title": "不应绕过状态限制的任务",
+                "start": moment.isoformat(),
+                "end": (moment + timedelta(hours=1)).isoformat(),
+                "candidate_windows": [
+                    {"start": (moment.replace(hour=9)).isoformat(), "end": (moment.replace(hour=12)).isoformat()}
+                ],
+                "buffer_minutes": 0,
+                "confirmed": True,
+            }
+
+        expired_resp = self.client.post(
+            "/api/schedule/planning/tasks/from-event",
+            json=create_payload("evt-expired", datetime(2026, 12, 31, 10, 0, tzinfo=BEIJING)),
+        )
+        self.assertEqual(expired_resp.status_code, 409, expired_resp.text)
+        self.assertEqual(expired_resp.json()["detail"]["code"], "planning_event_expired")
+        linked_resp = self.client.post(
+            "/api/schedule/planning/tasks/from-event",
+            json=create_payload("evt-linked", future),
+        )
+        self.assertEqual(linked_resp.status_code, 409, linked_resp.text)
+        self.assertEqual(linked_resp.json()["detail"]["code"], "planning_event_not_eligible")
+        direct_resp = self.client.post(
+            "/api/schedule/planning/tasks/from-event",
+            json=create_payload("evt-direct", future),
+        )
+        self.assertEqual(direct_resp.status_code, 409, direct_resp.text)
+        self.assertEqual(direct_resp.json()["detail"]["code"], "planning_event_not_eligible")
+        reply_resp = self.client.post(
+            "/api/schedule/planning/tasks/from-event",
+            json=create_payload("evt-reply", future),
+        )
+        self.assertEqual(reply_resp.status_code, 409, reply_resp.text)
+        self.assertEqual(reply_resp.json()["detail"]["code"], "planning_event_not_eligible")
+        repeated_finished = self.client.post(
+            "/api/schedule/planning/tasks/from-event",
+            json=create_payload("evt-finished", finished_at),
+        )
+        self.assertEqual(repeated_finished.status_code, 201, repeated_finished.text)
+        self.assertEqual(repeated_finished.json()["task_id"], finished.task_id)
+        self.assertEqual(repeated_finished.json()["run"]["outcome"], "registered")
+        self.assertEqual(len(self.h.planning_store.list_task_records(limit=500)), tasks_before)
+        self.assertEqual(len(self.h.schedules.list_all()), 1)
+
+    def test_planning_and_mail_read_failures_are_not_reported_as_zero(self):
+        event_time = datetime(2026, 12, 31, 10, 0, tzinfo=BEIJING)
+        task = PlanningTask(
+            task_id="task-inspect-unavailable",
+            target=TargetSchedule(
+                title="状态读取失败任务",
+                kind=ScheduleKind.INTERVIEW,
+                time_range=TimeRange(start=event_time, end=event_time + timedelta(hours=1)),
+            ),
+            candidate_windows=[TimeRange(start=event_time.replace(hour=9), end=event_time.replace(hour=12))],
+            buffer_minutes=0,
+        )
+        self.h.planning_store.add_task(task)
+        with patch.object(self.h.planning_service._workflow, "inspect", side_effect=RuntimeError("synthetic inspect failure")):
+            response = self.client.get("/api/schedule/workspace", params=self.h.range_params())
+        self.assertEqual(response.status_code, 200, response.text)
+        view = response.json()
+        self.assertEqual(view["summary"]["pending_planning_count"], 1)
+        self.assertEqual(view["summary"]["planning_status_error_count"], 1)
+        self.assertEqual(view["summary"]["pending_count"], 1)
+        self.assertEqual(view["planning"][0]["error"], "工作流状态暂时无法读取，请稍后重试。")
+        self.assertIsNone(view["planning"][0]["run"])
+        with patch.object(self.h.mail_service, "workspace", side_effect=RuntimeError("synthetic mail failure")):
+            with self.assertRaises(RuntimeError):
+                self.h.workspace.workspace()
+        with patch.object(self.h.planning_store, "list_task_records", side_effect=RuntimeError("synthetic planning failure")):
+            with self.assertRaises(RuntimeError):
+                self.h.workspace.workspace()
     def test_screenshot_endpoint_blocks_non_vision_model_without_draft(self):
         png = b"\x89PNG\r\n\x1a\n" + b"synthetic-image-data"
         response = self.client.post(
@@ -595,6 +794,74 @@ class ConflictingPlanningWorkflowTests(unittest.TestCase):
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
 
+    def test_old_page_reply_cannot_bind_to_new_simulated_round_after_replan(self):
+        self.h.sync_and_extract(self.client)
+        self.h.import_course(self.client)
+        initial = self.client.post(
+            "/api/schedule/planning/tasks/from-event",
+            json={
+                "event_id": "evt-p6c6-synthetic-1",
+                "title": "合成科技后端实习生面试",
+                "start": "2026-12-23T10:30:00+08:00",
+                "end": "2026-12-23T11:30:00+08:00",
+                "candidate_windows": [
+                    {"start": "2026-12-23T08:00:00+08:00", "end": "2026-12-23T10:00:00+08:00"},
+                    {"start": "2026-12-23T14:00:00+08:00", "end": "2026-12-23T16:00:00+08:00"},
+                    {"start": "2026-12-24T09:00:00+08:00", "end": "2026-12-24T12:00:00+08:00"},
+                ],
+                "buffer_minutes": 0,
+                "confirmed": True,
+            },
+        )
+        self.assertEqual(initial.status_code, 201, initial.text)
+        task_id = initial.json()["task_id"]
+        run = initial.json()["run"]
+        chosen = self.client.post(
+            f"/api/schedule/planning/tasks/{task_id}/choose-candidate",
+            json={"plan_version": run["plan_version"], "candidate_id": run["candidates"][0]["candidate_id"], "confirmed": True},
+        )
+        self.assertEqual(chosen.status_code, 200, chosen.text)
+        run = chosen.json()["run"]
+        approved = self.client.post(
+            f"/api/schedule/planning/tasks/{task_id}/communication",
+            json={"plan_version": run["plan_version"], "decision": "approved", "acknowledged": True},
+        )
+        self.assertEqual(approved.status_code, 200, approved.text)
+        old_run = approved.json()["run"]
+        old_version = old_run["plan_version"]
+        old_communication = old_run["simulated_communication"]["communication_id"]
+        scheduled_before = len(self.h.schedules.list_all())
+        rejected = self.client.post(
+            f"/api/schedule/planning/tasks/{task_id}/reply",
+            json={
+                "plan_version": old_version,
+                "communication_id": old_communication,
+                "reply_type": "reject",
+                "confirmed": True,
+            },
+        )
+        self.assertEqual(rejected.status_code, 200, rejected.text)
+        new_run = rejected.json()["run"]
+        self.assertEqual(new_run["plan_version"], old_version + 1)
+        self.assertEqual(new_run["waiting_type"], "candidate_selection")
+        self.assertIsNone(new_run["simulated_communication"])
+        self.assertEqual(len(self.h.schedules.list_all()), scheduled_before)
+        stale_old_page = self.client.post(
+            f"/api/schedule/planning/tasks/{task_id}/reply",
+            json={
+                "plan_version": old_version,
+                "communication_id": old_communication,
+                "reply_type": "accept",
+                "confirmed": True,
+            },
+        )
+        self.assertEqual(stale_old_page.status_code, 409, stale_old_page.text)
+        self.assertEqual(stale_old_page.json()["detail"]["code"], "planning_reply_version_conflict")
+        unchanged = self.client.get(f"/api/schedule/planning/tasks/{task_id}").json()["run"]
+        self.assertEqual(unchanged["plan_version"], old_version + 1)
+        self.assertEqual(unchanged["waiting_type"], "candidate_selection")
+        self.assertIsNone(unchanged["simulated_communication"])
+        self.assertEqual(len(self.h.schedules.list_all()), scheduled_before)
     def test_candidate_selection_simulated_reply_and_confirmed_registration(self):
         self.h.sync_and_extract(self.client)
         self.h.import_course(self.client)
@@ -650,15 +917,52 @@ class ConflictingPlanningWorkflowTests(unittest.TestCase):
         self.assertEqual(run["waiting_type"], "recruiter_reply")
         self.assertEqual(run["simulated_communication"]["channel"], "simulated")
         self.assertFalse(run["simulated_communication"]["real_email_sent"])
-
+        communication_id = run["simulated_communication"]["communication_id"]
+        reply_plan_version = run["plan_version"]
         wrong_reply = self.client.post(
             f"/api/schedule/planning/tasks/{task_id}/reply",
-            json={"reply_type": "propose_new_time", "confirmed": True},
+            json={
+                "plan_version": reply_plan_version,
+                "communication_id": communication_id,
+                "reply_type": "propose_new_time",
+                "confirmed": True,
+            },
         )
         self.assertEqual(wrong_reply.status_code, 422)
+        stale_version_reply = self.client.post(
+            f"/api/schedule/planning/tasks/{task_id}/reply",
+            json={
+                "plan_version": reply_plan_version + 1,
+                "communication_id": communication_id,
+                "reply_type": "accept",
+                "confirmed": True,
+            },
+        )
+        self.assertEqual(stale_version_reply.status_code, 409, stale_version_reply.text)
+        self.assertEqual(stale_version_reply.json()["detail"]["code"], "planning_reply_version_conflict")
+        stale_comm_reply = self.client.post(
+            f"/api/schedule/planning/tasks/{task_id}/reply",
+            json={
+                "plan_version": reply_plan_version,
+                "communication_id": communication_id + "-stale",
+                "reply_type": "accept",
+                "confirmed": True,
+            },
+        )
+        self.assertEqual(stale_comm_reply.status_code, 409, stale_comm_reply.text)
+        self.assertEqual(stale_comm_reply.json()["detail"]["code"], "planning_reply_version_conflict")
+        still_waiting = self.client.get(f"/api/schedule/planning/tasks/{task_id}").json()["run"]
+        self.assertEqual(still_waiting["waiting_type"], "recruiter_reply")
+        self.assertEqual(still_waiting["plan_version"], reply_plan_version)
+        self.assertEqual(len([item for item in self.h.schedules.list_all() if item.item_id not in before_items]), 0)
         reply = self.client.post(
             f"/api/schedule/planning/tasks/{task_id}/reply",
-            json={"reply_type": "accept", "confirmed": True},
+            json={
+                "plan_version": reply_plan_version,
+                "communication_id": communication_id,
+                "reply_type": "accept",
+                "confirmed": True,
+            },
         )
         self.assertEqual(reply.status_code, 200, reply.text)
         run = reply.json()["run"]

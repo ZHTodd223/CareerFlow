@@ -297,6 +297,11 @@ class CourseImportServiceTests(unittest.TestCase):
         self.assertTrue(created)
         self.assertEqual(new_table.table_id, old_table.table_id)
         self.assertEqual(new_table.revision, 2)
+        # 旧草稿只能幂等返回它确认过的版本，不能借重复确认返回后续替换出的新版本。
+        with self.assertRaises(CourseRevisionConflictError):
+            service.confirm_draft(first.draft_id, expected_revision=0, acknowledged=True)
+        self.assertEqual(len(repo.list_all()), 3 + 19)
+        self.assertEqual(service.table().revision, 2)
         current_items = {item.item_id: item for item in repo.list_all()}
         for keep in ("keep-interview", "keep-exam", "keep-personal"):
             self.assertIn(keep, current_items)
@@ -310,8 +315,13 @@ class CourseImportServiceTests(unittest.TestCase):
         self.assertEqual(again.revision, 2)
         self.assertEqual(len(repo.list_all()), 3 + 19)
         with self.assertRaises(CourseConfirmationRequiredError):
-            service.remove_table(new_table.table_id, acknowledged=False)
-        self.assertTrue(service.remove_table(new_table.table_id, acknowledged=True))
+            service.remove_table(new_table.table_id, expected_revision=2, acknowledged=False)
+        # 旧页面持有的 revision=1 不能移除已被替换为 revision=2 的课程表。
+        with self.assertRaises(CourseRevisionConflictError):
+            service.remove_table(new_table.table_id, expected_revision=1, acknowledged=True)
+        self.assertEqual(service.table().revision, 2)
+        self.assertEqual(len(repo.list_all()), 3 + 19)
+        self.assertTrue(service.remove_table(new_table.table_id, expected_revision=2, acknowledged=True))
         remaining = {item.item_id for item in repo.list_all()}
         self.assertEqual(remaining, {"keep-interview", "keep-exam", "keep-personal"})
         self.assertIsNone(service.table())
@@ -400,6 +410,25 @@ class ScreenshotBoundaryTests(unittest.TestCase):
         with self.assertRaises(CourseScreenshotUnavailableError):
             recognizer.recognize("schedule.png", self.PNG, consented=True)
 
+
+class SchemaBootstrapTests(unittest.TestCase):
+    def test_demo_fresh_init_manifest_includes_course_schema_and_ddl_is_additive(self):
+        from career.demo_seed import DEMO_SCHEMA_FILES
+        from pathlib import Path
+
+        paths = [Path(item) for item in DEMO_SCHEMA_FILES]
+        expected = (Path(__file__).resolve().parents[1] / "career" / "db" / "course_schema.sql").resolve()
+        self.assertIn(expected, [path.resolve() for path in paths])
+        sql = (Path(__file__).resolve().parents[1] / "career" / "db" / "course_schema.sql").read_text(encoding="utf-8")
+        import re
+
+        statements = [part.strip() for part in re.sub(r"--[^\n]*", "", sql).split(";") if part.strip()]
+        self.assertEqual(len(statements), 3)
+        for statement in statements:
+            self.assertTrue(statement.upper().startswith("CREATE TABLE IF NOT EXISTS "))
+        self.assertIn("CREATE TABLE IF NOT EXISTS course_drafts", sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS course_tables", sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS course_table_schedules", sql)
 
 if __name__ == "__main__":
     unittest.main()

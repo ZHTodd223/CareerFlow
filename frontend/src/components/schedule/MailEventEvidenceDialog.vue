@@ -18,11 +18,12 @@ import {
   MAIL_EVENT_LABELS,
   MAIL_EVENT_STATUS_LABELS,
 } from '@/lib/schedule'
-import type { JobMailEvent, PlanningTaskView } from '@/types/schedule'
+import type { JobMailEvent, MailEventDispositionView, PlanningTaskView } from '@/types/schedule'
 
 const props = defineProps<{
   open: boolean
   event: JobMailEvent
+  eventState: MailEventDispositionView | null
   linkedTask: PlanningTaskView | null
   timezone: string
   busy: boolean
@@ -42,9 +43,7 @@ const evidenceRows = computed(() =>
     value,
   })),
 )
-const canPlan = computed(() => {
-  return !props.linkedTask && (props.event.event_type === 'interview' || props.event.event_type === 'written_test')
-})
+const canPlan = computed(() => props.eventState?.can_plan === true)
 
 function requestClose(): void {
   if (!props.busy) emit('close')
@@ -73,7 +72,7 @@ function requestClose(): void {
           <div class="event-badges">
             <span class="sched-chip" :class="`type-${event.event_type}`">{{ MAIL_EVENT_LABELS[event.event_type] ?? event.event_type }}</span>
             <span class="sched-chip" :class="event.status === 'needs_review' ? 'status-review' : event.status === 'linked' ? 'status-linked' : 'status-extracted'">
-              {{ MAIL_EVENT_STATUS_LABELS[event.status] ?? event.status }}
+              {{ eventState?.label ?? MAIL_EVENT_STATUS_LABELS[event.status] ?? event.status }}
             </span>
           </div>
         </div>
@@ -113,6 +112,9 @@ function requestClose(): void {
           </div>
         </section>
 
+        <p v-if="eventState" class="sched-info" data-testid="mail-event-disposition-reason">
+          {{ eventState.reason }}
+        </p>
         <p class="sched-info">
           事件时间来自模型识别；如有警告或缺少证据，请以原始邮件为准。创建规划任务前，你仍需要人工核对并填写目标时间与候选窗口。
         </p>

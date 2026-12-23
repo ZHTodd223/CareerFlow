@@ -173,10 +173,10 @@ export const scheduleApi = {
       body: JSON.stringify({ expected_revision: expectedRevision }),
     })
   },
-  removeCourseTable(tableId: string, acknowledged: boolean) {
+  removeCourseTable(tableId: string, expectedRevision: number, acknowledged: boolean) {
     return requestJson<ScheduleRemovedResponse>(`/api/schedule/course-tables/${encodeId(tableId)}`, {
       method: 'DELETE',
-      body: JSON.stringify({ acknowledged }),
+      body: JSON.stringify({ expected_revision: expectedRevision, acknowledged }),
     })
   },
   syncMail() {

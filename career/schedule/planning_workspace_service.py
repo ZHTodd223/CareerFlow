@@ -6,9 +6,9 @@ PlanningWorkflowService / SchedulePlanningWorkflow，并返回真实 PlanningRun
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timezone
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from career.db.planning_repository import PlanningStore
 from career.mail.events import JobMailEvent, MailEventStatus, MailEventType
@@ -43,12 +43,28 @@ class PlanningEventNotFoundError(SchedulePlanningError):
     """指定招聘事件不存在。"""
 
 
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 class PlanningConfirmationRequiredError(SchedulePlanningError):
     """创建、选择、确认或恢复都必须由用户明确操作。"""
 
 
+class PlanningEventExpiredError(SchedulePlanningError):
+    """招聘事件已过期，不能新建规划任务或计入待处理。"""
+
+
+class PlanningEventNotEligibleError(SchedulePlanningError):
+    """招聘事件已关联/消费或状态不再允许新建规划任务。"""
+
+
 class PlanningEventTypeUnsupportedError(SchedulePlanningError):
     """只有面试邀请或笔试通知可以进入日程规划。"""
+
+
+class PlanningReplyVersionConflictError(SchedulePlanningError):
+    """用户看到的方案版本或模拟沟通记录已过期，不能绑定到新一轮回复。"""
 
 
 class PlanningTaskView(BaseModel):
@@ -77,6 +93,7 @@ class SchedulePlanningWorkspaceService:
         self._store = store
         self._schedules = schedules
         self._mail = mail_service
+        self._clock = clock or _utc_now
         if workflow is not None:
             self._workflow = workflow
         elif store.backend == "mysql":
@@ -141,6 +158,35 @@ class SchedulePlanningWorkspaceService:
             raise PlanningEventNotFoundError("指定的招聘事件不存在，请重新同步邮件。")
         return event
 
+    def _now(self) -> datetime:
+        now = self._clock()
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise SchedulePlanningError("规划服务时钟必须返回带时区时间。")
+        return now
+
+    @staticmethod
+    def event_expired(event: JobMailEvent, now: datetime) -> bool:
+        if event.event_time is not None:
+            return event.event_time <= now
+        if event.deadline is not None:
+            return event.deadline <= now
+        return False
+
+    def event_task_id(self, event: JobMailEvent) -> str | None:
+        return self._store.find_task_by_event(
+            event.mailbox.account_id, event.mailbox.mailbox, event.event_id
+        )
+
+    def event_has_direct_schedule(self, event: JobMailEvent) -> bool:
+        return self._store.get_direct_schedule_source(
+            event.mailbox.account_id, event.mailbox.mailbox, event.event_id
+        ) is not None
+
+    def event_reply_consumed(self, event: JobMailEvent) -> bool:
+        return self._store.get_reply_by_event(
+            event.mailbox.account_id, event.mailbox.mailbox, event.event_id
+        ) is not None
+
     def create_from_event(
         self,
         *,
@@ -163,12 +209,14 @@ class SchedulePlanningWorkspaceService:
         task_id = planning_task_id_for_event(event)
         existing = self._store.get_task(task_id)
         if existing is None:
-            if self._store.get_direct_schedule_source(
-                event.mailbox.account_id, event.mailbox.mailbox, event.event_id
-            ) is not None:
-                raise SchedulePlanningError("该邮件事件已直接登记日程，不能同时进入规划。")
+            if self.event_has_direct_schedule(event):
+                raise PlanningEventNotEligibleError("该邮件事件已直接登记日程，不能同时进入规划。")
             if self._store.get_registration(task_id) is not None:
-                raise SchedulePlanningError("该邮件事件已有规划登记记录，不能重复创建。")
+                raise PlanningEventNotEligibleError("该邮件事件已有规划登记记录，不能重复创建。")
+            if event.status is MailEventStatus.LINKED or self.event_reply_consumed(event):
+                raise PlanningEventNotEligibleError("该招聘事件已关联或已作为规划回复消费，不能重复创建规划任务。")
+            if self.event_expired(event, self._now()):
+                raise PlanningEventExpiredError("该招聘事件已过期，不能新建规划任务；请核对更新的招聘邮件。")
             task = PlanningTask(
                 task_id=task_id,
                 target=TargetSchedule(
@@ -225,25 +273,51 @@ class SchedulePlanningWorkspaceService:
         self._workflow.decide_registration(task_id, plan_version=plan_version, decision=choice)
         return self._view(task_id)
 
-    def submit_reply(self, task_id: str, *, reply_type: str, proposed_time: TimeRange | None = None, confirmed: bool) -> PlanningTaskView:
+    def submit_reply(
+        self,
+        task_id: str,
+        *,
+        plan_version: int,
+        communication_id: str,
+        reply_type: str,
+        proposed_time: TimeRange | None = None,
+        confirmed: bool,
+    ) -> PlanningTaskView:
         if confirmed is not True:
             raise PlanningConfirmationRequiredError("必须由用户明确记录模拟回复；系统不会发送邮件。")
+        if isinstance(plan_version, bool) or not isinstance(plan_version, int) or plan_version < 1:
+            raise PlanningReplyVersionConflictError("提交的方案版本无效，请刷新任务后重新核对。")
+        if not isinstance(communication_id, str) or not communication_id.strip():
+            raise PlanningReplyVersionConflictError("提交的模拟沟通标识无效，请刷新任务后重新核对。")
         self._require_task(task_id)
         run = self._workflow.inspect(task_id)
-        if run.waiting_type is not WaitingType.RECRUITER_REPLY or run.simulated_communication is None:
-            raise SchedulePlanningError("当前任务不在等待招聘方回复，不能提交模拟回复。")
+        communication = run.simulated_communication
+        if run.waiting_type is not WaitingType.RECRUITER_REPLY or communication is None:
+            raise PlanningReplyVersionConflictError("当前任务已不在等待招聘方回复，方案版本或沟通记录已变化；请刷新后重新核对。")
+        if run.plan_version != plan_version or communication.communication_id != communication_id:
+            raise PlanningReplyVersionConflictError("提交的方案版本或模拟沟通记录已过期，不能绑定到当前回复；请刷新后重新核对。")
         try:
             kind = RecruiterReplyType(reply_type)
         except ValueError as exc:
             raise SchedulePlanningError("回复类型不合法。") from exc
         reply = RecruiterReply(
             task_id=task_id,
-            plan_version=run.plan_version,
-            communication_id=run.simulated_communication.communication_id,
+            plan_version=plan_version,
+            communication_id=communication.communication_id,
             reply_type=kind,
             proposed_time=proposed_time,
         )
-        self._workflow.submit_recruiter_reply(task_id, reply)
+        from career.workflows.planning_errors import (
+            PlanningRecruiterReplyRejectedError,
+            PlanningWaitingTypeMismatchError,
+        )
+
+        try:
+            self._workflow.submit_recruiter_reply(task_id, reply)
+        except (PlanningRecruiterReplyRejectedError, PlanningWaitingTypeMismatchError) as exc:
+            raise PlanningReplyVersionConflictError(
+                "提交的方案版本或模拟沟通记录与当前工作流不一致，已拒绝且未推进；请刷新后重新核对。"
+            ) from exc
         return self._view(task_id)
 
     def resume_task(self, task_id: str, *, confirmed: bool) -> PlanningTaskView:
@@ -256,8 +330,11 @@ class SchedulePlanningWorkspaceService:
 
 __all__ = [
     "PlanningConfirmationRequiredError",
+    "PlanningEventExpiredError",
+    "PlanningEventNotEligibleError",
     "PlanningEventNotFoundError",
     "PlanningEventTypeUnsupportedError",
+    "PlanningReplyVersionConflictError",
     "PlanningTaskNotFoundError",
     "PlanningTaskView",
     "SchedulePlanningError",

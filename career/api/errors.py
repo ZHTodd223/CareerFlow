@@ -90,8 +90,11 @@ from career.schedule.workspace_service import (
 )
 from career.schedule.planning_workspace_service import (
     PlanningConfirmationRequiredError,
+    PlanningEventExpiredError,
+    PlanningEventNotEligibleError,
     PlanningEventNotFoundError,
     PlanningEventTypeUnsupportedError,
+    PlanningReplyVersionConflictError,
     PlanningTaskNotFoundError,
     SchedulePlanningError,
 )
@@ -151,7 +154,10 @@ ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     WorkflowError: (409, "workflow_error"),
     PlanningConfirmationRequiredError: (400, "planning_confirmation_required"),
     PlanningEventNotFoundError: (404, "planning_event_not_found"),
+    PlanningEventExpiredError: (409, "planning_event_expired"),
+    PlanningEventNotEligibleError: (409, "planning_event_not_eligible"),
     PlanningEventTypeUnsupportedError: (400, "planning_event_unsupported"),
+    PlanningReplyVersionConflictError: (409, "planning_reply_version_conflict"),
     PlanningTaskNotFoundError: (404, "planning_task_not_found"),
     SchedulePlanningError: (400, "schedule_planning_invalid"),
     PlanningWorkflowError: (409, "planning_workflow_error"),

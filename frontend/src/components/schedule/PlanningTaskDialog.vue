@@ -214,6 +214,13 @@ function submitReply(): void {
     localError.value = '请先勾选确认：这是模拟回复，系统不会发送真实邮件。'
     return
   }
+  const communicationId =
+    run.value.simulated_communication?.communication_id ??
+    (run.value.request?.kind === 'recruiter_reply' ? run.value.request.communication_id : '')
+  if (!communicationId) {
+    localError.value = '当前页面缺少正在确认的模拟沟通记录，请刷新任务后重新核对。'
+    return
+  }
   let proposed: TimeRange | null = null
   if (replyType.value === 'propose_new_time') {
     if (!replyStart.value || !replyEnd.value) {
@@ -233,7 +240,13 @@ function submitReply(): void {
       return
     }
   }
-  emit('reply', { reply_type: replyType.value, proposed_time: proposed, confirmed: true })
+  emit('reply', {
+    plan_version: run.value.plan_version,
+    communication_id: communicationId,
+    reply_type: replyType.value,
+    proposed_time: proposed,
+    confirmed: true,
+  })
 }
 
 function resumeTask(): void {

@@ -17,7 +17,6 @@ from career.schedule.course_models import (
     CourseError,
     CourseFileError,
     CourseNotFoundError,
-    CourseReplacementRequiredError,
     CourseRevisionConflictError,
     CourseSource,
     CourseTable,
@@ -245,6 +244,13 @@ class CourseScheduleService:
             existing = self._store.get_table()
             if existing is None or existing.table_id != current.confirmed_table_id:
                 raise CourseNotFoundError("已确认的课程表已被移除，不能重复恢复")
+            confirmed_revision = (
+                current.confirmed_table_revision
+                if current.confirmed_table_revision is not None
+                else (1 if existing.revision == 1 else None)
+            )
+            if confirmed_revision is None or existing.revision != confirmed_revision:
+                raise CourseRevisionConflictError("该草稿确认的课程表版本已被后续替换，不能重复确认新版本；请刷新查看当前课程表。")
             return existing, False
         if current.status is CourseDraftStatus.CANCELLED:
             raise CourseError("已取消的导入不能确认，请重新开始导入")
@@ -271,8 +277,8 @@ class CourseScheduleService:
             revision = existing.revision + 1
             created_at = existing.created_at
         else:
-            if existing is not None:
-                raise CourseReplacementRequiredError("已有课程表，请重新打开导入以替换现行课程表")
+            # 无替换目标时由仓储在写锁内再次判断：若已有课程表则拒绝全新导入；
+            # 若是本页并发重复确认，已确认状态会按 confirmed_table_revision 幂等返回。
             table_id = str(uuid.uuid4())
             revision = 1
             created_at = now
@@ -348,10 +354,16 @@ class CourseScheduleService:
     def list_tables(self) -> list[CourseTable]:
         return self._store.list_tables()
 
-    def remove_table(self, table_id: str, *, acknowledged: bool) -> bool:
+    def remove_table(self, table_id: str, *, expected_revision: int, acknowledged: bool) -> bool:
         if acknowledged is not True:
             raise CourseConfirmationRequiredError("必须由用户明确确认后才会移除课程表。")
-        return self._store.delete_table(table_id)
+        if (
+            isinstance(expected_revision, bool)
+            or not isinstance(expected_revision, int)
+            or expected_revision < 1
+        ):
+            raise CourseRevisionConflictError("课程表修订号无效，请刷新后重试。")
+        return self._store.delete_table(table_id, expected_revision=expected_revision)
 
     def owns_schedule(self, item_id: str) -> bool:
         return self._store.owns_schedule(item_id)

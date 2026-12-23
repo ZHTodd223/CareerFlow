@@ -228,9 +228,9 @@ export function useRealScheduleWorkspace(timeZone: string): ScheduleWorkspaceCon
     return result
   }
 
-  async function removeCourseTable(tableId: string, acknowledged: boolean): Promise<boolean> {
+  async function removeCourseTable(tableId: string, expectedRevision: number, acknowledged: boolean): Promise<boolean> {
     const result = await runAction('course-remove', async () => {
-      const removed = await scheduleApi.removeCourseTable(tableId, acknowledged)
+      const removed = await scheduleApi.removeCourseTable(tableId, expectedRevision, acknowledged)
       if (!removed.removed) throw new Error('课程表不存在或已被移除，已刷新工作区。')
       notice.value = '已移除课程表及其生成的课程日程。'
       await refreshQuietly()
@@ -297,11 +297,11 @@ export function useRealScheduleWorkspace(timeZone: string): ScheduleWorkspaceCon
     )
   }
 
-  async function submitReply(taskId: string, replyType: RecruiterReplyType, proposedTime: TimeRange | null, confirmed: boolean): Promise<PlanningTaskView | null> {
+  async function submitReply(taskId: string, planVersion: number, communicationId: string, replyType: RecruiterReplyType, proposedTime: TimeRange | null, confirmed: boolean): Promise<PlanningTaskView | null> {
     const proposed = replyType === 'propose_new_time' ? proposedTime : null
     return runPlanningAction(
       'planning-reply',
-      () => scheduleApi.submitReply(taskId, { reply_type: replyType, confirmed, ...(proposed ? { proposed_time: proposed } : {}) }),
+      () => scheduleApi.submitReply(taskId, { plan_version: planVersion, communication_id: communicationId, reply_type: replyType, confirmed, ...(proposed ? { proposed_time: proposed } : {}) }),
       '已记录模拟招聘方回复（仅用于推演，不会接收或发送真实邮件）。',
     )
   }

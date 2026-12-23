@@ -88,6 +88,7 @@ class CourseCancelRequest(BaseModel):
 
 class CourseTableRemoveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=1)
     acknowledged: StrictBool
 
 
@@ -124,6 +125,8 @@ class PlanningDecisionRequest(BaseModel):
 
 class PlanningReplyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    plan_version: int = Field(ge=1)
+    communication_id: str = Field(min_length=1, max_length=512)
     reply_type: Literal["accept", "reject", "propose_new_time"]
     proposed_time: TimeRange | None = None
     confirmed: StrictBool

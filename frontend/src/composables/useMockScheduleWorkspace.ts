@@ -378,6 +378,7 @@ export function useMockScheduleWorkspace(timeZone: string): ScheduleWorkspaceCon
       replace_table_id: state.courseTable?.table_id ?? null,
       base_table_revision: state.courseTable?.revision ?? null,
       confirmed_table_id: null,
+      confirmed_table_revision: null,
       created_at: nowIso,
       updated_at: nowIso,
       expires_at: new Date(now.getTime() + 24 * 3600000).toISOString(),
@@ -553,8 +554,12 @@ export function useMockScheduleWorkspace(timeZone: string): ScheduleWorkspaceCon
       const draft = state.drafts.get(draftId)
       if (!draft) throw new Error('课程导入草稿不存在。')
       if (draft.status === 'confirmed') {
+        if (draft.revision !== expectedRevision) throw new Error('草稿已确认，确认版本不一致，请刷新后重试。')
         if (!state.courseTable || draft.confirmed_table_id !== state.courseTable.table_id) {
           throw new Error('已确认的课程表已被移除，不能重复恢复。')
+        }
+        if (draft.confirmed_table_revision !== state.courseTable.revision) {
+          throw new Error('该草稿确认的课程表版本已被后续替换，不能重复确认新版本；请刷新查看当前课程表。')
         }
         return { table: clone(state.courseTable), created: false }
       }
@@ -597,6 +602,7 @@ export function useMockScheduleWorkspace(timeZone: string): ScheduleWorkspaceCon
       state.courseTable = table
       draft.status = 'confirmed'
       draft.confirmed_table_id = table.table_id
+      draft.confirmed_table_revision = table.revision
       state.drafts.set(draftId, draft)
       notice.value = `演示模式：课程表已确认，生成了 ${table.schedule_item_count} 个课程日程。`
       rebuild(lastRange)
@@ -620,10 +626,11 @@ export function useMockScheduleWorkspace(timeZone: string): ScheduleWorkspaceCon
     })
   }
 
-  async function removeCourseTable(tableId: string, acknowledged: boolean): Promise<boolean> {
+  async function removeCourseTable(tableId: string, expectedRevision: number, acknowledged: boolean): Promise<boolean> {
     const result = await runAction('course-remove', async () => {
       if (acknowledged !== true) throw new Error('必须由用户明确确认后才会移除课程表。')
       if (!state.courseTable || state.courseTable.table_id !== tableId) throw new Error('课程表不存在或已被移除。')
+      if (state.courseTable.revision !== expectedRevision) throw new Error('课程表已被更新，请刷新后重新确认移除。')
       state.items = state.items.filter((item) => !state.courseItemIds.has(item.item_id))
       state.courseItemIds.clear()
       state.courseTable = null
@@ -971,13 +978,18 @@ export function useMockScheduleWorkspace(timeZone: string): ScheduleWorkspaceCon
     })
   }
 
-  async function submitReply(taskId: string, replyType: RecruiterReplyType, proposedTime: TimeRange | null, confirmed: boolean): Promise<PlanningTaskView | null> {
+  async function submitReply(taskId: string, planVersion: number, communicationId: string, replyType: RecruiterReplyType, proposedTime: TimeRange | null, confirmed: boolean): Promise<PlanningTaskView | null> {
     return runAction('planning-reply', () => {
       if (confirmed !== true) throw new Error('必须由用户明确记录模拟回复；系统不会发送邮件。')
       const task = findTask(taskId)
       if (!task || !task.run) throw new Error('规划任务不存在。')
       const run = task.run
-      if (run.waiting_type !== 'recruiter_reply' || run.stage !== 'awaiting_input') throw new Error('当前任务不在等待招聘方回复。')
+      if (run.waiting_type !== 'recruiter_reply' || run.stage !== 'awaiting_input') {
+        throw new Error('当前任务已不在等待招聘方回复，方案版本或沟通记录已变化；请刷新后重新核对。')
+      }
+      if (run.plan_version !== planVersion || run.simulated_communication?.communication_id !== communicationId) {
+        throw new Error('提交的方案版本或模拟沟通记录已过期，不能绑定到当前回复；请刷新后重新核对。')
+      }
       const candidate = run.simulated_communication?.candidate
       if (!candidate) throw new Error('当前任务缺少已确认的模拟沟通记录。')
       if (replyType === 'accept') {

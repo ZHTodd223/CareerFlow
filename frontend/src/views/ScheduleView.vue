@@ -398,7 +398,7 @@ function closeRemoveTable(): void {
 async function handleRemoveTable(): Promise<void> {
   const table = workspace.value?.course_table
   if (!table || busy.value) return
-  const ok = await removeCourseTable(table.table_id, true)
+  const ok = await removeCourseTable(table.table_id, table.revision, true)
   if (ok) {
     removeTableOpen.value = false
     courseDialogOpen.value = false
@@ -477,9 +477,13 @@ const evidenceEvent = computed<JobMailEvent | null>(() => {
   if (!evidenceEventId.value) return null
   return workspace.value?.mail.events.find((event) => event.event_id === evidenceEventId.value) ?? null
 })
+const evidenceEventState = computed(() => {
+  if (!evidenceEvent.value) return null
+  return workspace.value?.event_states.find((state) => state.event_id === evidenceEvent.value?.event_id) ?? null
+})
 const evidenceLinkedTask = computed<PlanningTaskView | null>(() => {
-  if (!evidenceEvent.value || !workspace.value) return null
-  return workspace.value.planning.find((task) => task.link?.event_id === evidenceEvent.value?.event_id) ?? null
+  if (!evidenceEventState.value?.task_id || !workspace.value) return null
+  return workspace.value.planning.find((task) => task.task_id === evidenceEventState.value?.task_id) ?? null
 })
 
 function closeEvidence(): void {
@@ -560,7 +564,14 @@ async function handlePlanningRegistration(payload: PlanningDecisionRequest): Pro
 async function handlePlanningReply(payload: PlanningReplyRequest): Promise<void> {
   const task = planningTask.value
   if (!task || busy.value) return
-  const updated = await submitReply(task.task_id, payload.reply_type, payload.proposed_time ?? null, payload.confirmed)
+  const updated = await submitReply(
+    task.task_id,
+    payload.plan_version,
+    payload.communication_id,
+    payload.reply_type,
+    payload.proposed_time ?? null,
+    payload.confirmed,
+  )
   if (updated) planningTask.value = updated
 }
 
@@ -812,7 +823,10 @@ void describeConflictDetail
           <div class="stat-copy">
             <span class="stat-label">待确认事项</span>
             <strong class="stat-value" data-testid="stat-pending-value">{{ workspace.summary.pending_count }}</strong>
-            <span class="stat-sub">{{ workspace.summary.pending_mail_count }} 条邮件 · {{ workspace.summary.pending_planning_count }} 条规划</span>
+            <span class="stat-sub" data-testid="stat-pending-detail">
+              {{ workspace.summary.pending_mail_count }} 条邮件 · {{ workspace.summary.pending_planning_count }} 条规划
+              <template v-if="workspace.summary.planning_status_error_count > 0"> · 状态异常 {{ workspace.summary.planning_status_error_count }} 项</template>
+            </span>
           </div>
         </article>
         <article class="stat-card surface-card" data-testid="stat-conflicts">
@@ -957,6 +971,7 @@ void describeConflictDetail
       v-if="evidenceEvent"
       :open="true"
       :event="evidenceEvent"
+      :event-state="evidenceEventState"
       :linked-task="evidenceLinkedTask"
       :timezone="activeTimezone"
       :busy="busy"

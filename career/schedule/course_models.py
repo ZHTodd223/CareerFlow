@@ -147,6 +147,7 @@ class CourseDraft(BaseModel):
     replace_table_id: str | None = Field(default=None, max_length=64)
     base_table_revision: int | None = Field(default=None, ge=0)
     confirmed_table_id: str | None = Field(default=None, max_length=64)
+    confirmed_table_revision: int | None = Field(default=None, ge=1)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
     expires_at: datetime = Field(default_factory=utc_now)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime, time, timedelta, timezone
+from enum import StrEnum
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import uuid
 
@@ -23,6 +24,7 @@ from career.schedule.models import (
     TimeRange,
 )
 from career.schedule.planning_workspace_service import (
+    PlanningTaskNotFoundError,
     PlanningTaskView,
     SchedulePlanningWorkspaceService,
 )
@@ -50,6 +52,26 @@ class ScheduleConcurrencyError(ValueError):
     """编辑所基于的日程版本已过期。"""
 
 
+class MailEventCategory(StrEnum):
+    NEEDS_REVIEW = "needs_review"
+    READY_TO_PLAN = "ready_to_plan"
+    WAITING_CONFIRMATION = "waiting_confirmation"
+    COMPLETED = "completed"
+    EXPIRED = "expired"
+    INFORMATIONAL = "informational"
+    UNAVAILABLE = "unavailable"
+
+
+class MailEventDispositionView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    event_id: str
+    category: MailEventCategory
+    label: str
+    can_plan: bool = False
+    reason: str = ""
+    task_id: str | None = None
+
+
 class ScheduleSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
     today_count: int = 0
@@ -57,6 +79,7 @@ class ScheduleSummary(BaseModel):
     pending_count: int = 0
     pending_mail_count: int = 0
     pending_planning_count: int = 0
+    planning_status_error_count: int = 0
     conflict_count: int = 0
 
 
@@ -117,6 +140,7 @@ class ScheduleWorkspaceView(BaseModel):
     upcoming: list[ScheduleItem]
     course_table: CourseTable | None = None
     mail: MailWorkspaceView
+    event_states: list[MailEventDispositionView]
     planning: list[PlanningTaskView]
     vision: VisionStatusView
 
@@ -268,6 +292,111 @@ class ScheduleWorkspaceService:
             min_minutes=min_minutes,
         )
 
+    @staticmethod
+    def _planning_pending(view: PlanningTaskView) -> bool:
+        if view.error or view.run is None:
+            return True
+        return view.run.stage is not PlanningStage.FINISHED and view.run.outcome is None
+
+    def _event_dispositions(
+        self,
+        events,
+        planning: list[PlanningTaskView],
+        now: datetime,
+    ) -> list[MailEventDispositionView]:
+        by_task_id = {view.task_id: view for view in planning}
+        plannable = (MailEventType.INTERVIEW, MailEventType.WRITTEN_TEST)
+        states: list[MailEventDispositionView] = []
+        for event in events:
+            def add(category: MailEventCategory, label: str, reason: str, *, can_plan: bool = False, task_id: str | None = None):
+                states.append(
+                    MailEventDispositionView(
+                        event_id=event.event_id,
+                        category=category,
+                        label=label,
+                        can_plan=can_plan,
+                        reason=reason,
+                        task_id=task_id,
+                    )
+                )
+
+            if self.planning.event_has_direct_schedule(event):
+                add(MailEventCategory.COMPLETED, "已完成", "该招聘事件已直接登记为日程，不重复计入待处理。")
+                continue
+            task_id = self.planning.event_task_id(event)
+            if task_id is not None:
+                view = by_task_id.get(task_id)
+                if view is None:
+                    try:
+                        view = self.planning.get_task(task_id)
+                    except PlanningTaskNotFoundError:
+                        view = None
+                if view is None or view.error or view.run is None:
+                    add(
+                        MailEventCategory.UNAVAILABLE,
+                        "状态不可用",
+                        "该事件已关联规划任务，但任务状态暂时无法读取，未按已完成处理。",
+                        task_id=task_id,
+                    )
+                    continue
+                run = view.run
+                if self._planning_pending(view):
+                    add(
+                        MailEventCategory.WAITING_CONFIRMATION,
+                        "等待人工确认",
+                        "该事件已进入规划任务，正在等待你的确认或处理，不重复计入邮件待办。",
+                        task_id=task_id,
+                    )
+                elif run.outcome is not None and run.outcome.value in ("manual_review", "invalid"):
+                    add(
+                        MailEventCategory.NEEDS_REVIEW,
+                        "需人工核对",
+                        "关联的规划任务已结束但需人工核对；不能重复创建任务，请查看已结束任务详情。",
+                        task_id=task_id,
+                    )
+                else:
+                    add(
+                        MailEventCategory.COMPLETED,
+                        "已完成",
+                        "该事件关联的规划任务已结束，不重复计入待处理。",
+                        task_id=task_id,
+                    )
+                continue
+            if event.status is MailEventStatus.LINKED:
+                add(MailEventCategory.COMPLETED, "已完成", "该招聘事件已标记为关联，不重复计入待处理。")
+                continue
+            if self.planning.event_reply_consumed(event):
+                add(MailEventCategory.COMPLETED, "已完成", "该招聘事件已作为规划任务的模拟回复消费。")
+                continue
+            if self.planning.event_expired(event, now):
+                add(MailEventCategory.EXPIRED, "已过期", "该招聘事件的活动或截止时间已过，不进入待处理且不能新建规划任务。")
+                continue
+            if event.status is MailEventStatus.NEEDS_REVIEW:
+                add(
+                    MailEventCategory.NEEDS_REVIEW,
+                    "待核对",
+                    "信息不足或存在警告，请查看原文证据；核对后可创建规划任务。" if event.event_type in plannable else "请查看招聘事件原文证据并人工核对。",
+                    can_plan=event.event_type in plannable,
+                )
+                continue
+            if event.event_type in plannable:
+                add(
+                    MailEventCategory.READY_TO_PLAN,
+                    "待规划",
+                    "已识别为未来的面试或笔试通知，尚未创建规划任务。",
+                    can_plan=True,
+                )
+                continue
+            if event.event_type is MailEventType.UNKNOWN:
+                add(MailEventCategory.INFORMATIONAL, "无需处理", "未能识别为可规划的招聘事件，仅保留原文记录。")
+                continue
+            add(
+                MailEventCategory.NEEDS_REVIEW,
+                "待核对",
+                "改期、取消或截止通知需人工核对；系统不会自动改期或取消日程。",
+            )
+        return states
+
     def workspace(
         self,
         *,
@@ -300,20 +429,17 @@ class ScheduleWorkspaceService:
         upcoming.sort(key=lambda item: (item.time_range.start, item.item_id))
         upcoming = upcoming[:12]
 
-        planning = self.planning.list_tasks(limit=100)
+        planning_all = self.planning.list_tasks(limit=500)
+        planning = planning_all[:100]
         mail = self.mail.workspace()
-        linked_event_ids = {
-            view.link.event_id for view in planning if view.link is not None
-        }
-        pending_mail = 0
-        for event in mail.events:
-            if event.status is MailEventStatus.NEEDS_REVIEW:
-                pending_mail += 1
-            elif event.event_type is not MailEventType.UNKNOWN and event.event_id not in linked_event_ids:
-                pending_mail += 1
-        pending_planning = sum(
-            1 for view in planning
-            if view.run is not None and view.run.stage in (PlanningStage.AWAITING_INPUT, PlanningStage.INTERRUPTED)
+        event_states = self._event_dispositions(mail.events, planning_all, now)
+        pending_mail = sum(
+            1 for state in event_states
+            if state.category in (MailEventCategory.NEEDS_REVIEW, MailEventCategory.READY_TO_PLAN)
+        )
+        pending_planning = sum(1 for view in planning_all if self._planning_pending(view))
+        planning_status_errors = sum(
+            1 for view in planning_all if view.error or view.run is None
         )
         summary = ScheduleSummary(
             today_count=today_count,
@@ -321,6 +447,7 @@ class ScheduleWorkspaceService:
             pending_count=pending_mail + pending_planning,
             pending_mail_count=pending_mail,
             pending_planning_count=pending_planning,
+            planning_status_error_count=planning_status_errors,
             conflict_count=len(conflicts),
         )
         capability = self.course.vision_capability()
@@ -339,6 +466,7 @@ class ScheduleWorkspaceService:
             upcoming=upcoming,
             course_table=self.course.table(),
             mail=mail,
+            event_states=event_states,
             planning=planning,
             vision=vision,
         )
@@ -431,6 +559,8 @@ __all__ = [
     "PreparationSuggestion",
     "CourseManagedScheduleError",
     "FreeSlotResponse",
+    "MailEventCategory",
+    "MailEventDispositionView",
     "ScheduleConcurrencyError",
     "ScheduleKindNotAllowedError",
     "ScheduleMutationView",

@@ -152,6 +152,14 @@ class MemoryCourseStore:
                     existing = self._tables.get(current.confirmed_table_id or "")
                     if existing is None:
                         raise CourseNotFoundError("已确认的课程表已被移除，不能重复恢复")
+                    # 旧版本草稿没有 confirmed_table_revision；仅在课程表从未被替换（revision=1）时
+                    # 按原始确认幂等返回，revision>1 时不能猜测它属于哪个新版本。
+                    if current.confirmed_table_revision is None:
+                        confirmed_revision = 1 if existing.revision == 1 else None
+                    else:
+                        confirmed_revision = current.confirmed_table_revision
+                    if confirmed_revision is None or existing.revision != confirmed_revision:
+                        raise CourseRevisionConflictError("该草稿确认的课程表版本已被后续替换，不能重复确认新版本；请刷新查看当前课程表。")
                     return existing.model_copy(deep=True), False
                 if current.status is CourseDraftStatus.CANCELLED:
                     raise CourseError("已取消的导入不能确认，请重新开始导入")
@@ -186,6 +194,7 @@ class MemoryCourseStore:
                 confirmed = normalized_draft.model_copy(deep=True)
                 confirmed.status = CourseDraftStatus.CONFIRMED
                 confirmed.confirmed_table_id = saved_table.table_id
+                confirmed.confirmed_table_revision = saved_table.revision
                 confirmed.validation_errors = []
                 confirmed.updated_at = now
                 self._drafts[draft_id] = confirmed
@@ -201,12 +210,15 @@ class MemoryCourseStore:
         with self._lock:
             return [table.model_copy(deep=True) for table in self._tables.values()]
 
-    def delete_table(self, table_id: str) -> bool:
+    def delete_table(self, table_id: str, *, expected_revision: int) -> bool:
         with self._lock:
             with self._schedules._lock:
-                table = self._tables.pop(table_id, None)
+                table = self._tables.get(table_id)
                 if table is None:
                     return False
+                if table.revision != expected_revision:
+                    raise CourseRevisionConflictError("课程表已被更新，请刷新后重新确认移除。")
+                self._tables.pop(table_id)
                 owned = self._owned.pop(table_id, [])
                 self._schedules.remove_owned_schedules({entry.item.item_id for entry in owned})
                 return True
@@ -304,6 +316,16 @@ class MySQLCourseStore:
                 existing_row = cursor.fetchone()
                 if existing_row is None:
                     raise CourseNotFoundError("已确认的课程表已被移除，不能重复恢复")
+                confirmed_revision = (
+                    current.confirmed_table_revision
+                    if current.confirmed_table_revision is not None
+                    else (1 if int(existing_row["revision"]) == 1 else None)
+                )
+                if (
+                    confirmed_revision is None
+                    or int(existing_row["revision"]) != confirmed_revision
+                ):
+                    raise CourseRevisionConflictError("该草稿确认的课程表版本已被后续替换，不能重复确认新版本；请刷新查看当前课程表。")
                 return _table_from_row(existing_row), False
             if row["status"] == CourseDraftStatus.CANCELLED.value:
                 raise CourseError("已取消的导入不能确认，请重新开始导入")
@@ -362,6 +384,7 @@ class MySQLCourseStore:
             confirmed = normalized_draft.model_copy(deep=True)
             confirmed.status = CourseDraftStatus.CONFIRMED
             confirmed.confirmed_table_id = saved_table.table_id
+            confirmed.confirmed_table_revision = saved_table.revision
             confirmed.validation_errors = []
             confirmed.updated_at = now
             cursor.execute(
@@ -381,12 +404,15 @@ class MySQLCourseStore:
             cursor.execute("SELECT table_json, revision, schedule_item_count, created_at, updated_at FROM course_tables ORDER BY updated_at DESC")
             return [_table_from_row(row) for row in cursor.fetchall()]
 
-    def delete_table(self, table_id: str) -> bool:
+    def delete_table(self, table_id: str, *, expected_revision: int) -> bool:
         with self._db.transaction() as cursor:
             acquire_schedule_write_lock(cursor)
-            cursor.execute("SELECT table_id FROM course_tables WHERE table_id=%s FOR UPDATE", (table_id,))
-            if cursor.fetchone() is None:
+            cursor.execute("SELECT revision FROM course_tables WHERE table_id=%s FOR UPDATE", (table_id,))
+            table_row = cursor.fetchone()
+            if table_row is None:
                 return False
+            if int(table_row["revision"]) != expected_revision:
+                raise CourseRevisionConflictError("课程表已被更新，请刷新后重新确认移除。")
             cursor.execute("SELECT item_id FROM course_table_schedules WHERE table_id=%s FOR UPDATE", (table_id,))
             old_ids = {row["item_id"] for row in cursor.fetchall()}
             cursor.execute("DELETE FROM course_tables WHERE table_id=%s", (table_id,))

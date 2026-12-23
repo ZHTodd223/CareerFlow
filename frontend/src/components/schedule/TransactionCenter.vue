@@ -31,6 +31,7 @@ import {
 import type {
   ConflictResult,
   JobMailEvent,
+  MailEventDispositionView,
   MailMessageView,
   MailSyncResult,
   PlanningTaskView,
@@ -84,11 +85,33 @@ const linkedTaskByEventId = computed(() => {
   return map
 })
 
+const eventStateById = computed(() => {
+  const map = new Map<string, MailEventDispositionView>()
+  for (const state of props.workspace.event_states) map.set(state.event_id, state)
+  return map
+})
+
+const eventCategoryCounts = computed(() => {
+  const counts: Record<string, number> = {}
+  for (const state of props.workspace.event_states) {
+    counts[state.category] = (counts[state.category] ?? 0) + 1
+  }
+  return counts
+})
+
+const EVENT_CATEGORY_PRIORITY: Record<string, number> = {
+  needs_review: 0,
+  unavailable: 1,
+  ready_to_plan: 2,
+  waiting_confirmation: 3,
+  expired: 4,
+  completed: 5,
+  informational: 6,
+}
+
 function eventPriority(event: JobMailEvent): number {
-  if (event.status === 'needs_review') return 0
-  if (event.warnings.length > 0) return 1
-  if (event.event_type === 'reschedule' || event.event_type === 'unknown') return 2
-  return 3
+  const state = eventStateById.value.get(event.event_id)
+  return state ? (EVENT_CATEGORY_PRIORITY[state.category] ?? 7) : 7
 }
 
 const sortedEvents = computed(() => {
@@ -100,11 +123,7 @@ const sortedEvents = computed(() => {
     return leftTime - rightTime || left.event_id.localeCompare(right.event_id)
   })
 })
-const attentionEventCount = computed(() => {
-  return props.workspace.mail.events.filter(
-    (event) => event.status === 'needs_review' || event.warnings.length > 0 || event.event_type === 'reschedule' || event.event_type === 'unknown',
-  ).length
-})
+const attentionEventCount = computed(() => props.workspace.summary.pending_mail_count)
 const visibleEvents = computed(() => (showAllEvents.value ? sortedEvents.value : sortedEvents.value.slice(0, 5)))
 
 const messages = computed(() => props.workspace.mail.messages)
@@ -129,12 +148,13 @@ const conflictRows = computed(() => {
 const visibleConflicts = computed(() => (showAllConflicts.value ? conflictRows.value : conflictRows.value.slice(0, 3)))
 
 function isPendingTask(task: PlanningTaskView): boolean {
-  return task.run?.stage !== 'finished' && !task.run?.outcome
+  return Boolean(task.error) || !task.run || (task.run.stage !== 'finished' && !task.run.outcome)
 }
 const pendingPlanning = computed(() => props.workspace.planning.filter(isPendingTask))
 const finishedPlanning = computed(() => props.workspace.planning.filter((task) => !isPendingTask(task)))
 
 function planningStateLabel(task: PlanningTaskView): string {
+  if (task.error) return '状态不可用'
   if (task.run?.stage === 'not_started' || !task.run) return PLANNING_STAGE_LABELS.not_started
   if (task.run.waiting_type) return WAITING_TYPE_LABELS[task.run.waiting_type] ?? task.run.waiting_type
   if (task.run.stage === 'interrupted') return PLANNING_STAGE_LABELS.interrupted
@@ -149,10 +169,21 @@ function eventTypeClass(eventType: string): string {
   return 'type-neutral'
 }
 
-function eventStatusClass(status: string): string {
-  if (status === 'needs_review') return 'status-review'
-  if (status === 'linked') return 'status-linked'
-  return 'status-extracted'
+function eventDispositionLabel(event: JobMailEvent): string {
+  return eventStateById.value.get(event.event_id)?.label ?? MAIL_EVENT_STATUS_LABELS[event.status] ?? '待核对'
+}
+
+function eventStateClass(event: JobMailEvent): string {
+  const category = eventStateById.value.get(event.event_id)?.category
+  if (category === 'completed') return 'status-linked'
+  if (category === 'needs_review' || category === 'unavailable') return 'status-review'
+  if (category === 'expired' || category === 'informational') return 'status-muted'
+  if (category === 'ready_to_plan') return 'status-extracted'
+  return 'status-waiting'
+}
+
+function eventStateReason(event: JobMailEvent): string {
+  return eventStateById.value.get(event.event_id)?.reason ?? ''
 }
 
 function eventCompanyLine(event: JobMailEvent): string {
@@ -161,8 +192,7 @@ function eventCompanyLine(event: JobMailEvent): string {
 }
 
 function canPlanEvent(event: JobMailEvent): boolean {
-  const recognized = event.event_type === 'interview' || event.event_type === 'written_test'
-  return recognized && !linkedTaskByEventId.value.has(event.event_id)
+  return eventStateById.value.get(event.event_id)?.can_plan === true
 }
 
 function syncResultClass(status: string): string {
@@ -305,16 +335,21 @@ void formatInstantDate
       <p v-if="!mailStatus.configured" class="sched-hint">未配置只读邮箱时不会显示或伪造同步结果；识别事件前必须先配置并同步。</p>
 
       <div class="sub-head events-sub-head">
-        <h4>待确认招聘事件（{{ workspace.mail.events.length }}）</h4>
+        <h4>招聘事件（{{ workspace.mail.events.length }}）</h4>
         <span class="sub-hint">点击查看原文证据</span>
       </div>
+      <p v-if="workspace.mail.events.length" class="sched-hint" data-testid="mail-event-breakdown">
+        待核对 {{ eventCategoryCounts.needs_review ?? 0 }} · 待规划 {{ eventCategoryCounts.ready_to_plan ?? 0 }} · 等待人工确认 {{ eventCategoryCounts.waiting_confirmation ?? 0 }} · 已完成 {{ eventCategoryCounts.completed ?? 0 }}
+        <template v-if="(eventCategoryCounts.expired ?? 0) > 0"> · 已过期 {{ eventCategoryCounts.expired }}</template>
+        <template v-if="(eventCategoryCounts.unavailable ?? 0) > 0"> · 状态不可用 {{ eventCategoryCounts.unavailable }}</template>
+      </p>
       <p v-if="!sortedEvents.length" class="tc-empty-line">暂无招聘邮件事件。同步邮箱后，可对未识别事件逐封明确授权识别。</p>
       <div v-else class="event-list">
         <div v-for="event in visibleEvents" :key="event.event_id" class="event-row" :data-testid="`mail-event-${event.event_id}`">
           <button type="button" class="event-main" @click="emit('event-click', event)">
             <div class="event-top">
               <span class="sched-chip" :class="eventTypeClass(event.event_type)">{{ MAIL_EVENT_LABELS[event.event_type] ?? event.event_type }}</span>
-              <span class="sched-chip" :class="eventStatusClass(event.status)">{{ MAIL_EVENT_STATUS_LABELS[event.status] ?? event.status }}</span>
+              <span class="sched-chip" :class="eventStateClass(event)" :title="eventStateReason(event)" data-testid="mail-event-state">{{ eventDispositionLabel(event) }}</span>
               <span v-if="linkedTaskByEventId.has(event.event_id)" class="sched-chip status-linked">已进入规划</span>
               <span v-if="event.warnings.length" class="warn-flag"><TriangleAlert :size="11" /> {{ event.warnings.length }} 条警告</span>
             </div>
@@ -386,7 +421,7 @@ void formatInstantDate
           @click="emit('planning-click', task)"
         >
           <strong>{{ task.target.title }}</strong>
-          <span class="planning-state">{{ statusLabel(task) }} · 方案 v{{ task.run?.plan_version ?? 0 }}</span>
+          <span class="planning-state" :class="{ 'is-error': Boolean(task.error) }">{{ statusLabel(task) }} · 方案 v{{ task.run?.plan_version ?? 0 }}</span>
           <span class="planning-meta">更新于 {{ formatUpdatedAt(task.updated_at, timezone) }}</span>
         </button>
       </div>
@@ -529,6 +564,8 @@ void formatInstantDate
 .status-review { background: #fff1df; color: #8a5a12; }
 .status-linked { background: #e8f8ee; color: #226f47; }
 .status-extracted { background: #eef0ff; color: #454bb5; }
+.status-muted { background: #f1f2f7; color: #5f637a; }
+.status-waiting { background: #fff1df; color: #8a5a12; }
 .warn-flag { display: inline-flex; align-items: center; gap: 2px; color: #9a6a1f; font-size: 9px; line-height: 1.5; white-space: nowrap; }
 .event-company { color: #353850; font-size: 11px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
 .event-meta { margin: 0; color: #8589a0; font-size: 9.5px; line-height: 1.55; overflow-wrap: anywhere; }
@@ -551,6 +588,7 @@ void formatInstantDate
 .planning-row.is-finished { border-color: #e9ebf4; background: #fbfbfe; }
 .planning-row strong { color: #34364f; font-size: 11px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
 .planning-state { color: #565acc; font-size: 10px; font-weight: 500; line-height: 1.5; }
+.planning-state.is-error { color: #a1443d; }
 .planning-row.is-finished .planning-state { color: #6d7188; }
 .planning-meta { color: #8a8ea4; font-size: 9.5px; line-height: 1.5; }
 .finished-list { margin-top: 2px; }

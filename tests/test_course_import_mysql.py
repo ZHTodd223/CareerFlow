@@ -148,6 +148,7 @@ class MySQLCourseImportTests(unittest.TestCase):
         persisted = restarted.get_draft(draft.draft_id)
         self.assertIs(persisted.status, CourseDraftStatus.CONFIRMED)
         self.assertEqual(persisted.confirmed_table_id, table.table_id)
+        self.assertEqual(persisted.confirmed_table_revision, 1)
         self.assertEqual(persisted.revision, 1)
         loaded_table = restarted.table()
         self.assertEqual(loaded_table.table_id, table.table_id)
@@ -291,8 +292,11 @@ class MySQLCourseImportTests(unittest.TestCase):
         from career.schedule.course_models import CourseConfirmationRequiredError
 
         with self.assertRaises(CourseConfirmationRequiredError):
-            service.remove_table(table.table_id, acknowledged=False)
-        removed = service.remove_table(table.table_id, acknowledged=True)
+            service.remove_table(table.table_id, expected_revision=1, acknowledged=False)
+        with self.assertRaises(CourseRevisionConflictError):
+            service.remove_table(table.table_id, expected_revision=2, acknowledged=True)
+        self.assertEqual(service.table().revision, 1)
+        removed = service.remove_table(table.table_id, expected_revision=1, acknowledged=True)
         self.assertTrue(removed)
         fresh_service, fresh_schedules, _ = self.make_stack()
         self.assertIsNone(fresh_service.table())
@@ -320,6 +324,67 @@ class MySQLCourseImportTests(unittest.TestCase):
         with self.assertRaises(CourseDraftExpiredError):
             restarted.confirm_draft(expired.draft_id, expected_revision=0, acknowledged=True)
 
+
+    def test_old_draft_repeat_and_stale_remove_do_not_affect_new_revision(self):
+        service, schedules, _ = self.make_stack()
+        old_draft = self.create_draft(service, [entry("MySQL 版本一课程", weekday=3)])
+        first_table, created = service.confirm_draft(old_draft.draft_id, expected_revision=0, acknowledged=True)
+        self.assertTrue(created)
+        self.assertEqual(first_table.revision, 1)
+        # 模拟升级前已确认草稿（JSON 中尚无 confirmed_table_revision）：revision=1 时仍可幂等重复确认。
+        with self.database.transaction() as cursor:
+            cursor.execute(
+                "UPDATE course_drafts SET draft_json=JSON_REMOVE(draft_json, '$.confirmed_table_revision') WHERE draft_id=%s",
+                (old_draft.draft_id,),
+            )
+        legacy_again, legacy_created = service.confirm_draft(old_draft.draft_id, expected_revision=0, acknowledged=True)
+        self.assertFalse(legacy_created)
+        self.assertEqual(legacy_again.revision, 1)
+        replacement = self.create_draft(service, [entry("MySQL 版本二课程", weekday=4)], term="2026 秋 MySQL 第二版")
+        second_table, created = service.confirm_draft(replacement.draft_id, expected_revision=0, acknowledged=True)
+        self.assertTrue(created)
+        self.assertEqual(second_table.table_id, first_table.table_id)
+        self.assertEqual(second_table.revision, 2)
+        before_items = {item.item_id: item.model_dump_json() for item in schedules.list_all()}
+        restarted, restarted_schedules, _ = self.make_stack()
+        # 重复确认旧草稿不能返回 revision=2 的新课程表。
+        with self.assertRaises(CourseRevisionConflictError):
+            restarted.confirm_draft(old_draft.draft_id, expected_revision=0, acknowledged=True)
+        self.assertEqual(restarted.table().revision, 2)
+        self.assertEqual(restarted.table().term_name, "2026 秋 MySQL 第二版")
+        self.assertEqual({item.item_id: item.model_dump_json() for item in restarted_schedules.list_all()}, before_items)
+        # 旧页面仍持有 revision=1，不能删除事务替换后的 revision=2 课程表。
+        with self.assertRaises(CourseRevisionConflictError):
+            restarted.remove_table(first_table.table_id, expected_revision=1, acknowledged=True)
+        self.assertEqual(restarted.table().revision, 2)
+        self.assertEqual({item.item_id: item.model_dump_json() for item in restarted_schedules.list_all()}, before_items)
+        # 当前版本可以重复确认且保持幂等。
+        repeated, created_again = restarted.confirm_draft(replacement.draft_id, expected_revision=0, acknowledged=True)
+        self.assertFalse(created_again)
+        self.assertEqual(repeated.revision, 2)
+        self.assertTrue(restarted.remove_table(second_table.table_id, expected_revision=2, acknowledged=True))
+        self.assertIsNone(restarted.table())
+        self.assertEqual(restarted_schedules.list_all(), [])
+
+    def test_course_schema_is_repeatable_and_keeps_existing_course_and_schedule_data(self):
+        service, schedules, _ = self.make_stack()
+        draft = self.create_draft(service, [entry("DDL 幂等保留课程")])
+        table, _ = service.confirm_draft(draft.draft_id, expected_revision=0, acknowledged=True)
+        schedule_service = ScheduleService(schedules)
+        schedule_service.create(self.non_course("ddl-keep-interview", "DDL 保留面试", ScheduleKind.INTERVIEW, 24, 14))
+        before_items = {item.item_id: item.model_dump_json() for item in schedules.list_all()}
+        before_draft = service.get_draft(draft.draft_id).model_dump_json()
+        for _ in range(2):
+            with self.database.transaction() as cursor:
+                for statement in _statements(ROOT / "career" / "db" / "course_schema.sql"):
+                    cursor.execute(statement)
+        restarted, restarted_schedules, _ = self.make_stack()
+        self.assertEqual(restarted.table().table_id, table.table_id)
+        self.assertEqual(restarted.table().revision, 1)
+        self.assertEqual(restarted.table().schedule_item_count, 16)
+        self.assertEqual(restarted.get_draft(draft.draft_id).model_dump_json(), before_draft)
+        self.assertEqual({item.item_id: item.model_dump_json() for item in restarted_schedules.list_all()}, before_items)
+        self.assertIsNotNone(restarted_schedules.get("ddl-keep-interview"))
 
 if __name__ == "__main__":
     unittest.main()

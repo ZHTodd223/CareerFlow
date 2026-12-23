@@ -232,7 +232,13 @@ def remove_course_table(
     payload: CourseTableRemoveRequest,
     service: ScheduleWorkspaceService = Depends(get_schedule_workspace),
 ):
-    return ScheduleRemovedResponse(removed=service.course.remove_table(table_id, acknowledged=payload.acknowledged))
+    return ScheduleRemovedResponse(
+        removed=service.course.remove_table(
+            table_id,
+            expected_revision=payload.expected_revision,
+            acknowledged=payload.acknowledged,
+        )
+    )
 
 
 @router.post("/mail/sync", response_model=MailSyncResult, summary="只读同步招聘邮箱（不发送、不标记已读）")
@@ -326,7 +332,12 @@ def submit_planning_reply(
     service: ScheduleWorkspaceService = Depends(get_schedule_workspace),
 ):
     return service.planning.submit_reply(
-        task_id, reply_type=payload.reply_type, proposed_time=payload.proposed_time, confirmed=payload.confirmed
+        task_id,
+        plan_version=payload.plan_version,
+        communication_id=payload.communication_id,
+        reply_type=payload.reply_type,
+        proposed_time=payload.proposed_time,
+        confirmed=payload.confirmed,
     )
 
 

@@ -20,6 +20,7 @@ import type {
   FreeSlot,
   FreeSlotResponse,
   JobMailEvent,
+  MailEventDispositionView,
   MailWorkspaceView,
   PeriodTime,
   PlanningRun,
@@ -567,6 +568,73 @@ export function computeMockConflicts(items: ScheduleItem[]): ConflictResult[] {
   return conflicts
 }
 
+function mockPlanningPending(task: PlanningTaskView): boolean {
+  return Boolean(task.error) || !task.run || (task.run.stage !== 'finished' && !task.run.outcome)
+}
+
+function mockEventExpired(event: JobMailEvent, now: Date): boolean {
+  if (event.event_time) return new Date(event.event_time).getTime() <= now.getTime()
+  if (event.deadline) return new Date(event.deadline).getTime() <= now.getTime()
+  return false
+}
+
+function buildMockEventStates(
+  events: JobMailEvent[],
+  planning: PlanningTaskView[],
+  now: Date,
+): MailEventDispositionView[] {
+  const byEventId = new Map<string, PlanningTaskView>()
+  for (const task of planning) {
+    if (task.link) byEventId.set(task.link.event_id, task)
+  }
+  const states: MailEventDispositionView[] = []
+  for (const event of events) {
+    const add = (
+      category: MailEventDispositionView['category'],
+      label: string,
+      reason: string,
+      canPlan = false,
+      taskId: string | null = null,
+    ) => states.push({ event_id: event.event_id, category, label, reason, can_plan: canPlan, task_id: taskId })
+    const task = byEventId.get(event.event_id)
+    if (task) {
+      const run = task.run
+      if (task.error || !run) {
+        add('unavailable', '状态不可用', '该事件已关联规划任务，但任务状态暂时无法读取，未按已完成处理。', false, task.task_id)
+      } else if (mockPlanningPending(task)) {
+        add('waiting_confirmation', '等待人工确认', '该事件已进入规划任务，正在等待你的确认或处理，不重复计入邮件待办。', false, task.task_id)
+      } else if (run.outcome === 'manual_review' || run.outcome === 'invalid') {
+        add('needs_review', '需人工核对', '关联的规划任务已结束但需人工核对；不能重复创建任务，请查看已结束任务详情。', false, task.task_id)
+      } else {
+        add('completed', '已完成', '该事件关联的规划任务已结束，不重复计入待处理。', false, task.task_id)
+      }
+      continue
+    }
+    if (event.status === 'linked') {
+      add('completed', '已完成', '该招聘事件已标记为关联，不重复计入待处理。')
+      continue
+    }
+    if (mockEventExpired(event, now)) {
+      add('expired', '已过期', '该招聘事件的活动或截止时间已过，不进入待处理且不能新建规划任务。')
+      continue
+    }
+    const plannable = event.event_type === 'interview' || event.event_type === 'written_test'
+    if (event.status === 'needs_review') {
+      add('needs_review', '待核对', plannable ? '信息不足或存在警告，请查看原文证据；核对后可创建规划任务。' : '请查看招聘事件原文证据并人工核对。', plannable)
+      continue
+    }
+    if (plannable) {
+      add('ready_to_plan', '待规划', '已识别为未来的面试或笔试通知，尚未创建规划任务。', true)
+      continue
+    }
+    if (event.event_type === 'unknown') {
+      add('informational', '无需处理', '未能识别为可规划的招聘事件，仅保留原文记录。')
+      continue
+    }
+    add('needs_review', '待核对', '改期、取消或截止通知需人工核对；系统不会自动改期或取消日程。')
+  }
+  return states
+}
 export function buildMockWorkspace(
   state: MockScheduleState,
   rangeRequest: WorkspaceRangeRequest | null,
@@ -616,18 +684,11 @@ export function buildMockWorkspace(
       return delta !== 0 ? delta : a.item_id.localeCompare(b.item_id)
     })
     .slice(0, 12)
-  const linkedEventIds = new Set(
-    state.planning.filter((task) => task.link !== null).map((task) => task.link!.event_id),
-  )
-  let pendingMail = 0
-  for (const event of state.mail.events) {
-    if (event.status === 'needs_review') pendingMail += 1
-    else if (event.event_type !== 'unknown' && !linkedEventIds.has(event.event_id)) pendingMail += 1
-  }
-  const pendingPlanning = state.planning.filter((task) => {
-    const stage = task.run?.stage
-    return stage === 'awaiting_input' || stage === 'interrupted'
-  }).length
+  const planningSorted = [...state.planning].sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
+  const eventStates = buildMockEventStates(state.mail.events, state.planning, now)
+  const pendingMail = eventStates.filter((item) => item.category === 'needs_review' || item.category === 'ready_to_plan').length
+  const pendingPlanning = state.planning.filter(mockPlanningPending).length
+  const planningStatusErrors = state.planning.filter((task) => Boolean(task.error) || !task.run).length
   return cloneJson({
     server_time: nowIso,
     timezone,
@@ -640,12 +701,14 @@ export function buildMockWorkspace(
       pending_count: pendingMail + pendingPlanning,
       pending_mail_count: pendingMail,
       pending_planning_count: pendingPlanning,
+      planning_status_error_count: planningStatusErrors,
       conflict_count: conflicts.length,
     },
     upcoming,
     course_table: state.courseTable,
     mail: state.mail,
-    planning: [...state.planning].sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()),
+    event_states: eventStates,
+    planning: planningSorted,
     vision: {
       configured: true,
       supported: true,
