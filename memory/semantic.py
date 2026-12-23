@@ -4,16 +4,20 @@ from hashlib import sha256
 from langchain_core.tools import tool
 
 
-def memory_tools(store, user: str, k: int):
+def memory_tools(store, user: str, k: int, *, enabled=None):
     """返回绑定指定用户的保存和召回工具。
 
     store 是偏好向量集合，k 是最多召回的条数。嵌套函数通过闭包保留这些对象，
     因此模型只需填写 content 或 query，不会获得切换用户的参数。
+    enabled 是可选开关函数：设置页停用长期记忆后，已创建的 Agent 在下一次
+    保存/召回前也会立即拒绝读写；不传时保持启用（兼容原调用）。
     """
     # 闭包绑定可信的 user，模型只能给出记忆内容和检索词。
     @tool
     def save_memory(content: str) -> str:
         """仅在用户明确要求记住某项偏好时，保存这条偏好。"""
+        if enabled is not None and not enabled():
+            return "长期记忆已停用，未保存偏好"
         content = content.strip()
         if not content:
             return "内容为空，未保存"
@@ -29,6 +33,8 @@ def memory_tools(store, user: str, k: int):
     @tool
     def recall_memory(query: str) -> str:
         """根据问题查询当前用户曾明确保存的偏好。"""
+        if enabled is not None and not enabled():
+            return "长期记忆已停用，暂无记忆"
         hits = store.similarity_search(query, k=k, filter={"user": user})
         # filter 限定用户范围；向量相似度只用于排序，没有额外的相关性阈值。
         contents = []

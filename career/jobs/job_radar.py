@@ -271,8 +271,27 @@ class JobRadarProvider(JobProvider):
         未显式传入时先读项目 Settings 的 ``JOBRADAR_HOME``，没有时再看进程环境变量。
         相对路径按项目根目录解析；这里只在搜索时检查目录，不创建或下载数据。
         """
-        resolved = resolve_jobradar_home(home)
-        self.home = resolved
+        self._home_arg = home
+        self._settings_source = None
+        if home is None or (isinstance(home, str) and not home.strip()):
+            # 捕获 Settings 单例（生产环境由设置中心原地更新）以支持保存后热生效；
+            # 测试可能用临时命名空间替换 config.settings，捕获它保持隔离。
+            from config import settings as configured_settings
+
+            self._settings_source = configured_settings
+
+    @property
+    def home(self) -> str | None:
+        """每次读取当前配置，保存新的数据目录后下一次查询即使用新值。"""
+        if self._settings_source is None:
+            return resolve_jobradar_home(self._home_arg)
+        configured = getattr(self._settings_source, "jobradar_home", "")
+        if isinstance(configured, str) and configured.strip():
+            return resolve_jobradar_home(configured)
+        env_home = os.environ.get("JOBRADAR_HOME", "").strip()
+        if env_home:
+            return resolve_jobradar_home(env_home)
+        return None
 
     def _unavailable(self, message: str) -> JobSearchResult:
         return JobSearchResult(source=SOURCE, status=JobSearchStatus.UNAVAILABLE, message=message)
@@ -297,7 +316,8 @@ class JobRadarProvider(JobProvider):
 
     def _search(self, query: JobQuery) -> JobSearchResult:
         """在官方 home/snapshot 上下文里执行查询；外层负责统一捕获异常。"""
-        if self.home is None:
+        home = self.home
+        if home is None:
             return self._unavailable(
                 "Job Radar 尚未配置。请在 .env 设置 JOBRADAR_HOME（官方数据根目录）；"
                 "搜索不会自动下载快照。"
@@ -314,12 +334,12 @@ class JobRadarProvider(JobProvider):
                 f"Job Radar 当前只支持读取 offset + limit 不超过 {MAX_BATCH} 条的分页窗口；"
                 "请减小 offset 或 limit。"
             )
-        if not Path(self.home).is_dir():
+        if not Path(home).is_dir():
             return self._unavailable(
                 "Job Radar 快照根目录不存在或不可访问。请检查 JOBRADAR_HOME 配置；"
                 "搜索不会自动下载或创建快照。"
             )
-        if not (Path(self.home) / ".active.json").is_file() and not (Path(self.home) / "jobs.db").is_file():
+        if not (Path(home) / ".active.json").is_file() and not (Path(home) / "jobs.db").is_file():
             return self._unavailable(
                 "Job Radar 快照尚未配置完整：数据根目录里找不到快照入口或 jobs.db。"
                 "请先准备好官方快照；搜索不会自动下载。"
@@ -329,7 +349,7 @@ class JobRadarProvider(JobProvider):
         # 不改写进程级配置，也不影响创建前的值。查询上下文不接受 snapshots/<代> 子目录。
         # 仅在查询本机快照时持锁（配置/参数校验在锁外）。官方 3.0.0 没有显式根目录
         # 参数，环境变量切换、选代、查询和恢复需要作为一个整体。
-        with official_jobradar_environment(self.home):
+        with official_jobradar_environment(home):
             previous_index = os.environ.get("JOBRADAR_BUILD_SEARCH_INDEX")
             try:
                 # local.snapshot 由官方维护读租约和活动代选择；它可能写锁文件，

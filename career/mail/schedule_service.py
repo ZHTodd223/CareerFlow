@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from datetime import datetime
+import functools
+import threading
 
 from pydantic import BaseModel, ConfigDict
 
@@ -51,6 +53,17 @@ class MailWorkspaceView(BaseModel):
     events: list[JobMailEvent]
 
 
+def _serialized(method):
+    """同一实例的同步、读取与配置重载串行执行（RLock，允许内部重入）。"""
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
+
+
 class MailScheduleService:
     """封装现有 IMAP 同步、SQLite 邮件/事件仓储与识别授权服务。"""
 
@@ -77,7 +90,20 @@ class MailScheduleService:
         self._last_result: MailSyncResult | None = None
         self._last_error = ""
         self._owns_repositories = False
+        self._lock = threading.RLock()
+        self._injected = settings is not None or any(
+            item is not None
+            for item in (
+                sync_service,
+                mailbox,
+                mail_repository,
+                event_repository,
+                recognition_service,
+                event_service,
+            )
+        )
 
+    @_serialized
     def _ensure(self) -> None:
         if self._settings is None:
             self._settings = MailSettings()
@@ -119,12 +145,14 @@ class MailScheduleService:
 
     def configure_sync(self, sync_service, mailbox: MailboxKey, mail_repository: MailRepository, event_repository: MailEventRepository) -> None:
         """测试/嵌入装配：显式注入真实组件的替身，不改变业务实现。"""
+        self._injected = True
         self._sync_service = sync_service
         self._mailbox = mailbox
         self._mail_repository = mail_repository
         self._event_repository = event_repository
 
     @property
+    @_serialized
     def mailbox(self) -> MailboxKey | None:
         self._ensure()
         return self._mailbox
@@ -135,6 +163,7 @@ class MailScheduleService:
             return True
         return bool(self._settings and self._settings.is_configured)
 
+    @_serialized
     def status(self) -> MailStatusView:
         self._ensure()
         settings = self._settings
@@ -175,6 +204,7 @@ class MailScheduleService:
             message=message,
         )
 
+    @_serialized
     def list_messages(self) -> list[MailMessage]:
         self._ensure()
         if not self._configured():
@@ -182,12 +212,14 @@ class MailScheduleService:
         assert self._mailbox is not None and self._mail_repository is not None
         return self._mail_repository.list_messages(self._mailbox)
 
+    @_serialized
     def list_events(self) -> list[JobMailEvent]:
         self._ensure()
         if self._event_repository is None:
             return []
         return self._event_repository.list_events()
 
+    @_serialized
     def event(self, event_id: str) -> JobMailEvent | None:
         self._ensure()
         if self._event_repository is None:
@@ -197,6 +229,7 @@ class MailScheduleService:
                 return event
         return None
 
+    @_serialized
     def workspace(self) -> MailWorkspaceView:
         messages = self.list_messages()
         events = self.list_events()
@@ -218,6 +251,7 @@ class MailScheduleService:
         views.sort(key=lambda item: item.received_at, reverse=True)
         return MailWorkspaceView(status=self.status(), messages=views, events=events)
 
+    @_serialized
     def sync(self) -> MailSyncResult:
         self._ensure()
         if not self._configured():
@@ -228,6 +262,7 @@ class MailScheduleService:
         self._last_error = ""
         return result
 
+    @_serialized
     def extract_events(self, message_id: str, *, consented: bool) -> list[JobMailEvent]:
         if consented is not True:
             raise MailRecognitionConsentRequired("未获得用户明确授权，未将邮件正文发送给模型。")
@@ -241,6 +276,35 @@ class MailScheduleService:
             raise MailNotConfiguredError("邮件事件识别服务尚未配置。")
         return self._recognition_service.extract(message, consented=consented)
 
+    @_serialized
+    def reload_from_settings(self) -> None:
+        """设置页保存邮箱配置后重建本实例缓存的 Provider、邮箱身份与仓储。
+
+        未注入任何替身的真实服务才自动重载（测试注入场景不受影响）。旧仓库在
+        当前已进入的调用结束后才关闭；新请求使用新的账户/文件夹/游标作用域。
+        """
+        if self._injected:
+            return
+        old_mail_repository = self._mail_repository if self._owns_repositories else None
+        old_event_repository = self._event_repository if self._owns_repositories else None
+        self._settings = None
+        self._sync_service = None
+        self._mailbox = None
+        self._mail_repository = None
+        self._event_repository = None
+        self._recognition_service = None
+        self._event_service = None
+        self._owns_repositories = False
+        self._last_result = None
+        self._last_error = ""
+        for repository in (old_mail_repository, old_event_repository):
+            close = getattr(repository, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+    @_serialized
     def close(self) -> None:
         for repository in (self._mail_repository, self._event_repository):
             close = getattr(repository, "close", None)

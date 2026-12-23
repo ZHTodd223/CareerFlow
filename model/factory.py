@@ -29,6 +29,33 @@ def _normalize_no_proxy():
         os.environ[name] = ",".join(hosts)
 
 
+def build_chat_model(
+    *,
+    api_key: str,
+    base_url: str,
+    model_name: str,
+    temperature: float = 0.3,
+    timeout: float = 30,
+    max_retries: int = 1,
+    http_client=None,
+):
+    """用明确的候选字段构造 ChatOpenAI；不读取 .env，也不发起请求。
+
+    设置中心测试候选连接时复用这里，而不是另写一套 OpenAI 兼容协议。
+    """
+    kwargs = {
+        "model": model_name,
+        "api_key": api_key,
+        "base_url": base_url,
+        "temperature": temperature,
+        "timeout": timeout,
+        "max_retries": max_retries,
+    }
+    if http_client is not None:
+        kwargs["http_client"] = http_client
+    return ChatOpenAI(**kwargs)
+
+
 def get_chat_model(*, timeout: float = 30, max_retries: int = 1):
     """校验聊天配置，返回供 Agent 和 RAG 共用的 ChatOpenAI 对象。
 
@@ -44,14 +71,41 @@ def get_chat_model(*, timeout: float = 30, max_retries: int = 1):
         raise ValueError("请在 .env 中补全三项 CHAT 配置")
 
     _normalize_no_proxy()
-    return ChatOpenAI(
-        model=settings.chat_model_name,
+    return build_chat_model(
         api_key=api_key,
         base_url=settings.chat_base_url,
+        model_name=settings.chat_model_name,
         temperature=settings.chat_temperature,
         timeout=timeout,
         max_retries=max_retries,
     )
+
+
+def build_embedding_model(
+    *,
+    api_key: str,
+    base_url: str,
+    model_name: str,
+    check_embedding_ctx_length: bool = False,
+    timeout: float | None = None,
+    max_retries: int | None = None,
+    http_client=None,
+):
+    """用明确的候选字段构造 OpenAIEmbeddings；不读取 .env，也不发起请求。"""
+    kwargs = {
+        "model": model_name,
+        "api_key": api_key,
+        "base_url": base_url,
+        "chunk_size": 10,
+        "check_embedding_ctx_length": check_embedding_ctx_length,
+    }
+    if timeout is not None:
+        kwargs["request_timeout"] = timeout
+    if max_retries is not None:
+        kwargs["max_retries"] = max_retries
+    if http_client is not None:
+        kwargs["http_client"] = http_client
+    return OpenAIEmbeddings(**kwargs)
 
 
 def get_embedding_model():
@@ -66,10 +120,9 @@ def get_embedding_model():
 
     _normalize_no_proxy()
     api_key = settings.embedding_api_key.get_secret_value()
-    return OpenAIEmbeddings(
-        model=settings.embedding_model_name,
+    return build_embedding_model(
         api_key=api_key,
         base_url=settings.embedding_base_url,
-        chunk_size=10,
+        model_name=settings.embedding_model_name,
         check_embedding_ctx_length=settings.embedding_check_ctx_length,
     )

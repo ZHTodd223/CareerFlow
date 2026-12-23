@@ -95,6 +95,13 @@ from career.schedule.workspace_service import (
     ScheduleNotFoundError,
     ScheduleRequestError,
 )
+from career.settings.errors import (
+    SettingsConnectionRejected,
+    SettingsRevisionConflict,
+    SettingsSecretTargetConfirmationRequired,
+    SettingsStoreError,
+    SettingsValidationError,
+)
 from career.schedule.planning_workspace_service import (
     PlanningConfirmationRequiredError,
     PlanningEventExpiredError,
@@ -199,6 +206,11 @@ ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     CourseScreenshotUnavailableError: (422, "course_vision_unavailable"),
     CourseScreenshotConsentRequiredError: (403, "course_vision_consent_required"),
     CourseError: (400, "course_import_invalid"),
+    SettingsValidationError: (422, "settings_invalid"),
+    SettingsRevisionConflict: (409, "settings_revision_conflict"),
+    SettingsSecretTargetConfirmationRequired: (409, "settings_secret_target_confirmation_required"),
+    SettingsConnectionRejected: (400, "settings_candidate_invalid"),
+    SettingsStoreError: (500, "settings_store_unavailable"),
     # 服务层构造领域模型时的兜底：请求边界应已校验，未命中时不得泄漏为 500。
     ValidationError: (422, "model_validation_failed"),
 }

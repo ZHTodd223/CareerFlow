@@ -35,6 +35,26 @@ class MailSettings(BaseSettings):
     mail_live_expected_subject: str = ""
     mail_live_expected_body_marker: str = ""
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls,
+        init_settings,
+        env_settings,
+        dotenv_settings,
+        file_secret_settings,
+    ):
+        """与 config.Settings 相同：页面保存的邮箱配置优先于环境变量与 .env。"""
+        from career.settings.store import persisted_mail_values
+
+        return (
+            init_settings,
+            persisted_mail_values,
+            env_settings,
+            dotenv_settings,
+            file_secret_settings,
+        )
+
     @field_validator("mail_use_ssl")
     @classmethod
     def _require_ssl(cls, value: bool) -> bool:

@@ -8,15 +8,19 @@ def open_store(name, embedding, directory=ROOT / ".runtime" / "chroma"):
     """打开或创建一个持久化 Chroma 集合并返回操作对象。
 
     name 区分知识与偏好集合，embedding 负责嵌入和查询向量化，
-    directory 指定本地数据库目录。相同目录内可以保存多个独立集合。
+    directory 指定本地数据库目录。不同 Embedding 身份会用独立物理集合，
+    防止旧模型向量与新模型混用；旧集合保留不删除。
     """
     from chromadb.config import Settings
     from langchain_chroma import Chroma
 
+    from rag.vector_index import resolve_collection_name
+
     persist_directory = str(directory)
+    collection_name = resolve_collection_name(name, embedding, directory)
     client_settings = Settings(anonymized_telemetry=False, is_persistent=True)
     return Chroma(
-        collection_name=name,
+        collection_name=collection_name,
         embedding_function=embedding,
         persist_directory=persist_directory,
         client_settings=client_settings,
