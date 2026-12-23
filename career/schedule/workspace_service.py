@@ -9,7 +9,7 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict
 
-from career.mail.events import MailEventStatus, MailEventType
+from career.mail.events import JobMailEvent, MailEventStatus, MailEventType
 from career.mail.schedule_service import MailWorkspaceView
 from career.schedule.course_models import CourseTable
 from career.schedule.course_service import CourseScheduleService
@@ -297,6 +297,16 @@ class ScheduleWorkspaceService:
         if view.error or view.run is None:
             return True
         return view.run.stage is not PlanningStage.FINISHED and view.run.outcome is None
+
+    def mail_event_dispositions(
+        self, events: list[JobMailEvent], *, now: datetime | None = None
+    ) -> list[MailEventDispositionView]:
+        """只对事件的关联规划任务按需读取状态，复用页面同一套招聘事件处置规则。
+
+        与 ``workspace()`` 的完整汇总相比，这里不加载日程窗口、冲突与规划任务列表；
+        只有确实关联了规划事件的邮件事件才查询对应任务。
+        """
+        return self._event_dispositions(events, [], now or self.now())
 
     def _event_dispositions(
         self,

@@ -72,11 +72,26 @@ def _upcoming_interviews(
 ) -> ReminderGroup:
     kind = ReminderKind.UPCOMING_INTERVIEW
     # 日程查询要求整秒精度，这里统一取整后再构造窗口。
-    window_start = _ceil_second(now)
+    window_start = _ceil_second(now.astimezone(timezone.utc))
     window_end = window_start + timedelta(hours=window_hours)
+    # ScheduleService 要求查询窗口与已存日程使用彼此可解释的时区表示。
+    # 提醒的窗口语义是绝对时间；若日程使用 IANA 时区（如 Asia/Shanghai），
+    # 直接用 UTC 窗口会被时区一致性校验拒绝。按已存日程的时区表达同一窗口，
+    # 不改动绝对时刻，也不做隐式数据转换。
+    query_start, query_end = window_start, window_end
+    try:
+        list_all = getattr(schedule_service, "list_all", None)
+        existing = list_all() if callable(list_all) else []
+        if existing:
+            zone = existing[0].time_range.start.tzinfo
+            if zone is not None:
+                query_start = window_start.astimezone(zone)
+                query_end = window_end.astimezone(zone)
+    except Exception as exc:
+        return _unavailable(kind, f"读取日程失败（{type(exc).__name__}）：{exc}")
     try:
         items = schedule_service.list_between(
-            TimeRange(start=window_start, end=window_end)
+            TimeRange(start=query_start, end=query_end)
         )
     except Exception as exc:  # 日程数据不可读时不猜测
         return _unavailable(kind, f"读取日程失败（{type(exc).__name__}）：{exc}")

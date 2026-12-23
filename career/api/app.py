@@ -8,8 +8,9 @@ from fastapi import FastAPI
 
 from career.api.deps import ApiServices, build_services
 from career.api.errors import register_exception_handlers
-from career.api.routers import applications, approvals, assistant, favorites, health, jobs_exploration, materials, resumes, review as review_router, schedule as schedule_router
+from career.api.routers import applications, approvals, assistant, dashboard as dashboard_router, favorites, health, jobs_exploration, materials, resumes, review as review_router, schedule as schedule_router
 from career.application_workspace import ApplicationManagementService
+from career.dashboard.service import DashboardWorkspaceService
 from career.jobs.exploration_service import JobExplorationService
 from career.jobs.snapshot_update import read_snapshot_status
 from career.assistant.service import AssistantService
@@ -19,6 +20,7 @@ from career.resume_store import ResumeStore
 from career.resume_workspace import ResumeWorkspaceService
 from career.review.service import JobSearchReviewService
 from career.review.workspace_service import ReviewWorkspaceService
+from career.reminders.service import ReminderService
 from career.db.planning_repository import build_planning_store
 from career.mail.event_repository import MailEventRepository, SqliteMailEventRepository
 from career.mail.schedule_service import MailScheduleService
@@ -47,6 +49,7 @@ TAGS_METADATA = [
     {"name": "人工审批", "description": "正式本地模拟投递审批任务、决定、恢复与回执"},
     {"name": "智能日程", "description": "真实日程、课程表导入核验、只读招聘邮件与 LangGraph 规划工作流"},
     {"name": "求职复盘", "description": "真实投递统计、反馈记录、授权复盘与证据核对"},
+    {"name": "求职工作台", "description": "真实统计、只读待办、月历与投递进度聚合"},
 ]
 
 
@@ -65,6 +68,7 @@ def create_app(
     mail_event_repository: MailEventRepository | None = None,
     schedule_workspace: ScheduleWorkspaceService | None = None,
     review_workspace: ReviewWorkspaceService | None = None,
+    dashboard_workspace: DashboardWorkspaceService | None = None,
 ) -> FastAPI:
     owned_mail_events: SqliteMailEventRepository | None = None
     if mail_event_repository is None:
@@ -188,6 +192,24 @@ def create_app(
             mail_events=mail_event_repository,
         )
     )
+    if dashboard_workspace is None:
+        planning_service = getattr(workspace_service, "planning", None)
+        reminder_service = ReminderService(
+            schedule_service=workspace_service.schedule,
+            approval_service=getattr(services, "approvals", None),
+            planning_store=getattr(planning_service, "store", None),
+            planning_workflow=getattr(planning_service, "workflow", None),
+            clock=workspace_service.now,
+        )
+        dashboard_workspace = DashboardWorkspaceService(
+            applications=services.applications,
+            favorites=services.favorites,
+            reminders=reminder_service,
+            schedule_service=workspace_service.schedule,
+            schedule_workspace=workspace_service,
+            clock=workspace_service.now,
+        )
+    app.state.dashboard_workspace = dashboard_workspace
     register_exception_handlers(app)
     app.include_router(health.router)
     app.include_router(resumes.router)
@@ -199,6 +221,7 @@ def create_app(
     app.include_router(jobs_exploration.router)
     app.include_router(schedule_router.router)
     app.include_router(review_router.router)
+    app.include_router(dashboard_router.router)
     return app
 
 

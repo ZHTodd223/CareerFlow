@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { dashboardIconMap } from '@/lib/icons'
+import { DASHBOARD_METRIC_META } from '@/lib/dashboard'
 import type { AccentTone, DashboardMetric } from '@/types/dashboard'
 
 defineProps<{
@@ -22,14 +23,16 @@ const toneClasses: Record<AccentTone, string> = {
           <p class="m-0 text-[12.5px] font-medium leading-5 text-[#6C7086]">{{ metric.label }}</p>
           <span
             class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px]"
-            :class="toneClasses[metric.tone]"
+            :class="toneClasses[DASHBOARD_METRIC_META[metric.id].tone]"
             aria-hidden="true"
           >
-            <component :is="dashboardIconMap[metric.icon]" :size="16" :stroke-width="1.9" />
+            <component :is="dashboardIconMap[DASHBOARD_METRIC_META[metric.id].icon]" :size="16" :stroke-width="1.9" />
           </span>
         </div>
         <div class="mt-[5px]">
-          <p class="metric-value">{{ metric.value }}</p>
+          <p class="metric-value" :class="{ 'metric-value--unavailable': metric.value === null }" :aria-label="metric.value === null ? '暂不可用' : undefined">
+            {{ metric.value === null ? '—' : metric.value }}
+          </p>
           <p class="mt-[6px] text-[11.5px] leading-[1.3] text-[#686C83]">{{ metric.description }}</p>
         </div>
       </article>
@@ -60,6 +63,10 @@ const toneClasses: Record<AccentTone, string> = {
   line-height: 1;
   letter-spacing: -0.035em;
   font-variant-numeric: tabular-nums;
+}
+
+.metric-value--unavailable {
+  color: #9296ab;
 }
 
 @media (min-width: 640px) {

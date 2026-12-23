@@ -266,6 +266,7 @@ class ApiDocsAndHealthTests(ApiTestBase):
             "/api/review/overview": {"get"},
             "/api/review/prepare": {"post"},
             "/api/review/run": {"post"},
+            "/api/dashboard/overview": {"get"},
         }
         actual = {
             path: {method for method in operations if method != "parameters"}

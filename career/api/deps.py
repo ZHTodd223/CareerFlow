@@ -14,6 +14,7 @@ from career.api.trusted_inputs import TrustedMaterialContext, TrustedMaterialCon
 from career.feedback.service import ApplicationFeedbackService
 from career.jobs.exploration_service import JobExplorationService
 from career.application_workspace import ApplicationManagementService
+from career.dashboard.service import DashboardWorkspaceService
 from career.review.workspace_service import ReviewWorkspaceService
 from career.db.service import ApplicationService, MaterialRecordService
 from career.db.errors import ApplicationNotFoundError
@@ -101,6 +102,13 @@ def get_review_workspace(request: Request) -> ReviewWorkspaceService:
     service = getattr(request.app.state, "review_workspace", None)
     if service is None:
         raise RuntimeError("应用未装配求职复盘工作区服务")
+    return service
+
+
+def get_dashboard_workspace(request: Request) -> DashboardWorkspaceService:
+    service = getattr(request.app.state, "dashboard_workspace", None)
+    if service is None:
+        raise RuntimeError("应用未装配求职工作台聚合服务")
     return service
 
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import {
   ArrowRight,
   BriefcaseBusiness,
@@ -47,6 +48,7 @@ import type {
 } from "@/types/applications";
 
 const controller = useApplications();
+const route = useRoute();
 const view = ref<"list" | "journey">("list");
 const filters = reactive<ApplicationWorkspaceQuery>({
   keyword: "",
@@ -176,6 +178,24 @@ function closeDetail(): void {
   detailOpen.value = false;
   selectedApplicationId.value = null;
 }
+
+let handledApprovalLink = "";
+watch(
+  [() => route.query.approval_task_id, () => controller.workspace],
+  () => {
+    const raw = route.query.approval_task_id;
+    if (typeof raw !== "string" || !raw) {
+      handledApprovalLink = "";
+      return;
+    }
+    if (!controller.workspace || handledApprovalLink === raw) return;
+    const match = workspaceItems.value.find((item) => item.next_action?.reference_id === raw);
+    if (!match) return;
+    handledApprovalLink = raw;
+    openDetail(match.application.application_id);
+  },
+  { immediate: true },
+);
 
 function handleDetailChanged(): void {
   refreshCurrentView();
