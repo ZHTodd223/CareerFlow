@@ -26,6 +26,7 @@ class DashboardMetric(BaseModel):
     value: int | None = Field(default=None, ge=0)
     description: str = Field(default="", max_length=240)
     available: bool = True
+    incomplete: bool = False
 
 
 class DashboardPendingSource(BaseModel):
@@ -38,6 +39,7 @@ class DashboardPendingSource(BaseModel):
     available: bool = True
     message: str = Field(default="", max_length=800)
     count: int = Field(default=0, ge=0)
+    incomplete: bool = False
 
 
 class DashboardPendingItem(BaseModel):
@@ -57,6 +59,11 @@ class DashboardPendingItem(BaseModel):
     due_at: AwareDatetime | None = None
     reference_id: str = Field(default="", max_length=64)
     source: str = Field(default="", max_length=200)
+    audit_detail: str = Field(
+        default="",
+        max_length=800,
+        description="仅供服务端/审计消费者保留的原始提醒详情，不在首页默认渲染。",
+    )
 
 
 class DashboardPending(BaseModel):
@@ -66,6 +73,7 @@ class DashboardPending(BaseModel):
     message: str = Field(default="", max_length=800)
     items: list[DashboardPendingItem] = Field(default_factory=list)
     sources: list[DashboardPendingSource] = Field(default_factory=list)
+    incomplete: bool = False
 
 
 class DashboardProgressSegment(BaseModel):
@@ -85,6 +93,7 @@ class DashboardProgress(BaseModel):
     message: str = Field(default="", max_length=400)
     total: int | None = Field(default=None, ge=0)
     segments: list[DashboardProgressSegment] = Field(default_factory=list)
+    truncated: bool = False
 
 
 class DashboardScheduleItem(BaseModel):

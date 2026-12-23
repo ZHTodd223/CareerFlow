@@ -12,6 +12,7 @@ from __future__ import annotations
 import calendar
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+import logging
 from typing import Callable
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -41,6 +42,8 @@ from career.schedule.workspace_service import (
     ScheduleRequestError,
     ScheduleWorkspaceService,
 )
+
+log = logging.getLogger("careerflow")
 
 APPLICATION_SCAN_LIMIT = 500
 FAVORITE_SCAN_LIMIT = 500
@@ -86,12 +89,64 @@ def _utc_now() -> datetime:
 
 
 def _safe_message(value: object, limit: int = 800) -> str:
-    text = str(value).strip() or type(value).__name__
+    text = "" if value is None else str(value).strip()
+    if not text:
+        return ""
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _error_message(prefix: str, exc: Exception) -> str:
-    return _safe_message(f"{prefix}（{type(exc).__name__}）：{exc}")
+def _log_failure(context: str, exc: Exception) -> None:
+    """详细异常只写服务端日志；浏览器只收到安全的通用提示。"""
+    log.warning("Dashboard %s failed: %s", context, exc, exc_info=True)
+
+
+def _business_subject(company: str, position: str) -> str:
+    return " · ".join(part.strip() for part in (company, position) if part and part.strip())
+
+
+def _day_label(local_date: date, today: date) -> str:
+    delta = (local_date - today).days
+    if delta == 0:
+        return "今天"
+    if delta == 1:
+        return "明天"
+    if local_date.year == today.year:
+        return f"{local_date.month}月{local_date.day}日"
+    return f"{local_date.year}年{local_date.month}月{local_date.day}日"
+
+
+def _time_point_label(value: datetime, now: datetime, zone: ZoneInfo) -> str:
+    local_value = value.astimezone(zone)
+    local_now = now.astimezone(zone)
+    return f"{_day_label(local_value.date(), local_now.date())} {local_value.strftime('%H:%M')}"
+
+
+def _time_range_label(
+    start: datetime | None, end: datetime | None, now: datetime, zone: ZoneInfo
+) -> str:
+    if start is None:
+        return ""
+    local_start = start.astimezone(zone)
+    local_today = now.astimezone(zone).date()
+    if end is None:
+        return f"{_day_label(local_start.date(), local_today)} {local_start.strftime('%H:%M')}"
+    local_end = end.astimezone(zone)
+    if local_start.date() == local_end.date():
+        return (
+            f"{_day_label(local_start.date(), local_today)} "
+            f"{local_start.strftime('%H:%M')}–{local_end.strftime('%H:%M')}"
+        )
+    return (
+        f"{_day_label(local_start.date(), local_today)} {local_start.strftime('%H:%M')}–"
+        f"{_day_label(local_end.date(), local_today)} {local_end.strftime('%H:%M')}"
+    )
+
+
+def _applications_limit_note() -> str:
+    return (
+        f"投递记录超过 {APPLICATION_SCAN_LIMIT} 条：统计与进度仅基于最近更新的 "
+        f"{APPLICATION_SCAN_LIMIT} 条记录，未包含更早的记录，数量可能不完整。"
+    )
 
 
 def _target(path: str, **params: str) -> str:
@@ -109,6 +164,7 @@ class _ApplicationsRead:
     interviewing: int | None = None
     counts: dict[str, int] | None = None
     truncated: bool = False
+    by_id: dict[str, Application] | None = None
 
 
 @dataclass(frozen=True)
@@ -152,7 +208,7 @@ class DashboardWorkspaceService:
 
         applications = self._read_applications(warnings)
         favorites = self._read_favorites(warnings)
-        pending = self._read_pending(now, zone, warnings)
+        pending = self._read_pending(now, zone, warnings, applications.by_id or {})
         schedule = self._read_schedule(
             month_key, zone, range_start, range_end, warnings
         )
@@ -230,10 +286,7 @@ class DashboardWorkspaceService:
                 counts[application.status.value] += 1
             submitted = self._submitted_count(rows)
             if truncated:
-                warnings.append(
-                    f"投递记录超过 {APPLICATION_SCAN_LIMIT} 条：统计与进度仅基于最近更新的 "
-                    f"{APPLICATION_SCAN_LIMIT} 条记录，未包含更早的记录。"
-                )
+                warnings.append(_applications_limit_note())
             return _ApplicationsRead(
                 available=True,
                 total=len(rows),
@@ -242,11 +295,13 @@ class DashboardWorkspaceService:
                 interviewing=counts[ApplicationStatus.INTERVIEWING.value],
                 counts=counts,
                 truncated=truncated,
+                by_id={item.application_id: item for item in rows},
             )
         except Exception as exc:
+            _log_failure("applications read", exc)
             return _ApplicationsRead(
                 available=False,
-                message=_error_message("读取投递统计失败", exc),
+                message="投递数据暂不可用，请稍后重试。",
             )
 
     def _submitted_count(self, rows: list[Application]) -> int:
@@ -288,6 +343,7 @@ class DashboardWorkspaceService:
             value=data.submitted,
             description=f"仅统计已提交记录 · 本地待投递草稿 {data.draft} 条",
             available=True,
+            incomplete=data.truncated,
         )
 
     @staticmethod
@@ -306,6 +362,7 @@ class DashboardWorkspaceService:
             value=data.interviewing,
             description="当前投递状态 · 非面试日程数量",
             available=True,
+            incomplete=data.truncated,
         )
 
     @staticmethod
@@ -317,6 +374,8 @@ class DashboardWorkspaceService:
             )
         return DashboardProgress(
             available=True,
+            truncated=data.truncated,
+            message=_applications_limit_note() if data.truncated else "",
             total=data.total,
             segments=[
                 DashboardProgressSegment(
@@ -345,9 +404,10 @@ class DashboardWorkspaceService:
                 truncated=truncated,
             )
         except Exception as exc:
+            _log_failure("favorites read", exc)
             return _FavoritesRead(
                 available=False,
-                message=_error_message("读取收藏统计失败", exc),
+                message="收藏数据暂不可用，请稍后重试。",
             )
 
     @staticmethod
@@ -366,12 +426,17 @@ class DashboardWorkspaceService:
             value=data.count,
             description="已收藏的目标岗位",
             available=True,
+            incomplete=data.truncated,
         )
 
     # ---------- 待办 ----------
 
     def _read_pending(
-        self, now: datetime, zone: ZoneInfo, warnings: list[str]
+        self,
+        now: datetime,
+        zone: ZoneInfo,
+        warnings: list[str],
+        applications_by_id: dict[str, Application],
     ) -> DashboardPending:
         sources: list[DashboardPendingSource] = []
         items: list[DashboardPendingItem] = []
@@ -380,7 +445,8 @@ class DashboardWorkspaceService:
         try:
             summary = self._reminders.summarize(window_hours=REMINDER_WINDOW_HOURS)
         except Exception as exc:
-            message = _error_message("读取提醒汇总失败", exc)
+            _log_failure("reminders summary read", exc)
+            message = "待办提醒暂不可用，请稍后重试。"
             for kind in ReminderKind:
                 sources.append(
                     DashboardPendingSource(
@@ -401,10 +467,13 @@ class DashboardWorkspaceService:
                         available=group.available,
                         message=_safe_message(group.message, 600) if group.message else "",
                         count=group.count,
+                        incomplete=group.truncated,
                     )
                 )
                 for reminder in group.items:
-                    item = self._reminder_pending_item(reminder, zone)
+                    item = self._reminder_pending_item(
+                        reminder, zone, now, applications_by_id
+                    )
                     if item is None:
                         continue
                     business_key = self._business_key(item)
@@ -441,11 +510,21 @@ class DashboardWorkspaceService:
 
         unavailable = [source for source in sources if not source.available]
         available = not unavailable
+        incomplete = any(source.incomplete for source in sources)
         if unavailable:
             message = _safe_message(
                 "部分待办数据源暂不可用：" + "；".join(
                     f"{source.label}：{source.message or '读取失败'}" for source in unavailable
                 )
+            )
+        elif incomplete:
+            details = "；".join(
+                f"{source.label}：{source.message}"
+                for source in sources
+                if source.incomplete and source.message
+            )
+            message = _safe_message(
+                "待办数量可能不完整：" + (details or "部分来源达到读取上限。"), 800
             )
         elif items:
             message = "汇总当前业务状态中的只读待办，不执行审批、登记或回复。"
@@ -456,6 +535,7 @@ class DashboardWorkspaceService:
             message=message,
             items=items,
             sources=sources,
+            incomplete=incomplete,
         )
 
     @staticmethod
@@ -470,12 +550,23 @@ class DashboardWorkspaceService:
             warnings.append(_safe_message(f"{label}：{message}", 600))
 
     def _reminder_pending_item(
-        self, reminder: ReminderItem, zone: ZoneInfo
+        self,
+        reminder: ReminderItem,
+        zone: ZoneInfo,
+        now: datetime,
+        applications_by_id: dict[str, Application],
     ) -> DashboardPendingItem | None:
         kind = reminder.kind.value
         reference = reminder.reference_id.strip()
         if not reference:
             return None
+
+        business_name = reminder.business_name.strip()
+        task_label = reminder.task_label.strip()
+        action = reminder.action_hint.strip()
+        event_time_text = _time_range_label(
+            reminder.due_at, reminder.ends_at, now, zone
+        )
 
         if reminder.kind is ReminderKind.UPCOMING_INTERVIEW:
             target = _target("/schedule", item_id=reference)
@@ -486,18 +577,66 @@ class DashboardWorkspaceService:
                     date=reminder.due_at.astimezone(zone).date().isoformat(),
                 )
             presentation = ("即将开始", "brand", "interview", "teal")
+            label = task_label or "近期安排"
+            title = (
+                f"即将开始的{label}：{business_name}"
+                if business_name
+                else f"即将开始的{label}"
+            )
+            detail_parts = [event_time_text] if event_time_text else []
+            if reminder.location.strip():
+                detail_parts.append(reminder.location.strip())
+            detail_parts.append(action or "请提前准备并按时参加。")
+            detail = " · ".join(detail_parts)
         elif reminder.kind is ReminderKind.PENDING_APPROVAL:
             target = _target("/applications", approval_task_id=reference)
             presentation = ("待审批", "amber", "clipboard", "amber")
+            application = applications_by_id.get(reminder.application_id)
+            subject = (
+                _business_subject(application.job.company, application.job.title)
+                if application is not None
+                else ""
+            )
+            title = (
+                f"待审批的模拟投递：{subject}"
+                if subject
+                else "待审批的模拟投递"
+            )
+            detail = action or "请确认投递材料后完成审批。"
         elif reminder.kind is ReminderKind.PLANNING_CONFIRMATION:
             target = _target("/schedule", planning_task_id=reference)
             presentation = ("待确认", "amber", "pending", "amber")
+            title = (
+                f"待确认的日程规划：{business_name}"
+                if business_name
+                else "待确认的日程规划"
+            )
+            detail = self._time_action_detail(
+                event_time_text, action or "请查看候选时间并确认安排。"
+            )
         elif reminder.kind is ReminderKind.RECRUITER_REPLY:
             target = _target("/schedule", planning_task_id=reference)
             presentation = ("等待中", "brand", "mail", "indigo")
+            title = (
+                f"等待招聘方回复：{business_name}"
+                if business_name
+                else "等待招聘方回复"
+            )
+            detail = self._time_action_detail(
+                event_time_text, action or "招聘方尚未回复，暂无需操作。"
+            )
         elif reminder.kind is ReminderKind.PLANNING_MANUAL:
             target = _target("/schedule", planning_task_id=reference)
             presentation = ("需人工", "rose", "warning", "rose")
+            title = (
+                f"需要人工处理的日程规划：{business_name}"
+                if business_name
+                else "需要人工处理的日程规划"
+            )
+            detail = self._time_action_detail(
+                event_time_text,
+                action or "规划未能自动完成，请前往智能日程查看原因并处理。",
+            )
         else:
             return None
 
@@ -505,8 +644,8 @@ class DashboardWorkspaceService:
         return DashboardPendingItem(
             id=f"{kind}:{reference}",
             kind=kind,
-            title=_safe_message(reminder.title, 200),
-            detail=_safe_message(reminder.detail or "", 600),
+            title=_safe_message(title, 200),
+            detail=_safe_message(detail, 600),
             status_label=status_label,
             status_tone=status_tone,
             icon=icon,
@@ -515,7 +654,14 @@ class DashboardWorkspaceService:
             due_at=reminder.due_at,
             reference_id=reference,
             source=_safe_message(reminder.source or "", 200),
+            audit_detail=_safe_message(reminder.detail or "", 800),
         )
+
+    @staticmethod
+    def _time_action_detail(time_text: str, action: str) -> str:
+        if time_text:
+            return f"{time_text} · {action}"
+        return action
 
     def _read_mail_event_pending(
         self, now: datetime, zone: ZoneInfo, warnings: list[str]
@@ -530,13 +676,13 @@ class DashboardWorkspaceService:
                 )[:MAIL_EVENT_SCAN_LIMIT]
             states = self._schedule_workspace.mail_event_dispositions(events, now=now)
         except Exception as exc:
-            message = _error_message("读取招聘事件失败", exc)
+            _log_failure("mail events read", exc)
             return (
                 DashboardPendingSource(
                     kind="mail_event",
                     label=label,
                     available=False,
-                    message=message,
+                    message="招聘事件暂不可用，请稍后重试。",
                 ),
                 [],
             )
@@ -552,7 +698,7 @@ class DashboardWorkspaceService:
             event = by_event_id.get(state.event_id)
             if event is None:
                 continue
-            items.append(self._mail_pending_item(event, state, zone))
+            items.append(self._mail_pending_item(event, state, zone, now))
 
         notes: list[str] = [
             "仅纳入待核对或待规划的招聘事件；已完成、已过期、已关联规划或已登记日程的事件不重复计入。"
@@ -571,29 +717,32 @@ class DashboardWorkspaceService:
                 available=True,
                 message=_safe_message(" ".join(notes), 600),
                 count=len(items),
+                incomplete=truncated,
             ),
             items,
         )
 
     def _mail_pending_item(
-        self, event: JobMailEvent, state: MailEventDispositionView, zone: ZoneInfo
+        self,
+        event: JobMailEvent,
+        state: MailEventDispositionView,
+        zone: ZoneInfo,
+        now: datetime,
     ) -> DashboardPendingItem:
         type_label = MAIL_EVENT_TYPE_LABELS.get(event.event_type, "招聘事件")
-        who = " · ".join(part for part in (event.company, event.position) if part)
+        who = _business_subject(event.company, event.position)
         title = _safe_message(f"{type_label}：{who}" if who else type_label, 200)
-        detail_parts = [state.reason]
         moment = event.event_time or event.deadline
-        if event.event_time is not None:
-            detail_parts.append(
-                "活动时间：" + event.event_time.astimezone(zone).strftime("%Y-%m-%d %H:%M")
-            )
-        if event.deadline is not None:
-            detail_parts.append(
-                "截止时间：" + event.deadline.astimezone(zone).strftime("%Y-%m-%d %H:%M")
-            )
+        detail_parts: list[str] = []
+        if moment is not None:
+            detail_parts.append(_time_point_label(moment, now, zone))
         if event.location:
-            detail_parts.append("地点：" + event.location)
-        detail = _safe_message("；".join(part for part in detail_parts if part), 600)
+            detail_parts.append(event.location)
+        if state.category is MailEventCategory.READY_TO_PLAN:
+            detail_parts.append("请核对时间并创建日程规划。")
+        else:
+            detail_parts.append("请核对原文证据并确认招聘事件。")
+        detail = _safe_message(" · ".join(part for part in detail_parts if part), 600)
         return DashboardPendingItem(
             id=f"mail_event:{event.event_id}",
             kind="mail_event",
@@ -607,6 +756,10 @@ class DashboardWorkspaceService:
             due_at=moment,
             reference_id=event.event_id,
             source="招聘事件 / ScheduleWorkspaceService",
+            audit_detail=_safe_message(
+                "；".join(part for part in [state.category.value, state.reason, *event.warnings] if part),
+                800,
+            ),
         )
 
     @staticmethod
@@ -642,9 +795,16 @@ class DashboardWorkspaceService:
             label="待处理事项",
             value=len(pending.items),
             description=(
-                "提醒、审批、规划与招聘事件" if pending.items else "当前没有待处理事项"
+                "提醒、审批、规划与招聘事件"
+                if pending.items
+                else (
+                    "部分来源达到读取上限，数量可能不完整"
+                    if pending.incomplete
+                    else "当前没有待处理事项"
+                )
             ),
             available=True,
+            incomplete=pending.incomplete,
         )
 
     # ---------- 月历 ----------
@@ -668,23 +828,27 @@ class DashboardWorkspaceService:
                 TimeRange(start=range_start, end=range_end)
             )
         except Exception as exc:
+            _log_failure("month schedule read", exc)
             return DashboardSchedule(
                 available=False,
-                message=_safe_message(_error_message("读取月历日程失败", exc), 400),
+                message="日程数据暂不可用，请稍后重试。",
                 **base,
             )
 
         truncated = len(rows) > SCHEDULE_SCAN_LIMIT
         if truncated:
             rows = rows[:SCHEDULE_SCAN_LIMIT]
-            warnings.append(
+            note = (
                 f"月历窗口内日程超过 {SCHEDULE_SCAN_LIMIT} 条：仅返回前 "
-                f"{SCHEDULE_SCAN_LIMIT} 条，未包含全部日程。"
+                f"{SCHEDULE_SCAN_LIMIT} 条，标记与列表可能不完整。"
             )
+            warnings.append(note)
+        else:
+            note = ""
         items = [self._schedule_item(row) for row in rows]
         return DashboardSchedule(
             available=True,
-            message="",
+            message=note,
             items=items,
             truncated=truncated,
             **base,

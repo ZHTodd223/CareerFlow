@@ -56,6 +56,10 @@ defineExpose({ focusFirstAction })
       <TriangleAlert :size="15" :stroke-width="1.8" aria-hidden="true" />
       <span>{{ pending.message || '部分待办数据源暂不可用，以下仅展示已读取的条目。' }}</span>
     </div>
+    <div v-else-if="pending.incomplete" class="pending-alert pending-alert--info" role="status" data-pending-alert tabindex="-1">
+      <TriangleAlert :size="15" :stroke-width="1.8" aria-hidden="true" />
+      <span>{{ pending.message || '待办数量可能不完整，请前往对应页面查看全部。' }}</span>
+    </div>
 
     <ul v-if="pending.items.length" class="pending-list" aria-label="待办列表">
       <li v-for="(action, index) in pending.items" :key="action.id" class="pending-list__item">
@@ -154,6 +158,12 @@ defineExpose({ focusFirstAction })
 .pending-alert svg {
   margin-top: 1px;
   flex-shrink: 0;
+}
+
+.pending-alert--info {
+  border-color: #d7daf0;
+  background: #f5f6ff;
+  color: #565a8c;
 }
 
 .pending-list {

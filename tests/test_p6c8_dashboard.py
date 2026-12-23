@@ -252,8 +252,10 @@ class DashboardOverviewTests(unittest.TestCase):
         for metric in metrics.values():
             self.assertTrue(metric["available"], metric)
             self.assertEqual(metric["value"], 0, metric)
+            self.assertFalse(metric["incomplete"], metric)
         self.assertEqual(body["progress"]["available"], True)
         self.assertEqual(body["progress"]["total"], 0)
+        self.assertFalse(body["progress"]["truncated"])
         self.assertEqual(len(body["progress"]["segments"]), 6)
         self.assertTrue(all(segment["count"] == 0 for segment in body["progress"]["segments"]))
         self.assertEqual(body["schedule"]["available"], True)
@@ -261,6 +263,7 @@ class DashboardOverviewTests(unittest.TestCase):
         self.assertEqual(body["schedule"]["month"], "2026-12")
         self.assertEqual(body["pending"]["items"], [])
         self.assertEqual(body["pending"]["available"], True)
+        self.assertFalse(body["pending"]["incomplete"])
         self.assertEqual(body["warnings"], [])
         # 真实空库不会泄漏旧 Mock 示例的 12/3/8 等数字。
         self.assertEqual(metrics["applications"]["value"], 0)
@@ -612,6 +615,45 @@ class DashboardOverviewTests(unittest.TestCase):
         planning_query = parse_qs(urlparse(planning_item["target"]).query)
         self.assertEqual(planning_query.get("planning_task_id"), [planning.task_id])
 
+        # 首页默认展示面向用户的文案；真实 ID 留在 reference_id/深链，审计详情保留但不渲染。
+        self.assertEqual(
+            approval_item["title"],
+            "待审批的模拟投递：青禾合成科技有限公司 · 待审批岗位",
+        )
+        self.assertEqual(approval_item["detail"], "请确认投递材料后完成审批。")
+        self.assertIn(approval_view.task.application_id, approval_item["audit_detail"])
+        self.assertIn(approval_view.task.task_id, approval_item["target"])
+
+        self.assertEqual(planning_item["title"], "待确认的日程规划：合成规划面试")
+        self.assertIn("12月26日 14:00–15:00", planning_item["detail"])
+        self.assertIn("请确认最终登记安排。", planning_item["detail"])
+
+        upcoming_item = next(
+            item for item in items if item["reference_id"] == "upcoming-interview"
+        )
+        self.assertEqual(upcoming_item["title"], "即将开始的面试：合成近期待面试")
+        self.assertEqual(
+            upcoming_item["detail"], "今天 11:00–12:00 · 请提前准备并按时参加。"
+        )
+
+        mail_item = next(item for item in items if item["reference_id"] == "evt-mail")
+        self.assertEqual(mail_item["title"], "笔试通知：合成招聘公司 · 后端实习生")
+        self.assertIn("12月27日 14:00", mail_item["detail"])
+        self.assertIn("请核对原文证据并确认招聘事件。", mail_item["detail"])
+
+        visible_copy = "\n".join(
+            f"{item['title']} {item['detail']} {item['status_label']}" for item in items
+        )
+        for internal in (
+            "submit_application",
+            "registration_confirmation",
+            approval_view.task.task_id,
+            application["application_id"],
+            planning.task_id,
+            "中国标准时间",
+        ):
+            self.assertNotIn(internal, visible_copy)
+
         # 首页只读，不创建审批/规划任务，不改变状态。
         after = {
             "applications": len(self.h.services.applications.list_by_user(limit=100)),
@@ -661,7 +703,8 @@ class DashboardOverviewTests(unittest.TestCase):
 
         self.h.services.applications.list_by_user = failing_apps
         try:
-            body = self.h.overview()
+            with self.assertLogs("careerflow", level="WARNING") as logs:
+                body = self.h.overview()
         finally:
             self.h.services.applications.list_by_user = original_apps
         metrics = self.metrics(body)
@@ -670,7 +713,9 @@ class DashboardOverviewTests(unittest.TestCase):
         self.assertFalse(metrics["interviewing"]["available"])
         self.assertIsNone(metrics["interviewing"]["value"])
         self.assertFalse(body["progress"]["available"])
-        self.assertIn("synthetic applications read failure", body["progress"]["message"])
+        self.assertIn("投递数据暂不可用", body["progress"]["message"])
+        self.assertNotIn("synthetic applications read failure", str(body))
+        self.assertIn("synthetic applications read failure", "\n".join(logs.output))
         # 其他独立区域仍正常。
         self.assertTrue(metrics["favorites"]["available"])
         self.assertEqual(metrics["favorites"]["value"], 1)
@@ -684,19 +729,22 @@ class DashboardOverviewTests(unittest.TestCase):
 
         self.h.schedule_service.list_between = failing_schedule
         try:
-            body = self.h.overview()
+            with self.assertLogs("careerflow", level="WARNING") as logs:
+                body = self.h.overview()
         finally:
             self.h.schedule_service.list_between = original_schedule
         metrics = self.metrics(body)
         self.assertFalse(body["schedule"]["available"])
-        self.assertIn("synthetic schedule read failure", body["schedule"]["message"])
+        self.assertIn("日程数据暂不可用", body["schedule"]["message"])
+        self.assertNotIn("synthetic schedule read failure", str(body))
+        self.assertIn("synthetic schedule read failure", "\n".join(logs.output))
         self.assertFalse(body["pending"]["available"])
         self.assertIsNone(metrics["pending"]["value"])
         upcoming = next(
             source for source in body["pending"]["sources"] if source["kind"] == "upcoming_interview"
         )
         self.assertFalse(upcoming["available"])
-        self.assertIn("synthetic schedule read failure", upcoming["message"])
+        self.assertIn("暂时无法读取", upcoming["message"])
         self.assertTrue(metrics["favorites"]["available"])
         self.assertEqual(metrics["favorites"]["value"], 1)
         self.assertTrue(body["progress"]["available"])
@@ -709,7 +757,84 @@ class DashboardOverviewTests(unittest.TestCase):
         with patch("career.dashboard.service.FAVORITE_SCAN_LIMIT", 1):
             body = self.h.overview()
         self.assertEqual(self.metrics(body)["favorites"]["value"], 1)
+        self.assertTrue(self.metrics(body)["favorites"]["incomplete"])
         self.assertTrue(any("收藏岗位超过 1 个" in warning for warning in body["warnings"]), body["warnings"])
+
+    def test_scan_limits_mark_cards_schedule_and_mail_pending_incomplete(self) -> None:
+        self.h.services.applications.create(make_job("limit-job-a", title="上限岗位 A"))
+        self.h.services.applications.create(make_job("limit-job-b", title="上限岗位 B"))
+
+        with patch("career.dashboard.service.APPLICATION_SCAN_LIMIT", 1):
+            body = self.h.overview()
+        metrics = self.metrics(body)
+        self.assertTrue(metrics["applications"]["incomplete"])
+        self.assertTrue(metrics["interviewing"]["incomplete"])
+        self.assertTrue(body["progress"]["truncated"])
+        self.assertIn("可能不完整", body["progress"]["message"])
+        self.assertTrue(any("投递记录超过 1 条" in warning for warning in body["warnings"]))
+
+        self.h.add_schedule(
+            "limit-schedule-a", "上限日程 A", ScheduleKind.OTHER,
+            NOW + timedelta(days=4), NOW + timedelta(days=4, hours=1),
+        )
+        self.h.add_schedule(
+            "limit-schedule-b", "上限日程 B", ScheduleKind.PERSONAL,
+            NOW + timedelta(days=4, hours=2), NOW + timedelta(days=4, hours=3),
+        )
+        with patch("career.dashboard.service.SCHEDULE_SCAN_LIMIT", 1):
+            body = self.h.overview()
+        self.assertTrue(body["schedule"]["truncated"])
+        self.assertIn("可能不完整", body["schedule"]["message"])
+        self.assertIn("月历窗口内日程超过 1 条", " ".join(body["warnings"]))
+
+        # 两个待核对招聘事件，达到上限后只返回一个，但待办卡与列表都必须标记可能不完整。
+        events = [
+            make_event(
+                self.h.message, event_id="limit-mail-a", event_index=0,
+                event_type=MailEventType.WRITTEN_TEST,
+                event_time=NOW + timedelta(days=2),
+                status=MailEventStatus.NEEDS_REVIEW,
+            ),
+            make_event(
+                self.h.message, event_id="limit-mail-b", event_index=1,
+                event_type=MailEventType.WRITTEN_TEST,
+                event_time=NOW + timedelta(days=2, hours=1),
+                status=MailEventStatus.NEEDS_REVIEW,
+            ),
+        ]
+        self.h.mail_event_repository.save_extraction(self.h.message, events)
+        with patch("career.dashboard.service.MAIL_EVENT_SCAN_LIMIT", 1):
+            body = self.h.overview()
+        self.assertTrue(body["pending"]["available"])
+        self.assertTrue(body["pending"]["incomplete"])
+        self.assertTrue(self.metrics(body)["pending"]["incomplete"])
+        mail_source = next(
+            source for source in body["pending"]["sources"] if source["kind"] == "mail_event"
+        )
+        self.assertTrue(mail_source["incomplete"])
+        self.assertIn("可能不完整", body["pending"]["message"])
+        self.assertTrue(
+            any("招聘事件超过 1 条" in warning for warning in body["warnings"]),
+            body["warnings"],
+        )
+        self.assertEqual(
+            [item["reference_id"] for item in body["pending"]["items"] if item["kind"] == "mail_event"],
+            ["limit-mail-a"],
+        )
+
+    def test_reminder_scan_limit_marks_pending_card_incomplete(self) -> None:
+        self.h.create_approval()
+        with patch("career.reminders.service.APPROVAL_SCAN_LIMIT", 1):
+            body = self.h.overview()
+        self.assertTrue(body["pending"]["available"])
+        self.assertTrue(body["pending"]["incomplete"])
+        self.assertTrue(self.metrics(body)["pending"]["incomplete"])
+        source = next(
+            item for item in body["pending"]["sources"] if item["kind"] == "pending_approval"
+        )
+        self.assertTrue(source["incomplete"])
+        self.assertIn("可能不完整", body["pending"]["message"])
+        self.assertTrue(any("可能不完整" in warning for warning in body["warnings"]))
 
 
 if __name__ == "__main__":

@@ -215,6 +215,11 @@ function goToday() {
       <span v-if="selectedItems.length" class="calendar-caption__count">{{ selectedItems.length }} 项安排</span>
     </div>
 
+    <p v-if="schedule?.truncated && schedule.available" class="calendar-limit" role="status">
+      <CircleAlert :size="13" :stroke-width="1.8" aria-hidden="true" />
+      <span>{{ schedule.message || '本月日程超过读取上限，标记与列表可能不完整。' }}</span>
+    </p>
+
     <div v-if="loading && !schedule" class="calendar-loading" role="status">
       <LoaderCircle :size="16" class="animate-spin" aria-hidden="true" />
       <span>正在读取本月日程…</span>
@@ -441,6 +446,21 @@ function goToday() {
 .calendar-caption__count {
   color: #565acc;
   font-weight: 500;
+}
+
+.calendar-limit {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 6px 0 0;
+  color: #8a5a15;
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.calendar-limit svg {
+  margin-top: 1px;
+  flex-shrink: 0;
 }
 
 .calendar-events {

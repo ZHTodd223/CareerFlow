@@ -63,6 +63,10 @@ const ariaLabel = computed(() => {
             <span class="progress-legend__count">{{ segment.count }}</span>
           </li>
         </ul>
+        <p v-if="progress.truncated" class="progress-limit" role="status">
+          <CircleAlert :size="13" :stroke-width="1.8" aria-hidden="true" />
+          <span>{{ progress.message || '投递记录超过读取上限，统计可能不完整。' }}</span>
+        </p>
         <span class="sr-only">合计 {{ total }} 条投递记录</span>
       </template>
       <div v-else class="progress-empty" role="status">
@@ -135,6 +139,21 @@ const ariaLabel = computed(() => {
   color: #494d66;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.progress-limit {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 9px 0 0;
+  color: #8a5a15;
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.progress-limit svg {
+  margin-top: 1px;
+  flex-shrink: 0;
 }
 
 .progress-empty,

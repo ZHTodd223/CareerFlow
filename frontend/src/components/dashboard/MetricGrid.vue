@@ -20,7 +20,14 @@ const toneClasses: Record<AccentTone, string> = {
     <div class="metric-grid">
       <article v-for="metric in metrics" :key="metric.id" class="surface-card metric-card">
         <div class="flex items-start justify-between gap-3">
-          <p class="m-0 text-[12.5px] font-medium leading-5 text-[#6C7086]">{{ metric.label }}</p>
+          <div class="flex min-w-0 flex-wrap items-center gap-1.5">
+            <p class="m-0 text-[12.5px] font-medium leading-5 text-[#6C7086]">{{ metric.label }}</p>
+            <span
+              v-if="metric.incomplete"
+              class="metric-incomplete"
+              title="仅统计最近读取的范围，数量可能不完整；请查看页面提示"
+            >可能不完整</span>
+          </div>
           <span
             class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px]"
             :class="toneClasses[DASHBOARD_METRIC_META[metric.id].tone]"
@@ -67,6 +74,20 @@ const toneClasses: Record<AccentTone, string> = {
 
 .metric-value--unavailable {
   color: #9296ab;
+}
+
+.metric-incomplete {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border: 1px solid #f0d6a8;
+  border-radius: 999px;
+  background: #fff8ec;
+  color: #8a5a15;
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
 }
 
 @media (min-width: 640px) {

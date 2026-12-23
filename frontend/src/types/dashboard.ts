@@ -12,6 +12,7 @@ export interface DashboardMetric {
   value: number | null
   description: string
   available: boolean
+  incomplete: boolean
 }
 
 export type DashboardPendingKind =
@@ -35,6 +36,7 @@ export interface DashboardPendingItem {
   due_at: string | null
   reference_id: string
   source: string
+  audit_detail?: string
 }
 
 export interface DashboardPendingSource {
@@ -43,6 +45,7 @@ export interface DashboardPendingSource {
   available: boolean
   message: string
   count: number
+  incomplete: boolean
 }
 
 export interface DashboardPending {
@@ -50,6 +53,7 @@ export interface DashboardPending {
   message: string
   items: DashboardPendingItem[]
   sources: DashboardPendingSource[]
+  incomplete: boolean
 }
 
 export type ProgressStatus = 'draft' | 'submitted' | 'interviewing' | 'offered' | 'rejected' | 'cancelled'
@@ -65,6 +69,7 @@ export interface DashboardProgress {
   message: string
   total: number | null
   segments: DashboardProgressSegment[]
+  truncated: boolean
 }
 
 export interface DashboardScheduleItem {

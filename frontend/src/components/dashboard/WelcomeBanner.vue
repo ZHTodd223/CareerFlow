@@ -38,7 +38,7 @@ const greeting = computed(() => getGreeting(props.now))
         <p class="welcome-date">{{ dateLine }}</p>
         <h2 id="welcome-greeting" class="welcome-greeting">{{ greeting }}</h2>
         <p v-if="pendingCount !== null" class="welcome-summary">
-          今天有 <strong>{{ pendingCount }}</strong> 项求职事务需要你关注
+          当前有 <strong>{{ pendingCount }}</strong> 项求职事务需要你关注
         </p>
         <p v-else class="welcome-summary welcome-summary--unavailable">待办数量暂不可用，请稍后重新读取。</p>
         <div class="welcome-actions">

@@ -45,6 +45,14 @@ class ReminderItem(BaseModel):
         max_length=200,
         description="数据来源说明，例如“日程服务 / ScheduleService”",
     )
+    # 以下为可选的可信展示元数据：提醒服务已经从真实业务记录中读到，
+    # 供首页等只读页面组织用户文案；detail 仍保留原始审计信息。
+    task_label: str = Field(default="", max_length=40)
+    business_name: str = Field(default="", max_length=200)
+    action_hint: str = Field(default="", max_length=200)
+    application_id: str = Field(default="", max_length=64)
+    ends_at: AwareDatetime | None = None
+    location: str = Field(default="", max_length=200)
 
 
 class ReminderGroup(BaseModel):
@@ -54,6 +62,7 @@ class ReminderGroup(BaseModel):
 
     kind: ReminderKind
     available: bool = True
+    truncated: bool = False
     message: str = Field(default="", max_length=600)
     items: list[ReminderItem] = Field(default_factory=list)
 
