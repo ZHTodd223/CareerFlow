@@ -62,6 +62,39 @@ from career.workflows.errors import (
     WorkflowNotResumableError,
     WorkflowNotStartedError,
 )
+from career.workflows.planning_errors import PlanningWorkflowError
+from career.mail.schedule_service import MailMessageNotFoundError, MailNotConfiguredError
+from career.mail_recognition_service import MailRecognitionConsentRequired
+from career.mail.events import MailEventError, MailEventExtractionError, MailEventStorageError
+from career.mail.repository import MailStorageError
+from career.schedule.mail_models import MailScheduleConflictError
+from career.schedule.models import ScheduleConflictError, ScheduleValidationError
+from career.schedule.course_models import (
+    CourseConfirmationRequiredError,
+    CourseDraftExpiredError,
+    CourseDraftInvalidError,
+    CourseError,
+    CourseFileError,
+    CourseNotFoundError,
+    CourseReplacementRequiredError,
+    CourseRevisionConflictError,
+    CourseScreenshotConsentRequiredError,
+    CourseScreenshotUnavailableError,
+)
+from career.schedule.workspace_service import (
+    CourseManagedScheduleError,
+    ScheduleConcurrencyError,
+    ScheduleKindNotAllowedError,
+    ScheduleNotFoundError,
+    ScheduleRequestError,
+)
+from career.schedule.planning_workspace_service import (
+    PlanningConfirmationRequiredError,
+    PlanningEventNotFoundError,
+    PlanningEventTypeUnsupportedError,
+    PlanningTaskNotFoundError,
+    SchedulePlanningError,
+)
 
 
 class TrustedMaterialContextMissingError(Exception):
@@ -116,6 +149,37 @@ ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     WorkflowCheckpointAnomalyError: (409, "workflow_checkpoint_anomaly"),
     WorkflowActionNotSupported: (400, "workflow_action_not_supported"),
     WorkflowError: (409, "workflow_error"),
+    PlanningConfirmationRequiredError: (400, "planning_confirmation_required"),
+    PlanningEventNotFoundError: (404, "planning_event_not_found"),
+    PlanningEventTypeUnsupportedError: (400, "planning_event_unsupported"),
+    PlanningTaskNotFoundError: (404, "planning_task_not_found"),
+    SchedulePlanningError: (400, "schedule_planning_invalid"),
+    PlanningWorkflowError: (409, "planning_workflow_error"),
+    MailScheduleConflictError: (409, "mail_schedule_conflict"),
+    ScheduleNotFoundError: (404, "schedule_not_found"),
+    CourseManagedScheduleError: (409, "course_managed_schedule"),
+    ScheduleKindNotAllowedError: (400, "schedule_kind_not_allowed"),
+    ScheduleConcurrencyError: (409, "schedule_concurrency_conflict"),
+    ScheduleRequestError: (422, "schedule_request_invalid"),
+    ScheduleValidationError: (422, "schedule_validation_failed"),
+    ScheduleConflictError: (409, "schedule_conflict"),
+    MailNotConfiguredError: (409, "mail_not_configured"),
+    MailMessageNotFoundError: (404, "mail_message_not_found"),
+    MailRecognitionConsentRequired: (403, "mail_consent_required"),
+    MailStorageError: (503, "mail_storage_unavailable"),
+    MailEventStorageError: (503, "mail_event_storage_unavailable"),
+    MailEventExtractionError: (502, "mail_event_extraction_failed"),
+    MailEventError: (400, "mail_event_invalid"),
+    CourseNotFoundError: (404, "course_not_found"),
+    CourseRevisionConflictError: (409, "course_revision_conflict"),
+    CourseDraftExpiredError: (409, "course_draft_expired"),
+    CourseDraftInvalidError: (422, "course_draft_invalid"),
+    CourseConfirmationRequiredError: (400, "course_confirmation_required"),
+    CourseReplacementRequiredError: (409, "course_replacement_required"),
+    CourseFileError: (400, "course_file_invalid"),
+    CourseScreenshotUnavailableError: (422, "course_vision_unavailable"),
+    CourseScreenshotConsentRequiredError: (403, "course_vision_consent_required"),
+    CourseError: (400, "course_import_invalid"),
     # 服务层构造领域模型时的兜底：请求边界应已校验，未命中时不得泄漏为 500。
     ValidationError: (422, "model_validation_failed"),
 }

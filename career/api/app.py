@@ -7,7 +7,7 @@ from fastapi import FastAPI
 
 from career.api.deps import ApiServices, build_services
 from career.api.errors import register_exception_handlers
-from career.api.routers import applications, approvals, assistant, favorites, health, jobs_exploration, materials, resumes
+from career.api.routers import applications, approvals, assistant, favorites, health, jobs_exploration, materials, resumes, schedule as schedule_router
 from career.jobs.exploration_service import JobExplorationService
 from career.jobs.snapshot_update import read_snapshot_status
 from career.assistant.service import AssistantService
@@ -15,8 +15,12 @@ from career.assistant.store import AssistantStore
 from career.resume_service import ResumeService
 from career.resume_store import ResumeStore
 from career.resume_workspace import ResumeWorkspaceService
+from career.db.planning_repository import build_planning_store
+from career.mail.schedule_service import MailScheduleService
 from career.schedule import ScheduleService
-from career.schedule.repository import build_schedule_repository
+from career.schedule.course_service import build_course_schedule_service
+from career.schedule.planning_workspace_service import SchedulePlanningWorkspaceService
+from career.schedule.workspace_service import ScheduleWorkspaceService
 from career.api.trusted_inputs import ToolSessionMaterialContextProvider, TrustedMaterialContextProvider
 from config import settings
 
@@ -34,6 +38,7 @@ TAGS_METADATA = [
     {"name": "岗位探索", "description": "真实岗位搜索、可信岗位登记、规则批量匹配与手动导入"},
     {"name": "AI 助手", "description": "真实 Agent 会话、SSE、实时授权与可信上下文"},
     {"name": "人工审批", "description": "正式本地模拟投递审批任务、决定、恢复与回执"},
+    {"name": "智能日程", "description": "真实日程、课程表导入核验、只读招聘邮件与 LangGraph 规划工作流"},
 ]
 
 
@@ -48,13 +53,17 @@ def create_app(
     resume_workspace: ResumeWorkspaceService | None = None,
     resume_store_path: str | None = None,
     resume_service: ResumeService | None = None,
+    schedule_workspace: ScheduleWorkspaceService | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app):
         # 重启后按持久化确认记录恢复各会话可信简历；不会恢复授权。
         assistant_service.sync_confirmed_resume()
-        yield
-        await assistant_service.shutdown()
+        try:
+            yield
+        finally:
+            await assistant_service.shutdown()
+            workspace_service.mail.close()
 
     app = FastAPI(
         title="CareerFlow API",
@@ -76,6 +85,23 @@ def create_app(
     app.state.trusted_host_token = (
         host_token if host_token is not None else settings.careerflow_host_token.get_secret_value()
     ).strip()
+    if schedule_workspace is None:
+        course_service, schedule_repository = build_course_schedule_service(
+            storage_backend=storage_backend
+        )
+        schedule_service = ScheduleService(schedule_repository)
+        mail_service = MailScheduleService()
+        planning_service = SchedulePlanningWorkspaceService(
+            build_planning_store(storage_backend=storage_backend),
+            schedule_repository,
+            mail_service=mail_service,
+        )
+        workspace_service = ScheduleWorkspaceService(
+            schedule_service, course_service, mail_service, planning_service
+        )
+    else:
+        workspace_service = schedule_workspace
+    app.state.schedule_workspace = workspace_service
     assistant_was_injected = assistant_service is not None
     if assistant_service is None:
         shared_store = None
@@ -83,12 +109,11 @@ def create_app(
             shared_store = getattr(trusted_material_provider, "session_store", None)
             if shared_store is None:
                 shared_store = getattr(trusted_material_provider, "_session_store", None)
-        schedule_service = ScheduleService(build_schedule_repository(storage_backend=storage_backend))
         assistant_service = AssistantService(
             services=services,
             store=AssistantStore(assistant_store_path) if assistant_store_path is not None else None,
             session_store=shared_store,
-            schedule_service=schedule_service,
+            schedule_service=workspace_service.schedule,
             confirmed_resume_provider=resume_store.get_active_confirmed,
         )
     app.state.assistant_service = assistant_service
@@ -118,6 +143,7 @@ def create_app(
     app.include_router(assistant.router)
     app.include_router(approvals.router)
     app.include_router(jobs_exploration.router)
+    app.include_router(schedule_router.router)
     return app
 
 

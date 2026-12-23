@@ -1,0 +1,265 @@
+"""智能日程页面的真实 LangGraph 规划工作流门面。
+
+不重写工作流状态机：只负责从已识别招聘事件创建任务、按等待类型调用既有
+PlanningWorkflowService / SchedulePlanningWorkflow，并返回真实 PlanningRun。
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from career.db.planning_repository import PlanningStore
+from career.mail.events import JobMailEvent, MailEventStatus, MailEventType
+from career.planning.models import TargetSchedule
+from career.schedule.models import ScheduleKind, TimeRange
+from career.schedule.repository import ScheduleRepository
+from career.workflows.checkpoint import DEFAULT_CHECKPOINT_PATH, memory_checkpointer
+from career.workflows.planning_ids import planning_task_id_for_event
+from career.workflows.planning_service import PlanningWorkflowService
+from career.workflows.planning_state import (
+    ConfirmationDecision,
+    PlanningRun,
+    PlanningStage,
+    PlanningTask,
+    PlanningTaskLink,
+    RecruiterReply,
+    RecruiterReplyType,
+    WaitingType,
+)
+from career.workflows.schedule_planning import SchedulePlanningWorkflow
+
+
+class SchedulePlanningError(ValueError):
+    """页面级规划调用错误基类。"""
+
+
+class PlanningTaskNotFoundError(SchedulePlanningError):
+    """规划任务不存在。"""
+
+
+class PlanningEventNotFoundError(SchedulePlanningError):
+    """指定招聘事件不存在。"""
+
+
+class PlanningConfirmationRequiredError(SchedulePlanningError):
+    """创建、选择、确认或恢复都必须由用户明确操作。"""
+
+
+class PlanningEventTypeUnsupportedError(SchedulePlanningError):
+    """只有面试邀请或笔试通知可以进入日程规划。"""
+
+
+class PlanningTaskView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task_id: str
+    target: TargetSchedule
+    candidate_windows: list[TimeRange]
+    created_at: datetime
+    updated_at: datetime
+    link: PlanningTaskLink | None = None
+    run: PlanningRun | None = None
+    error: str = ""
+
+
+class SchedulePlanningWorkspaceService:
+    def __init__(
+        self,
+        store: PlanningStore,
+        schedules: ScheduleRepository,
+        *,
+        mail_service=None,
+        checkpoint_path=None,
+        workflow=None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self._store = store
+        self._schedules = schedules
+        self._mail = mail_service
+        if workflow is not None:
+            self._workflow = workflow
+        elif store.backend == "mysql":
+            self._workflow = PlanningWorkflowService(
+                store,
+                schedules,
+                checkpoint_path=checkpoint_path or DEFAULT_CHECKPOINT_PATH,
+                clock=clock,
+            )
+        else:
+            self._workflow = SchedulePlanningWorkflow(
+                store,
+                schedules,
+                checkpointer=memory_checkpointer(),
+                registrations=store,
+                clock=clock,
+            )
+
+    def _require_task(self, task_id: str):
+        task = self._store.get_task(task_id)
+        if task is None:
+            raise PlanningTaskNotFoundError("规划任务不存在。")
+        return task
+
+    def _view(self, task_id: str) -> PlanningTaskView:
+        task = self._require_task(task_id)
+        record = next((item for item in self._store.list_task_records(limit=500) if item.task.task_id == task_id), None)
+        created_at = record.created_at if record is not None else task.target.time_range.start
+        updated_at = record.updated_at if record is not None else created_at
+        error = ""
+        try:
+            run = self._workflow.inspect(task_id)
+        except Exception:
+            run = None
+            error = "工作流状态暂时无法读取，请稍后重试。"
+        return PlanningTaskView(
+            task_id=task.task_id,
+            target=task.target,
+            candidate_windows=task.candidate_windows,
+            created_at=created_at,
+            updated_at=updated_at,
+            link=self._store.get_task_link(task_id),
+            run=run,
+            error=error,
+        )
+
+    def list_tasks(self, *, limit: int = 100) -> list[PlanningTaskView]:
+        records = self._store.list_task_records(limit=max(1, min(limit, 500)))
+        views = [self._view(record.task.task_id) for record in records]
+        views.sort(key=lambda view: view.updated_at, reverse=True)
+        return views
+
+    def get_task(self, task_id: str) -> PlanningTaskView:
+        self._require_task(task_id)
+        return self._view(task_id)
+
+    def _event(self, event_id: str) -> JobMailEvent:
+        if self._mail is None:
+            raise PlanningEventNotFoundError("招聘事件来源不可用。")
+        event = self._mail.event(event_id)
+        if event is None:
+            raise PlanningEventNotFoundError("指定的招聘事件不存在，请重新同步邮件。")
+        return event
+
+    def create_from_event(
+        self,
+        *,
+        event_id: str,
+        title: str,
+        start: datetime,
+        end: datetime,
+        candidate_windows: list[TimeRange],
+        buffer_minutes: int = 0,
+        confirmed: bool = False,
+    ) -> PlanningTaskView:
+        if confirmed is not True:
+            raise PlanningConfirmationRequiredError("必须先由用户核对邮件证据与时间后，才能创建规划任务。")
+        event = self._event(event_id)
+        if event.event_type not in (MailEventType.INTERVIEW, MailEventType.WRITTEN_TEST):
+            raise PlanningEventTypeUnsupportedError("只有面试邀请或笔试通知可以进入日程规划。")
+        if not candidate_windows:
+            raise SchedulePlanningError("请至少提供一个候选时间窗口。")
+        kind = ScheduleKind.INTERVIEW if event.event_type is MailEventType.INTERVIEW else ScheduleKind.EXAM
+        task_id = planning_task_id_for_event(event)
+        existing = self._store.get_task(task_id)
+        if existing is None:
+            if self._store.get_direct_schedule_source(
+                event.mailbox.account_id, event.mailbox.mailbox, event.event_id
+            ) is not None:
+                raise SchedulePlanningError("该邮件事件已直接登记日程，不能同时进入规划。")
+            if self._store.get_registration(task_id) is not None:
+                raise SchedulePlanningError("该邮件事件已有规划登记记录，不能重复创建。")
+            task = PlanningTask(
+                task_id=task_id,
+                target=TargetSchedule(
+                    title=title.strip(),
+                    kind=kind,
+                    time_range=TimeRange(start=start, end=end),
+                ),
+                candidate_windows=list(candidate_windows),
+                buffer_minutes=buffer_minutes,
+            )
+            self._store.add_task(
+                task,
+                link=PlanningTaskLink(
+                    account_id=event.mailbox.account_id,
+                    mailbox=event.mailbox.mailbox,
+                    event_id=event.event_id,
+                    source_message_id=event.source_message_id,
+                    event_index=event.event_index,
+                    event_type=event.event_type.value,
+                ),
+            )
+        run = self._workflow.inspect(task_id)
+        if run.stage is PlanningStage.NOT_STARTED:
+            self._workflow.start(task_id)
+        return self._view(task_id)
+
+    def start_task(self, task_id: str, *, confirmed: bool) -> PlanningTaskView:
+        if confirmed is not True:
+            raise PlanningConfirmationRequiredError("必须由用户明确启动规划任务。")
+        self._require_task(task_id)
+        self._workflow.start(task_id)
+        return self._view(task_id)
+
+    def choose_candidate(self, task_id: str, *, plan_version: int, candidate_id: str, confirmed: bool) -> PlanningTaskView:
+        if confirmed is not True:
+            raise PlanningConfirmationRequiredError("必须由用户明确选择候选时段。")
+        self._require_task(task_id)
+        self._workflow.choose_candidate(task_id, plan_version=plan_version, candidate_id=candidate_id)
+        return self._view(task_id)
+
+    def decide_communication(self, task_id: str, *, plan_version: int, decision: str, acknowledged: bool) -> PlanningTaskView:
+        if acknowledged is not True:
+            raise PlanningConfirmationRequiredError("必须由用户明确确认是否记录模拟沟通。")
+        self._require_task(task_id)
+        choice = ConfirmationDecision(decision)
+        self._workflow.decide_communication(task_id, plan_version=plan_version, decision=choice)
+        return self._view(task_id)
+
+    def decide_registration(self, task_id: str, *, plan_version: int, decision: str, acknowledged: bool) -> PlanningTaskView:
+        if acknowledged is not True:
+            raise PlanningConfirmationRequiredError("必须由用户明确确认后才会登记日程。")
+        self._require_task(task_id)
+        choice = ConfirmationDecision(decision)
+        self._workflow.decide_registration(task_id, plan_version=plan_version, decision=choice)
+        return self._view(task_id)
+
+    def submit_reply(self, task_id: str, *, reply_type: str, proposed_time: TimeRange | None = None, confirmed: bool) -> PlanningTaskView:
+        if confirmed is not True:
+            raise PlanningConfirmationRequiredError("必须由用户明确记录模拟回复；系统不会发送邮件。")
+        self._require_task(task_id)
+        run = self._workflow.inspect(task_id)
+        if run.waiting_type is not WaitingType.RECRUITER_REPLY or run.simulated_communication is None:
+            raise SchedulePlanningError("当前任务不在等待招聘方回复，不能提交模拟回复。")
+        try:
+            kind = RecruiterReplyType(reply_type)
+        except ValueError as exc:
+            raise SchedulePlanningError("回复类型不合法。") from exc
+        reply = RecruiterReply(
+            task_id=task_id,
+            plan_version=run.plan_version,
+            communication_id=run.simulated_communication.communication_id,
+            reply_type=kind,
+            proposed_time=proposed_time,
+        )
+        self._workflow.submit_recruiter_reply(task_id, reply)
+        return self._view(task_id)
+
+    def resume_task(self, task_id: str, *, confirmed: bool) -> PlanningTaskView:
+        if confirmed is not True:
+            raise PlanningConfirmationRequiredError("必须由用户明确恢复执行中断的工作流。")
+        self._require_task(task_id)
+        self._workflow.resume_execution(task_id)
+        return self._view(task_id)
+
+
+__all__ = [
+    "PlanningConfirmationRequiredError",
+    "PlanningEventNotFoundError",
+    "PlanningEventTypeUnsupportedError",
+    "PlanningTaskNotFoundError",
+    "PlanningTaskView",
+    "SchedulePlanningError",
+    "SchedulePlanningWorkspaceService",
+]

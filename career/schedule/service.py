@@ -79,6 +79,10 @@ class ScheduleService:
         """按标识读取日程；不存在时返回 None。"""
         return self._repository.get(item_id)
 
+    def list_all(self) -> list[ScheduleItem]:
+        """返回全部日程的隔离副本，供页面统计与受控服务使用。"""
+        return [item.model_copy(deep=True) for item in self._repository.list_all()]
+
     def _normalized_snapshot(
         self, window: TimeRange
     ) -> tuple[_NormalizedRange, list[tuple[_NormalizedRange, ScheduleItem]]]:

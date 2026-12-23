@@ -1,0 +1,261 @@
+"""智能日程页面的邮件事务视图：只读同步、授权识别与证据展示。"""
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict
+
+from career.mail.cli import build_sync_service
+from career.mail.event_repository import MailEventRepository, SqliteMailEventRepository
+from career.mail.event_service import MailEventService
+from career.mail.events import JobMailEvent
+from career.mail.models import MailFetchStatus, MailboxKey, MailMessage, MailSyncResult
+from career.mail.repository import MailRepository, SqliteMailRepository
+from career.mail.settings import MailSettings
+from career.mail_recognition_service import MailEventRecognitionService, MailRecognitionConsentRequired
+
+
+class MailNotConfiguredError(ValueError):
+    """没有可用的只读邮箱配置，不能用演示数据代替真实同步。"""
+
+
+class MailMessageNotFoundError(LookupError):
+    """指定的已同步邮件不存在。"""
+
+
+class MailMessageView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message_id: str
+    subject: str
+    sender: str
+    received_at: datetime
+    has_attachments: bool
+    event_count: int = 0
+
+
+class MailStatusView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    configured: bool
+    status: str
+    account_id: str = ""
+    mailbox: str = ""
+    message_count: int = 0
+    last_sync_at: datetime | None = None
+    message: str = ""
+
+
+class MailWorkspaceView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: MailStatusView
+    messages: list[MailMessageView]
+    events: list[JobMailEvent]
+
+
+class MailScheduleService:
+    """封装现有 IMAP 同步、SQLite 邮件/事件仓储与识别授权服务。"""
+
+    def __init__(
+        self,
+        *,
+        settings: MailSettings | None = None,
+        sync_service=None,
+        mailbox: MailboxKey | None = None,
+        mail_repository: MailRepository | None = None,
+        event_repository: MailEventRepository | None = None,
+        recognition_service=None,
+        event_service: MailEventService | None = None,
+        model=None,
+    ) -> None:
+        self._settings = settings
+        self._sync_service = sync_service
+        self._mailbox = mailbox
+        self._mail_repository = mail_repository
+        self._event_repository = event_repository
+        self._recognition_service = recognition_service
+        self._event_service = event_service
+        self._model = model
+        self._last_result: MailSyncResult | None = None
+        self._last_error = ""
+        self._owns_repositories = False
+
+    def _ensure(self) -> None:
+        if self._settings is None:
+            self._settings = MailSettings()
+        if not self._settings.is_configured:
+            return
+        if self._mail_repository is None:
+            self._mail_repository = SqliteMailRepository(self._settings.database_path)
+            self._owns_repositories = True
+        if self._event_repository is None:
+            self._event_repository = SqliteMailEventRepository(self._settings.database_path)
+            self._owns_repositories = True
+        if self._mailbox is None:
+            account = self._settings.account_config
+            self._mailbox = MailboxKey(account_id=account.account_id, mailbox=self._settings.mail_mailbox)
+        if self._sync_service is None:
+            from career.mail.imap_provider import ImapMailProvider
+            from career.mail.sync import MailSyncService
+
+            account = self._settings.account_config
+            provider = ImapMailProvider(
+                account,
+                username=self._settings.mail_username,
+                password=self._settings.mail_password,
+                timeout=self._settings.mail_timeout_seconds,
+            )
+            self._sync_service = MailSyncService(
+                provider,
+                self._mail_repository,
+                rescan_max_messages=self._settings.mail_rescan_max_messages,
+            )
+        if self._recognition_service is None and self._event_service is None:
+            self._event_service = MailEventService(
+                model=self._model, event_repository=self._event_repository
+            )
+        if self._recognition_service is None:
+            self._recognition_service = MailEventRecognitionService(self._event_service)
+        if self._event_repository is None and self._event_service is not None:
+            self._event_repository = self._event_service._event_repository
+
+    def configure_sync(self, sync_service, mailbox: MailboxKey, mail_repository: MailRepository, event_repository: MailEventRepository) -> None:
+        """测试/嵌入装配：显式注入真实组件的替身，不改变业务实现。"""
+        self._sync_service = sync_service
+        self._mailbox = mailbox
+        self._mail_repository = mail_repository
+        self._event_repository = event_repository
+
+    @property
+    def mailbox(self) -> MailboxKey | None:
+        self._ensure()
+        return self._mailbox
+
+    def _configured(self) -> bool:
+        self._ensure()
+        if self._sync_service is not None and self._mailbox is not None:
+            return True
+        return bool(self._settings and self._settings.is_configured)
+
+    def status(self) -> MailStatusView:
+        self._ensure()
+        settings = self._settings
+        configured = self._configured()
+        if not configured:
+            return MailStatusView(
+                configured=False,
+                status="unconfigured",
+                message="尚未配置只读邮箱。请在本地环境变量或未提交的 .env 中配置 MAIL_* 后重试。",
+            )
+        assert self._mailbox is not None
+        messages = self._mail_repository.list_messages(self._mailbox) if self._mail_repository is not None else []
+        cursor = None
+        if self._mail_repository is not None:
+            try:
+                cursor = self._mail_repository.get_cursor(self._mailbox)
+            except AttributeError:
+                cursor = None
+        if self._last_result is not None:
+            status_value = {
+                MailFetchStatus.OK: "ok",
+                MailFetchStatus.EMPTY: "ok",
+            }.get(self._last_result.status, "failed")
+            message = self._last_result.message or "最近一次只读同步已完成。"
+        elif self._last_error:
+            status_value = "failed"
+            message = self._last_error
+        else:
+            status_value = "ready"
+            message = "邮箱已配置，可手动同步新邮件。"
+        return MailStatusView(
+            configured=True,
+            status=status_value,
+            account_id=self._mailbox.account_id,
+            mailbox=self._mailbox.mailbox,
+            message_count=len(messages),
+            last_sync_at=cursor.updated_at if cursor is not None else None,
+            message=message,
+        )
+
+    def list_messages(self) -> list[MailMessage]:
+        self._ensure()
+        if not self._configured():
+            return []
+        assert self._mailbox is not None and self._mail_repository is not None
+        return self._mail_repository.list_messages(self._mailbox)
+
+    def list_events(self) -> list[JobMailEvent]:
+        self._ensure()
+        if self._event_repository is None:
+            return []
+        return self._event_repository.list_events()
+
+    def event(self, event_id: str) -> JobMailEvent | None:
+        self._ensure()
+        if self._event_repository is None:
+            return None
+        for event in self._event_repository.list_events():
+            if event.event_id == event_id:
+                return event
+        return None
+
+    def workspace(self) -> MailWorkspaceView:
+        messages = self.list_messages()
+        events = self.list_events()
+        counts: dict[tuple[str, str, str], int] = {}
+        for event in events:
+            key = (event.mailbox.account_id, event.mailbox.mailbox, event.source_message_id)
+            counts[key] = counts.get(key, 0) + 1
+        views = [
+            MailMessageView(
+                message_id=message.message_id,
+                subject=message.subject,
+                sender=message.sender,
+                received_at=message.received_at,
+                has_attachments=message.has_attachments,
+                event_count=counts.get((message.mailbox.account_id, message.mailbox.mailbox, message.message_id), 0),
+            )
+            for message in messages
+        ]
+        views.sort(key=lambda item: item.received_at, reverse=True)
+        return MailWorkspaceView(status=self.status(), messages=views, events=events)
+
+    def sync(self) -> MailSyncResult:
+        self._ensure()
+        if not self._configured():
+            raise MailNotConfiguredError("尚未配置只读邮箱，无法同步。")
+        assert self._sync_service is not None and self._mailbox is not None
+        result = self._sync_service.sync_once(self._mailbox)
+        self._last_result = result
+        self._last_error = ""
+        return result
+
+    def extract_events(self, message_id: str, *, consented: bool) -> list[JobMailEvent]:
+        if consented is not True:
+            raise MailRecognitionConsentRequired("未获得用户明确授权，未将邮件正文发送给模型。")
+        self._ensure()
+        if not self._configured():
+            raise MailNotConfiguredError("尚未配置只读邮箱，无法识别邮件。")
+        message = next((item for item in self.list_messages() if item.message_id == message_id), None)
+        if message is None:
+            raise MailMessageNotFoundError("未找到已同步的邮件，请先同步邮箱。")
+        if self._recognition_service is None:
+            raise MailNotConfiguredError("邮件事件识别服务尚未配置。")
+        return self._recognition_service.extract(message, consented=consented)
+
+    def close(self) -> None:
+        for repository in (self._mail_repository, self._event_repository):
+            close = getattr(repository, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+
+
+__all__ = [
+    "MailMessageNotFoundError",
+    "MailMessageView",
+    "MailNotConfiguredError",
+    "MailScheduleService",
+    "MailStatusView",
+    "MailWorkspaceView",
+]
