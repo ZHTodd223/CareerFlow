@@ -207,6 +207,7 @@ class ApiDocsAndHealthTests(ApiTestBase):
             "/api/applications/{application_id}/status": {"patch"},
             "/api/applications/{application_id}/detail": {"get"},
             "/api/applications/{application_id}/assistant-handoff": {"post"},
+            "/api/applications/{application_id}/feedback": {"post"},
             "/api/favorites": {"get", "post"},
             "/api/favorites/{identity}": {"delete"},
             "/api/assistant/sessions": {"get", "post"},
@@ -262,6 +263,9 @@ class ApiDocsAndHealthTests(ApiTestBase):
             "/api/schedule/planning/tasks/{task_id}/reply": {"post"},
             "/api/schedule/planning/tasks/{task_id}/resume": {"post"},
             "/api/schedule/assistant-handoff": {"post"},
+            "/api/review/overview": {"get"},
+            "/api/review/prepare": {"post"},
+            "/api/review/run": {"post"},
         }
         actual = {
             path: {method for method in operations if method != "parameters"}

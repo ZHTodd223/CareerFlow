@@ -74,6 +74,10 @@ INSUFFICIENT_MESSAGE = (
 # 至少要有这么多个"可引用依据"，才认为数据足够复盘。
 MIN_EVIDENCE_ITEMS = 1
 
+# 真实模型的多投递复盘输出较大，实测接近 30 秒默认超时；复盘单独给更充足的等待时间。
+# 不重试（仍保持“模型只调用一次”的语义），避免超时后重复消耗 token。
+REVIEW_MODEL_TIMEOUT_SECONDS = 120
+
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -211,6 +215,11 @@ def _count_evidence(input_data: ReviewInput) -> int:
     return total
 
 
+def count_evidence(input_data: ReviewInput) -> int:
+    """P6-C7 复用的公开计数入口：可分析依据条数。"""
+    return _count_evidence(input_data)
+
+
 class JobSearchReviewService:
     """求职复盘业务服务。只读、单次模型调用、授权前置。"""
 
@@ -227,12 +236,12 @@ class JobSearchReviewService:
         self.model = model
         self._clock = clock or _utc_now
 
-    def _load_input(
+    def load_input(
         self,
         application_ids: list[str],
         *,
         resume: ConfirmedResume | None,
-        user_id: str,
+        user_id: str = "local",
     ) -> ReviewInput:
         """从仓储读取可信输入。页面不能自己拼这份数据。"""
         if not isinstance(application_ids, (list, tuple)) or not application_ids:
@@ -284,9 +293,25 @@ class JobSearchReviewService:
         ``consented`` 必须是严格 True：None、1、"yes" 都算未授权，且未授权时
         **不创建模型客户端、不发送任何数据**。
         """
-        input_data = self._load_input(
+        input_data = self.load_input(
             application_ids, resume=resume, user_id=user_id
         )
+        return self.review_input(input_data, consented=consented)
+
+    def review_input(
+        self,
+        input_data: ReviewInput,
+        *,
+        consented: bool = False,
+    ) -> JobSearchReview:
+        """对已经由服务端装载的输入做一次复盘（不重新读取仓储）。
+
+        P6-C7 HTTP 接口先用 ``load_input`` 装载可信输入并计算授权摘要，
+        确认请求中的摘要与当前数据一致后，再把这个完全相同的输入交给本方法，
+        避免“校验后到模型调用前”又换了一份未授权数据。授权仍严格先于模型客户端。
+        """
+        if not isinstance(input_data, ReviewInput):
+            raise TypeError("input_data 必须是 ReviewInput")
         statistics = build_statistics(
             input_data.applications, input_data.status_history, input_data.feedbacks
         )
@@ -297,7 +322,9 @@ class JobSearchReviewService:
             "statistics": statistics,
             # 没有已确认简历时保持 None：不能用"当前时间"冒充一个简历版本。
             "resume_confirmed_at": (
-                resume.confirmed_at if resume is not None else None
+                input_data.resume.confirmed_at
+                if input_data.resume is not None
+                else None
             ),
             "resume_version_notes": list(input_data.resume_version_notes),
         }
@@ -329,7 +356,13 @@ class JobSearchReviewService:
             )
 
         try:
-            model = self.model if self.model is not None else get_chat_model()
+            model = (
+                self.model
+                if self.model is not None
+                else get_chat_model(
+                    timeout=REVIEW_MODEL_TIMEOUT_SECONDS, max_retries=0
+                )
+            )
             structured = model.with_structured_output(ReviewAnalysis)
             raw = structured.invoke(messages)
         except Exception as exc:
@@ -428,4 +461,6 @@ def _resume_version_note(
 __all__ = [
     "JobSearchReviewService",
     "MAX_FEEDBACK_CONTENT_CHARS",
+    "REVIEW_MODEL_TIMEOUT_SECONDS",
+    "count_evidence",
 ]

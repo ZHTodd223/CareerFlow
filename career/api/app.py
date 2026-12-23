@@ -8,7 +8,7 @@ from fastapi import FastAPI
 
 from career.api.deps import ApiServices, build_services
 from career.api.errors import register_exception_handlers
-from career.api.routers import applications, approvals, assistant, favorites, health, jobs_exploration, materials, resumes, schedule as schedule_router
+from career.api.routers import applications, approvals, assistant, favorites, health, jobs_exploration, materials, resumes, review as review_router, schedule as schedule_router
 from career.application_workspace import ApplicationManagementService
 from career.jobs.exploration_service import JobExplorationService
 from career.jobs.snapshot_update import read_snapshot_status
@@ -17,6 +17,8 @@ from career.assistant.store import AssistantStore
 from career.resume_service import ResumeService
 from career.resume_store import ResumeStore
 from career.resume_workspace import ResumeWorkspaceService
+from career.review.service import JobSearchReviewService
+from career.review.workspace_service import ReviewWorkspaceService
 from career.db.planning_repository import build_planning_store
 from career.mail.event_repository import MailEventRepository, SqliteMailEventRepository
 from career.mail.schedule_service import MailScheduleService
@@ -44,6 +46,7 @@ TAGS_METADATA = [
     {"name": "AI 助手", "description": "真实 Agent 会话、SSE、实时授权与可信上下文"},
     {"name": "人工审批", "description": "正式本地模拟投递审批任务、决定、恢复与回执"},
     {"name": "智能日程", "description": "真实日程、课程表导入核验、只读招聘邮件与 LangGraph 规划工作流"},
+    {"name": "求职复盘", "description": "真实投递统计、反馈记录、授权复盘与证据核对"},
 ]
 
 
@@ -61,6 +64,7 @@ def create_app(
     application_management_service: ApplicationManagementService | None = None,
     mail_event_repository: MailEventRepository | None = None,
     schedule_workspace: ScheduleWorkspaceService | None = None,
+    review_workspace: ReviewWorkspaceService | None = None,
 ) -> FastAPI:
     owned_mail_events: SqliteMailEventRepository | None = None
     if mail_event_repository is None:
@@ -100,6 +104,17 @@ def create_app(
         resume_store = resume_workspace.store
     app.state.resume_workspace = resume_workspace
     app.state.resume_store = resume_store
+    if review_workspace is None and services.feedbacks is not None:
+        review_workspace = ReviewWorkspaceService(
+            applications=services.applications._repository,
+            feedbacks=services.feedbacks,
+            resume_provider=resume_workspace,
+            reviewer=JobSearchReviewService(
+                services.applications._repository,
+                services.feedbacks._repository,
+            ),
+        )
+    app.state.review_workspace = review_workspace
     # 可信上下文接口只接受带宿主令牌的本地宿主进程；未配置令牌时一律拒绝。
     app.state.trusted_host_token = (
         host_token if host_token is not None else settings.careerflow_host_token.get_secret_value()
@@ -183,6 +198,7 @@ def create_app(
     app.include_router(approvals.router)
     app.include_router(jobs_exploration.router)
     app.include_router(schedule_router.router)
+    app.include_router(review_router.router)
     return app
 
 

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Path, Query
 from career.api.deps import (
     get_application_management_service,
     get_application_service,
+    get_feedback_service,
 )
 from career.api.errors import ERROR_RESPONSES
 from career.api.schemas import (
@@ -14,11 +15,13 @@ from career.api.schemas import (
     ApplicationAssistantHandoffResponse,
     ApplicationCreateRequest,
     ApplicationDetailResponse,
+    ApplicationFeedbackResponse,
     ApplicationResponse,
     ApplicationStatusUpdateRequest,
     ApplicationTrustedCreateRequest,
     ApplicationWorkspaceResponse,
 )
+from career.api.review_schemas import FeedbackCreateRequest
 from career.application_workspace import ApplicationManagementService
 from career.db.errors import ApplicationNotFoundError
 from career.db.models import ApplicationStatus
@@ -110,6 +113,26 @@ def get_application_detail(
     service: ApplicationManagementService = Depends(get_application_management_service),
 ) -> ApplicationDetailResponse:
     return service.detail(application_id)
+
+
+@router.post(
+    "/{application_id}/feedback",
+    response_model=ApplicationFeedbackResponse,
+    status_code=201,
+    summary="新增一条投递反馈（不改变投递状态与状态历史）",
+)
+def add_application_feedback(
+    application_id: ApplicationId,
+    payload: FeedbackCreateRequest,
+    service=Depends(get_feedback_service),
+) -> ApplicationFeedbackResponse:
+    return service.record(
+        application_id,
+        content=payload.content,
+        source=payload.source,
+        related_status=payload.related_status,
+        occurred_at=payload.occurred_at,
+    )
 
 
 @router.post(

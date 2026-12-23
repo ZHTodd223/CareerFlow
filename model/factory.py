@@ -29,7 +29,7 @@ def _normalize_no_proxy():
         os.environ[name] = ",".join(hosts)
 
 
-def get_chat_model():
+def get_chat_model(*, timeout: float = 30, max_retries: int = 1):
     """校验聊天配置，返回供 Agent 和 RAG 共用的 ChatOpenAI 对象。
 
     SecretStr 在常规展示时隐藏密钥，这里取原值交给客户端。
@@ -49,8 +49,8 @@ def get_chat_model():
         api_key=api_key,
         base_url=settings.chat_base_url,
         temperature=settings.chat_temperature,
-        timeout=30,
-        max_retries=1,
+        timeout=timeout,
+        max_retries=max_retries,
     )
 
 
