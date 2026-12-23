@@ -28,6 +28,16 @@ export interface Job {
   apply_url: string | null;
 }
 
+/** 服务端投递记录与收藏只保存的岗位白名单快照。 */
+export interface JobSnapshot {
+  source: string;
+  source_job_id: string;
+  title: string;
+  company: string;
+  cities: string[];
+  source_url: string | null;
+}
+
 export interface JobItem {
   job: Job;
   snapshot_hash: string;

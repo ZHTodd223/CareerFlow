@@ -5,7 +5,26 @@ from typing import Annotated
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
-from career.db.models import ApplicationSource, ApplicationStatus, JobSnapshot
+from career.application_contracts import (
+    ApplicationActionResponse,
+    ApplicationAssistantHandoffRequest,
+    ApplicationAssistantHandoffResponse,
+    ApplicationDetailResponse,
+    ApplicationFeedbackResponse,
+    ApplicationListItemResponse,
+    ApplicationRecruitmentEventResponse,
+    ApplicationResponse,
+    ApplicationStatusEventResponse,
+    ApplicationSummaryResponse,
+    ApplicationTrustedCreateRequest,
+    ApplicationTrustedJobReferenceResponse,
+    ApplicationWorkspaceResponse,
+    ConfirmedMaterialResponse,
+    MaterialDraftResponse,
+    MaterialFactResponse,
+    MaterialResponse,
+)
+from career.db.models import ApplicationStatus, JobSnapshot
 from career.jobs.models import Job
 from career.materials.models import MaterialType
 
@@ -62,21 +81,6 @@ class FavoriteCreateRequest(BaseModel):
     job: BoundedJob
 
 
-class ApplicationResponse(BaseModel):
-    """投递记录 HTTP 输出；不暴露 user_id，也不接受客户端构造。"""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    application_id: str
-    job: JobSnapshot
-    status: ApplicationStatus
-    source: ApplicationSource
-    resume_confirmed_at: AwareDatetime | None
-    note: str
-    created_at: AwareDatetime
-    updated_at: AwareDatetime
-
-
 class JobFavoriteResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -87,54 +91,6 @@ class JobFavoriteResponse(BaseModel):
 class FavoriteRemovedResponse(BaseModel):
     job_identity: str
     removed: bool
-
-
-class MaterialFactResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    statement: str
-    resume_field: str
-    evidence: str
-    user_supplied: bool
-    is_placeholder: bool
-
-
-class MaterialDraftResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    material_type: MaterialType
-    content: str
-    facts: list[MaterialFactResponse]
-    unsupported_claims: list[MaterialFactResponse]
-    resume_confirmed_at: AwareDatetime
-    revision: int
-
-
-class ConfirmedMaterialResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    material_type: MaterialType
-    content: str
-    facts: list[MaterialFactResponse]
-    confirmed_at: AwareDatetime
-    resume_confirmed_at: AwareDatetime
-    job_identity: str
-
-
-class MaterialResponse(BaseModel):
-    """A3 材料输出：保留全部 unsupported_claims，不输出 A1 服务端内部字段。"""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    material_id: str
-    application_id: str
-    material_type: MaterialType
-    job_identity: str
-    draft: MaterialDraftResponse | None
-    confirmed: ConfirmedMaterialResponse | None
-    revision: int
-    created_at: AwareDatetime
-    updated_at: AwareDatetime
 
 
 class HealthResponse(BaseModel):
@@ -148,3 +104,32 @@ class ErrorDetail(BaseModel):
 
 class ErrorResponse(BaseModel):
     detail: ErrorDetail
+
+
+__all__ = [
+    "ApplicationActionResponse",
+    "ApplicationAssistantHandoffRequest",
+    "ApplicationAssistantHandoffResponse",
+    "ApplicationCreateRequest",
+    "ApplicationDetailResponse",
+    "ApplicationFeedbackResponse",
+    "ApplicationListItemResponse",
+    "ApplicationRecruitmentEventResponse",
+    "ApplicationResponse",
+    "ApplicationStatusEventResponse",
+    "ApplicationStatusUpdateRequest",
+    "ApplicationSummaryResponse",
+    "ApplicationTrustedCreateRequest",
+    "ApplicationTrustedJobReferenceResponse",
+    "ApplicationWorkspaceResponse",
+    "ConfirmedMaterialResponse",
+    "FavoriteCreateRequest",
+    "FavoriteRemovedResponse",
+    "HealthResponse",
+    "JobFavoriteResponse",
+    "MaterialConfirmRequest",
+    "MaterialDraftResponse",
+    "MaterialFactResponse",
+    "MaterialGenerateRequest",
+    "MaterialResponse",
+]

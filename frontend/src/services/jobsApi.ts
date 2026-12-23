@@ -91,6 +91,9 @@ export const jobsApi = {
   async listFavorites(): Promise<JobItem[]> {
     return requestJson<JobItem[]>("/api/jobs/favorites?limit=100");
   },
+  async listTrustedJobs(): Promise<JobItem[]> {
+    return requestJson<JobItem[]>("/api/jobs/trusted?limit=100");
+  },
   async addFavorite(item: JobItem): Promise<void> {
     if (!item.trusted || !item.snapshot_hash) {
       throw new JobsApiError(409, "job_trust_required", "历史收藏缺少可信来源记录，请重新搜索或人工核验导入后再收藏/匹配。");

@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowRight, X } from "lucide-vue-next";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import type { JobExplorationController, ManualDraftPayload, ManualImportRecord } from "@/types/jobs";
+import type { JobExplorationController, JobItem, ManualDraftPayload, ManualImportRecord } from "@/types/jobs";
 
 const props = defineProps<{
   open: boolean;
@@ -13,7 +13,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   close: [];
-  imported: [];
+  imported: [item: JobItem];
 }>();
 
 const step = ref<1 | 2>(1);
@@ -134,7 +134,7 @@ async function confirm() {
   });
   busy.value = false;
   applyRecord(next);
-  if (next?.confirmed_item) emit("imported");
+  if (next?.confirmed_item) emit("imported", next.confirmed_item);
 }
 
 const canConfirm = computed(() => Boolean(
@@ -159,6 +159,12 @@ function close() {
       </div>
 
       <div class="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+        <p v-if="controller.error" class="rounded-[8px] border border-[#F3C7C7] bg-[#FFF1F1] px-3 py-2 text-[12px] text-[#C53B3B]" role="alert">
+          {{ controller.error }}
+        </p>
+        <p v-if="controller.notice" class="rounded-[8px] border border-[#BDE8D4] bg-[#EDFBF4] px-3 py-2 text-[12px] text-[#16855A]">
+          {{ controller.notice }}
+        </p>
         <template v-if="step === 1">
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <label class="text-[12px] text-[#5B6078]">岗位名称<Input v-model="title" placeholder="选填，例如：Java 后端实习生" class="!mt-1 !h-9 !text-[12px]" /></label>
