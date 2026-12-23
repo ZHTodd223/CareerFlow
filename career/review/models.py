@@ -42,6 +42,10 @@ class ReviewInputChangedError(ReviewError):
     """授权对应的数据摘要与当前可信数据不一致（记录或简历版本发生变化）。"""
 
 
+class ReviewRunInProgressError(ReviewError):
+    """已有一轮复盘正在调用模型；本次请求不并发调用模型。"""
+
+
 class ReviewStatus(StrEnum):
     """一次复盘的四种互斥结果。"""
 
@@ -224,6 +228,7 @@ __all__ = [
     "ReviewHypothesis",
     "ReviewInputChangedError",
     "ReviewInputError",
+    "ReviewRunInProgressError",
     "ReviewStatistics",
     "ReviewStatus",
     "ResumeAdvice",

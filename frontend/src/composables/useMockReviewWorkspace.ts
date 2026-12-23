@@ -93,9 +93,9 @@ export function useMockReviewWorkspace(): ReviewController {
     errorCode.value = ''
     notice.value = ''
     reviewResult.value = null
-    await wait(520)
-    if (seq !== runSeq) return null
     try {
+      await wait(520)
+      if (seq !== runSeq) return null
       const result = store.run([...applicationIds], consentDigest)
       if (seq !== runSeq) return null
       reviewResult.value = result
@@ -108,7 +108,7 @@ export function useMockReviewWorkspace(): ReviewController {
         err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code ?? '') : ''
       return null
     } finally {
-      if (seq === runSeq) generating.value = false
+      generating.value = false
     }
   }
 
@@ -133,7 +133,6 @@ export function useMockReviewWorkspace(): ReviewController {
 
   function clearReviewResult(): void {
     runSeq += 1
-    generating.value = false
     reviewResult.value = null
   }
 

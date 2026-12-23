@@ -86,9 +86,17 @@ class ReviewOverview(BaseModel):
     range_start: AwareDatetime | None = None
     range_end: AwareDatetime
     generated_at: AwareDatetime
-    statistics: ReviewOverviewStatistics
-    applications: list[ReviewApplicationOption] = Field(default_factory=list)
-    feedbacks: list[ReviewFeedbackItem] = Field(default_factory=list)
+    statistics: ReviewOverviewStatistics = Field(
+        description="仅统计 range 内创建的投递；状态为其当前状态"
+    )
+    applications: list[ReviewApplicationOption] = Field(
+        default_factory=list,
+        description="全部投递（可选复盘范围，不受统计时间范围影响）",
+    )
+    feedbacks: list[ReviewFeedbackItem] = Field(
+        default_factory=list,
+        description="全部投递的反馈记录（不受统计时间范围影响）",
+    )
     active_resume: ReviewResumeSummary | None = None
     total_application_count: int = Field(ge=0)
     warnings: list[str] = Field(default_factory=list)

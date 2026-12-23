@@ -163,6 +163,42 @@ class P6C7ReviewMysqlTests(TestCase):
 
     def test_overview_feedback_and_authorized_review_on_mysql(self):
         fb_a, fb_b = self.seed()
+        feedback_batch = self.feedback_service.list_by_applications(
+            ["mysql-app-a", "mysql-app-b", "missing-mysql-app"]
+        )
+        self.assertEqual(
+            [row.feedback_id for row in feedback_batch["mysql-app-a"]],
+            [fb_a.feedback_id],
+        )
+        self.assertEqual(
+            [row.feedback_id for row in feedback_batch["mysql-app-b"]],
+            [fb_b.feedback_id],
+        )
+        self.assertEqual(feedback_batch["missing-mysql-app"], [])
+        history_batch = self.feedback_service.status_events_for_applications(
+            ["mysql-app-a", "mysql-app-b", "missing-mysql-app"]
+        )
+        self.assertEqual(
+            [event.reason for event in history_batch["mysql-app-a"]],
+            ["页面手动推进（本地模拟）", "招聘方邮件：安排一面"],
+        )
+        self.assertEqual(
+            [event.reason for event in history_batch["mysql-app-b"]],
+            ["页面手动推进（本地模拟）", "招聘方邮件：岗位已招满"],
+        )
+        self.assertEqual(history_batch["missing-mysql-app"], [])
+        self.assertEqual(
+            self.feedback_service.list_by_applications(
+                ["mysql-app-a"], user_id="other-user"
+            )["mysql-app-a"],
+            [],
+        )
+        self.assertEqual(
+            self.feedback_service.status_events_for_applications(
+                ["mysql-app-a"], user_id="other-user"
+            )["mysql-app-a"],
+            [],
+        )
         model = FakeReviewModel(
             ReviewAnalysis(
                 summary="MySQL 集成复盘摘要。",

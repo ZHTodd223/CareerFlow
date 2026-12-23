@@ -10,6 +10,7 @@ from career.review.models import (
     ReviewHypothesis,
     ReviewInputChangedError,
     ReviewInputError,
+    ReviewRunInProgressError,
     ReviewStatistics,
     ReviewStatus,
     ResumeAdvice,

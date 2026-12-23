@@ -45,6 +45,7 @@ from career.review.models import (
     ReviewConsentRequired,
     ReviewInputChangedError,
     ReviewInputError,
+    ReviewRunInProgressError,
 )
 from career.workflows.errors import ApplicationApprovalRequiredError
 from career.assistant.errors import (
@@ -128,6 +129,7 @@ ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     ReviewConsentRequired: (403, "review_consent_required"),
     ReviewInputChangedError: (409, "review_input_changed"),
     ReviewInputError: (400, "review_input_invalid"),
+    ReviewRunInProgressError: (409, "review_run_in_progress"),
     RepositoryUnavailableError: (503, "repository_unavailable"),
     RepositoryError: (409, "repository_conflict"),
     TrustedMaterialContextMissingError: (409, "trusted_material_context_missing"),

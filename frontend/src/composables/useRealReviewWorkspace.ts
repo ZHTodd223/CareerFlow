@@ -107,7 +107,9 @@ export function useRealReviewWorkspace(): ReviewController {
       errorCode.value = err instanceof ReviewApiError ? err.code : ''
       return null
     } finally {
-      if (seq === runSeq) generating.value = false
+      // 只有本次模型请求真正结束后才释放运行中保护；clearReviewResult 只丢弃结果，
+      // 不能把仍在调用的旧请求当成已停止。
+      generating.value = false
     }
   }
 
@@ -131,8 +133,9 @@ export function useRealReviewWorkspace(): ReviewController {
   }
 
   function clearReviewResult(): void {
+    // 只作废旧结果并让旧响应被忽略；generating 由 generateReview 的 finally
+    // 在请求真正结束后释放，避免旧请求仍在运行时再次触发模型调用。
     runSeq += 1
-    generating.value = false
     reviewResult.value = null
   }
 

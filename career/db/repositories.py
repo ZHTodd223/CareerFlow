@@ -57,6 +57,18 @@ class ApplicationRepository(ABC):
         返回空列表，由调用方区分"没有历史"与"记录不存在"。
         """
 
+    def list_status_events_for_applications(
+        self, application_ids: list[str], *, user_id: str = "local"
+    ) -> dict[str, list[ApplicationStatusEvent]]:
+        """批量读取多条投递的状态历史（默认兼容实现；内存/MySQL 覆写为单次读取）。"""
+        unique_ids = list(dict.fromkeys(application_ids))
+        return {
+            application_id: self.list_status_events(
+                application_id, user_id=user_id
+            )
+            for application_id in unique_ids
+        }
+
 
 class MaterialRepository(ABC):
     @abstractmethod

@@ -340,7 +340,7 @@ onMounted(() => {
           <span class="eyebrow">01 · DATA OVERVIEW</span>
           <h2 id="review-overview-title" class="section-heading">求职数据概览</h2>
         </div>
-        <div class="range-tabs" role="group" aria-label="统计时间范围">
+        <div class="range-tabs" role="group" aria-label="统计时间范围（仅影响统计与当前阶段分布）">
           <button
             v-for="option in REVIEW_RANGE_OPTIONS"
             :key="option.value"
@@ -355,9 +355,12 @@ onMounted(() => {
           </button>
         </div>
       </div>
-      <p class="scope-note">
-        统计范围：按<strong>投递记录创建时间</strong>筛选（{{ activeRange === '7d' ? '最近 7 天' : activeRange === '30d' ? '最近 30 天' : '全部记录' }}<template v-if="rangeDetail"> · {{ rangeDetail }}</template>）；
+      <p class="scope-note" data-testid="review-scope-note">
+        统计时间范围：按<strong>投递记录创建时间</strong>筛选（{{ activeRange === '7d' ? '最近 7 天' : activeRange === '30d' ? '最近 30 天' : '全部记录' }}<template v-if="rangeDetail"> · {{ rangeDetail }}</template>），仅用于上方 4 张统计卡与当前求职阶段分布；
         状态与阶段分布是这些记录的<strong>当前状态</strong>，不是历史转化率。
+      </p>
+      <p class="scope-note scope-note--secondary" data-testid="review-all-scope-note">
+        时间筛选不影响下方「反馈与经验记录」与「可选复盘记录」：两处始终包含全部投递，不受统计时间范围控制。
       </p>
 
       <div class="stat-grid" aria-label="求职数据统计">
@@ -446,8 +449,8 @@ onMounted(() => {
         <article class="surface-card feedback-card" data-testid="review-feedback-panel">
           <div class="card-head">
             <div>
-              <h3 class="card-title">反馈与经验记录 <span class="card-count">{{ feedbackList.length }} 条</span></h3>
-              <p class="card-sub">关联投递岗位及企业 · 三类来源分开显示</p>
+              <h3 class="card-title">反馈与经验记录 <span class="card-count">全部 {{ feedbackList.length }} 条</span></h3>
+              <p class="card-sub" data-testid="review-feedback-scope">全部投递的反馈 · 不随统计时间范围筛选 · 关联岗位及企业</p>
             </div>
             <Button
               size="sm"
@@ -539,8 +542,8 @@ onMounted(() => {
         <div v-if="controller.generating" class="generating-state" role="status" data-testid="review-generating">
           <LoaderCircle :size="16" class="spin" />
           <div>
-            <strong>模型正在分析所选记录…</strong>
-            <p>这可能需要几十秒；请保持当前选择，不要刷新页面。取消授权不会调用模型。</p>
+            <strong>模型请求进行中…</strong>
+            <p>完成前不会再次调用模型；如期间修改选择，旧结果会被丢弃且不会用于新选择。取消授权不会重新调用模型。</p>
           </div>
         </div>
         <div v-if="visibleResult" class="result-wrap">
@@ -665,6 +668,7 @@ onMounted(() => {
 .range-tab.is-active { background: #eef0ff; color: #4f46e5; font-weight: 600; }
 .range-tab:focus-visible { outline: 2px solid rgba(99, 102, 241, 0.4); outline-offset: 1px; }
 .scope-note { margin: 6px 0 0; color: #7f839a; font-size: 10.5px; line-height: 1.7; }
+.scope-note--secondary { margin-top: 2px; color: #8a8ea4; }
 .scope-note strong { color: #5a5f80; font-weight: 600; }
 .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
 .stat-card { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 13px 14px; }

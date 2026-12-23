@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -827,6 +830,104 @@ class P6C7ReviewApiTests(unittest.TestCase):
         self.assertTrue(any("不能当作历史投递时使用的简历" in note for note in notes))
         self.assertTrue(body["evidence"][0]["is_current_resume"])
         self.assertIn("当前已确认简历", body["evidence"][0]["context_label"])
+
+    def test_overview_uses_batch_feedback_and_status_reads(self):
+        first, second, fb_a, fb_b = self.seed_two_reviewable()
+        ids = [first.application_id, second.application_id]
+        feedback_batch = self.services.feedbacks.list_by_applications(
+            [*ids, "missing-application"]
+        )
+        self.assertEqual(
+            [row.feedback_id for row in feedback_batch[first.application_id]],
+            [fb_a.feedback_id],
+        )
+        self.assertEqual(
+            [row.feedback_id for row in feedback_batch[second.application_id]],
+            [fb_b.feedback_id],
+        )
+        self.assertEqual(feedback_batch["missing-application"], [])
+        other_user_feedback = self.services.feedbacks.list_by_applications(
+            ids, user_id="another-user"
+        )
+        self.assertEqual(other_user_feedback[first.application_id], [])
+
+        history_batch = self.services.feedbacks.status_events_for_applications(
+            [*ids, "missing-application"]
+        )
+        self.assertEqual([
+            event.reason for event in history_batch[first.application_id]
+        ], ["页面手动推进（本地模拟）", "招聘方邮件：安排一面"])
+        self.assertEqual([
+            event.reason for event in history_batch[second.application_id]
+        ], ["页面手动推进（本地模拟）", "招聘方邮件：岗位已招满"])
+        self.assertEqual(history_batch["missing-application"], [])
+        other_user_history = self.services.feedbacks.status_events_for_applications(
+            ids, user_id="another-user"
+        )
+        self.assertEqual(other_user_history[first.application_id], [])
+
+        # overview 不能再逐条调用单投递读取接口；N+1 回归时这里会直接报错。
+        with (
+            patch.object(
+                self.services.feedbacks._repository,
+                "list_by_application",
+                side_effect=AssertionError("overview 不得逐条读取反馈"),
+            ) as feedback_single,
+            patch.object(
+                self.services.applications._repository,
+                "list_status_events",
+                side_effect=AssertionError("overview 不得逐条读取状态历史"),
+            ) as history_single,
+        ):
+            response = self.client.get("/api/review/overview?range=7d")
+            self.assertEqual(response.status_code, 200, response.text)
+            body = response.json()
+        feedback_single.assert_not_called()
+        history_single.assert_not_called()
+        self.assertEqual(body["statistics"]["application_count"], 2)
+        self.assertEqual(body["statistics"]["feedback_count"], 2)
+        self.assertEqual(len(body["applications"]), 2)
+        self.assertEqual(len(body["feedbacks"]), 2)
+
+    def test_concurrent_review_run_does_not_duplicate_model_call(self):
+        first, second, fb_a, fb_b = self.seed_two_reviewable()
+        ids = [first.application_id, second.application_id]
+        preparation = self.prepare(ids)
+        self.model.output = self.full_analysis(fb_a, fb_b)
+        started = threading.Event()
+        release = threading.Event()
+
+        def block_during_model_call() -> None:
+            started.set()
+            release.wait(5)
+
+        self.model.on_invoke = block_during_model_call
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(
+                self.workspace.run_review,
+                ids,
+                consented=True,
+                consent_digest=preparation["consent_digest"],
+            )
+            self.assertTrue(started.wait(5), "第一次复盘应已进入模型调用")
+            second_response = self.run_review(
+                ids, preparation["consent_digest"]
+            )
+            self.assertEqual(second_response.status_code, 409, second_response.text)
+            self.assertEqual(
+                second_response.json()["detail"]["code"], "review_run_in_progress"
+            )
+            self.assertEqual(self.model.calls, 1)
+            release.set()
+            first_response = future.result(timeout=10)
+        self.assertEqual(first_response.review.status.value, "ok")
+        self.assertEqual(self.model.calls, 1)
+
+        # 模型请求真正结束后释放保护，下一次请求可正常执行（仍是 Fake 模型）。
+        self.model.on_invoke = None
+        next_response = self.run_review(ids, preparation["consent_digest"])
+        self.assertEqual(next_response.status_code, 200, next_response.text)
+        self.assertEqual(self.model.calls, 2)
 
 
 if __name__ == "__main__":

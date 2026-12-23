@@ -216,6 +216,29 @@ class MemoryApplicationRepository(ApplicationRepository):
         events.sort(key=lambda event: event.occurred_at)
         return events
 
+    def list_status_events_for_applications(
+        self, application_ids: list[str], *, user_id: str = "local"
+    ) -> dict[str, list[ApplicationStatusEvent]]:
+        """一次持锁读取多条投递的状态历史，避免逐条读取造成 N+1。"""
+        unique_ids = list(dict.fromkeys(application_ids))
+        result: dict[str, list[ApplicationStatusEvent]] = {
+            application_id: [] for application_id in unique_ids
+        }
+        if not unique_ids:
+            return result
+        with self._lock:
+            for application_id in unique_ids:
+                application = self._db.applications.get(application_id)
+                if application is None or application.user_id != user_id:
+                    continue
+                events = [
+                    event.model_copy(deep=True)
+                    for event in self._db.status_events.get(application_id, [])
+                ]
+                events.sort(key=lambda event: event.occurred_at)
+                result[application_id] = events
+        return result
+
     # 仅测试/内部诊断可读事件；与 list_status_events 同一份数据。
     def _events_for(self, application_id: str) -> list[ApplicationStatusEvent]:
         return self.list_status_events(application_id)

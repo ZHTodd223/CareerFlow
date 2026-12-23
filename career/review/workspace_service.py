@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Protocol
@@ -30,6 +31,7 @@ from career.review.models import (
     ReviewInputChangedError,
     ReviewInputError,
     ReviewConsentRequired,
+    ReviewRunInProgressError,
 )
 from career.review.prompts import MAX_FEEDBACK_CHARS_IN_PROMPT
 from career.review.rules import (
@@ -187,6 +189,9 @@ class ReviewWorkspaceService:
         self._reviewer = reviewer
         self._clock = clock or _utc_now
         self._user_id = user_id
+        # 最小运行中保护：本地单进程内同一时间只允许一轮复盘真正调用模型。
+        # 这是成本/并发保护，不是任务系统；不持久化、不排队、不重试。
+        self._run_lock = threading.Lock()
 
     # ---------- 概览 ----------
 
@@ -205,16 +210,7 @@ class ReviewWorkspaceService:
                 f"{OVERVIEW_APPLICATION_LIMIT} 条记录，未包含更早的记录。"
             )
 
-        feedback_map: dict[str, list[ApplicationFeedback]] = {}
-        history_map: dict[str, list] = {}
-        for application in all_applications:
-            feedback_map[application.application_id] = self._feedbacks.list_by_application(
-                application.application_id, user_id=self._user_id
-            )
-            history_map[application.application_id] = self._feedbacks.status_events(
-                application.application_id, user_id=self._user_id
-            )
-
+        # 先确定统计范围：统计只基于 filtered，全部记录仅用于展示全部反馈与可选复盘记录。
         range_start: datetime | None = None
         if range_key in RANGE_DAYS:
             range_start = now - timedelta(days=RANGE_DAYS[range_key])
@@ -225,6 +221,15 @@ class ReviewWorkspaceService:
             ]
         else:
             filtered = list(all_applications)
+
+        # 批量读取（内存/MySQL 各一次查询），替代逐条读取造成的 N+1。
+        application_ids = [item.application_id for item in all_applications]
+        feedback_map = self._feedbacks.list_by_applications(
+            application_ids, user_id=self._user_id
+        )
+        history_map = self._feedbacks.status_events_for_applications(
+            application_ids, user_id=self._user_id
+        )
 
         raw_stats = build_statistics(filtered, history_map, feedback_map)
         status_counts = {
@@ -356,24 +361,31 @@ class ReviewWorkspaceService:
             )
         if not isinstance(consent_digest, str) or not consent_digest.strip():
             raise ReviewInputChangedError("缺少授权对应的数据摘要，请重新核对数据范围并重新授权。")
-        snapshot = self._load_snapshot(application_ids)
-        if consent_digest != snapshot.digest:
-            raise ReviewInputChangedError(
-                "授权后所选投递记录、相关反馈、状态历史或当前已确认简历已发生变化；"
-                "请刷新数据范围并重新授权，旧授权不会用于新数据。"
+        if not self._run_lock.acquire(blocking=False):
+            raise ReviewRunInProgressError(
+                "已有一轮求职复盘正在进行，请等待本次复盘完成后再试。"
             )
-        # 只用刚刚装载、并已通过摘要校验的这份输入调用模型；不在授权后重新装载。
-        review = self._reviewer.review_input(snapshot.input_data, consented=True)
-        stale_reasons = self._stale_reasons(snapshot)
-        return ReviewRunResponse(
-            review=review,
-            consent_digest=snapshot.digest,
-            resume=_resume_summary(snapshot.resume_version),
-            is_current=not stale_reasons,
-            stale_reasons=stale_reasons,
-            evidence=self._evidence_details(snapshot, review),
-            verified_at=self._clock(),
-        )
+        try:
+            snapshot = self._load_snapshot(application_ids)
+            if consent_digest != snapshot.digest:
+                raise ReviewInputChangedError(
+                    "授权后所选投递记录、相关反馈、状态历史或当前已确认简历已发生变化；"
+                    "请刷新数据范围并重新授权，旧授权不会用于新数据。"
+                )
+            # 只用刚刚装载、并已通过摘要校验的这份输入调用模型；不在授权后重新装载。
+            review = self._reviewer.review_input(snapshot.input_data, consented=True)
+            stale_reasons = self._stale_reasons(snapshot)
+            return ReviewRunResponse(
+                review=review,
+                consent_digest=snapshot.digest,
+                resume=_resume_summary(snapshot.resume_version),
+                is_current=not stale_reasons,
+                stale_reasons=stale_reasons,
+                evidence=self._evidence_details(snapshot, review),
+                verified_at=self._clock(),
+            )
+        finally:
+            self._run_lock.release()
 
     # ---------- 内部读取 ----------
 
