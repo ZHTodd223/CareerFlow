@@ -40,6 +40,13 @@ from career.resume_service import (
     ResumePersistenceError,
     ResumeWorkflowError,
 )
+from career.feedback.models import FeedbackError, FeedbackValidationError
+from career.review.models import (
+    ReviewConsentRequired,
+    ReviewInputChangedError,
+    ReviewInputError,
+    ReviewRunInProgressError,
+)
 from career.workflows.errors import ApplicationApprovalRequiredError
 from career.assistant.errors import (
     AssistantAgentUnavailableError,
@@ -117,6 +124,12 @@ ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     MaterialValidationError: (422, "material_validation_failed"),
     MaterialGenerationError: (502, "material_generation_failed"),
     ApplicationApprovalRequiredError: (409, "application_approval_required"),
+    FeedbackValidationError: (400, "feedback_invalid"),
+    FeedbackError: (400, "feedback_invalid"),
+    ReviewConsentRequired: (403, "review_consent_required"),
+    ReviewInputChangedError: (409, "review_input_changed"),
+    ReviewInputError: (400, "review_input_invalid"),
+    ReviewRunInProgressError: (409, "review_run_in_progress"),
     RepositoryUnavailableError: (503, "repository_unavailable"),
     RepositoryError: (409, "repository_conflict"),
     TrustedMaterialContextMissingError: (409, "trusted_material_context_missing"),

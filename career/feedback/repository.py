@@ -41,6 +41,18 @@ class FeedbackRepository(ABC):
     ) -> list[ApplicationFeedback]:
         """按发生时间升序返回该投递的全部反馈。"""
 
+    def list_by_applications(
+        self, application_ids: list[str], *, user_id: str = "local"
+    ) -> dict[str, list[ApplicationFeedback]]:
+        """批量读取多条投递的反馈（默认兼容实现；内存/MySQL 覆写为单次读取）。"""
+        unique_ids = list(dict.fromkeys(application_ids))
+        return {
+            application_id: self.list_by_application(
+                application_id, user_id=user_id
+            )
+            for application_id in unique_ids
+        }
+
 
 def _normalize(feedback: ApplicationFeedback) -> ApplicationFeedback:
     """校验并归一为 UTC；内存与 MySQL 共用同一规则。"""
@@ -97,6 +109,45 @@ class MemoryFeedbackRepository(FeedbackRepository):
         # 与 MySQL 的 ORDER BY occurred_at, seq 一致。
         rows.sort(key=lambda item: item.occurred_at)
         return [item.model_copy(deep=True) for item in rows]
+
+    def list_by_applications(
+        self, application_ids: list[str], *, user_id: str = "local"
+    ) -> dict[str, list[ApplicationFeedback]]:
+        """一次持锁读取全部所需反馈；排序与逐条读取保持完全一致。"""
+        unique_ids = list(dict.fromkeys(application_ids))
+        result: dict[str, list[ApplicationFeedback]] = {
+            application_id: [] for application_id in unique_ids
+        }
+        if not unique_ids:
+            return result
+        with self._db.lock:
+            owned = {
+                application_id
+                for application_id in unique_ids
+                if (
+                    (application := self._db.applications.get(application_id))
+                    is not None
+                    and application.user_id == user_id
+                )
+            }
+            rows = [
+                item
+                for item in self._db.feedbacks.values()
+                if item.application_id in owned and item.user_id == user_id
+            ]
+        grouped: dict[str, list[ApplicationFeedback]] = {
+            application_id: [] for application_id in unique_ids
+        }
+        for item in rows:
+            grouped[item.application_id].append(item)
+        for application_id in unique_ids:
+            if application_id not in owned:
+                continue
+            grouped[application_id].sort(key=lambda item: item.occurred_at)
+            result[application_id] = [
+                item.model_copy(deep=True) for item in grouped[application_id]
+            ]
+        return result
 
 
 def _db_time(value: datetime) -> datetime:
@@ -181,6 +232,28 @@ class MySQLFeedbackRepository(FeedbackRepository):
                 (application_id, user_id),
             )
             return [_row_to_feedback(row) for row in cursor.fetchall()]
+
+    def list_by_applications(
+        self, application_ids: list[str], *, user_id: str = "local"
+    ) -> dict[str, list[ApplicationFeedback]]:
+        """单条 IN 查询批量读取反馈，避免每条投递一次往返。"""
+        unique_ids = list(dict.fromkeys(application_ids))
+        result: dict[str, list[ApplicationFeedback]] = {
+            application_id: [] for application_id in unique_ids
+        }
+        if not unique_ids:
+            return result
+        placeholders = ", ".join(["%s"] * len(unique_ids))
+        with self._db.transaction() as cursor:
+            cursor.execute(
+                f"SELECT {_FEEDBACK_COLUMNS} FROM application_feedback "
+                f"WHERE user_id = %s AND application_id IN ({placeholders}) "
+                "ORDER BY application_id ASC, occurred_at ASC, seq ASC",
+                [user_id, *unique_ids],
+            )
+            for row in cursor.fetchall():
+                result[row["application_id"]].append(_row_to_feedback(row))
+        return result
 
 
 def build_feedback_id() -> str:

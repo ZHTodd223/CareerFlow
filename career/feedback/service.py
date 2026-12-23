@@ -119,6 +119,22 @@ class ApplicationFeedbackService:
         """按发生时间升序读取该投递的全部反馈。"""
         return self._repository.list_by_application(application_id, user_id=user_id)
 
+    def list_by_applications(
+        self, application_ids: list[str], *, user_id: str = "local"
+    ) -> dict[str, list[ApplicationFeedback]]:
+        """批量读取多条投递的反馈；供复盘概览一次取齐，避免 N+1。"""
+        return self._repository.list_by_applications(
+            application_ids, user_id=user_id
+        )
+
+    def status_events_for_applications(
+        self, application_ids: list[str], *, user_id: str = "local"
+    ) -> dict[str, list[ApplicationStatusEvent]]:
+        """批量读取多条投递的状态历史；不存在的记录返回空列表。"""
+        return self._applications.list_status_events_for_applications(
+            application_ids, user_id=user_id
+        )
+
     def status_events(
         self, application_id: str, *, user_id: str = "local"
     ) -> list[ApplicationStatusEvent]:

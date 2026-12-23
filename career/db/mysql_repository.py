@@ -292,6 +292,44 @@ class MySQLApplicationRepository(ApplicationRepository):
                 for row in cursor.fetchall()
             ]
 
+    def list_status_events_for_applications(
+        self, application_ids: list[str], *, user_id: str = "local"
+    ) -> dict[str, list[ApplicationStatusEvent]]:
+        """单条 IN 查询批量读取状态历史，避免每条投递一次往返。"""
+        unique_ids = list(dict.fromkeys(application_ids))
+        result: dict[str, list[ApplicationStatusEvent]] = {
+            application_id: [] for application_id in unique_ids
+        }
+        if not unique_ids:
+            return result
+        placeholders = ", ".join(["%s"] * len(unique_ids))
+        with self._db.transaction() as cursor:
+            cursor.execute(
+                "SELECT e.application_id, e.from_status, e.to_status, "
+                "e.reason, e.occurred_at "
+                "FROM application_status_events e "
+                "JOIN applications a "
+                "ON a.application_id = e.application_id "
+                f"WHERE a.user_id = %s AND e.application_id IN ({placeholders}) "
+                "ORDER BY e.application_id ASC, e.occurred_at ASC, e.event_id ASC",
+                [user_id, *unique_ids],
+            )
+            for row in cursor.fetchall():
+                result[row["application_id"]].append(
+                    ApplicationStatusEvent(
+                        application_id=row["application_id"],
+                        from_status=(
+                            ApplicationStatus(row["from_status"])
+                            if row["from_status"]
+                            else None
+                        ),
+                        to_status=ApplicationStatus(row["to_status"]),
+                        reason=row["reason"],
+                        occurred_at=_utc_time(row["occurred_at"]),
+                    )
+                )
+        return result
+
 
 class MySQLMaterialRepository(MaterialRepository):
     def __init__(self, database: MySQLDatabase) -> None:

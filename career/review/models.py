@@ -38,6 +38,14 @@ class ReviewConsentRequired(ReviewError):
     """未获得把投递、反馈与简历内容发送给外部模型的明确授权。"""
 
 
+class ReviewInputChangedError(ReviewError):
+    """授权对应的数据摘要与当前可信数据不一致（记录或简历版本发生变化）。"""
+
+
+class ReviewRunInProgressError(ReviewError):
+    """已有一轮复盘正在调用模型；本次请求不并发调用模型。"""
+
+
 class ReviewStatus(StrEnum):
     """一次复盘的四种互斥结果。"""
 
@@ -218,7 +226,9 @@ __all__ = [
     "ReviewEvidenceSource",
     "ReviewFinding",
     "ReviewHypothesis",
+    "ReviewInputChangedError",
     "ReviewInputError",
+    "ReviewRunInProgressError",
     "ReviewStatistics",
     "ReviewStatus",
     "ResumeAdvice",

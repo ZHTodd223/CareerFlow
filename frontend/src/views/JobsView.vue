@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 岗位探索页面：真实搜索、引用收藏、批量规则匹配、匹配复用与精确助手交接。 */
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import {
   Bookmark,
@@ -19,6 +19,7 @@ import CityPickerDialog from "@/components/jobs/CityPickerDialog.vue";
 import JobDetailPanel from "@/components/jobs/JobDetailPanel.vue";
 import ManualImportDialog from "@/components/jobs/ManualImportDialog.vue";
 import { setPendingAssistantContext } from "@/composables/useAssistantHandoff";
+import { takePendingJobSearchPrefill } from "@/composables/useJobSearchPrefill";
 import { useJobExploration } from "@/composables/useJobExploration";
 import { assistantApi } from "@/services/assistantApi";
 import { jobIdentity } from "@/services/jobsApi";
@@ -69,6 +70,8 @@ const matchNotice = ref("");
 const mobilePane = ref<"list" | "detail">("list");
 const showAllWarnings = ref(false);
 const handoffBusy = ref(false);
+const prefillNotice = ref("");
+let suppressFilterPersist = false;
 let searchSeq = 0;
 let matchSeq = 0;
 let viewSeq = 0;
@@ -95,6 +98,8 @@ function loadPersistedFilters() {
 }
 
 function persistFilters() {
+  // 来自求职复盘的一次性预填不写入 localStorage（不写长期偏好）。
+  if (suppressFilterPersist) return;
   try {
     localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify({
       ...query.value, sortMode: sortMode.value, matchFilter: matchFilter.value,
@@ -107,7 +112,21 @@ function persistFilters() {
 watch([query, sortMode, matchFilter], persistFilters, { deep: true });
 
 onMounted(() => {
+  const pendingPrefill = takePendingJobSearchPrefill();
   loadPersistedFilters();
+  if (pendingPrefill) {
+    suppressFilterPersist = true;
+    query.value = {
+      ...query.value,
+      keyword: pendingPrefill.keyword,
+      cities: [...pendingPrefill.cities],
+      recruit_types: [...pendingPrefill.recruit_types],
+    };
+    prefillNotice.value = "已填入求职复盘的岗位搜索建议；未自动发起搜索。请确认条件后手动点击“搜索岗位”。";
+    void nextTick(() => {
+      suppressFilterPersist = false;
+    });
+  }
   void refreshFavorites();
 });
 
@@ -189,6 +208,7 @@ async function validateCurrentMatch(): Promise<boolean> {
 
 async function handleSearch() {
   const seq = ++searchSeq;
+  prefillNotice.value = "";
   controller.clearFeedback();
   matchNotice.value = "";
   matchBatch.value = null;
@@ -350,6 +370,11 @@ function cityButtonText() {
             <option :value="20">每源 20 条</option><option :value="30">每源 30 条</option><option :value="50">每源 50 条</option><option :value="100">每源 100 条</option>
           </select>
           <Button size="sm" class="!h-8 !bg-[#6366F1] !px-4 !text-[11px] hover:!bg-[#5558E3]" :disabled="controller.loading" @click="handleSearch">{{ controller.loading ? "搜索中..." : "搜索岗位" }}</Button>
+        </div>
+
+        <div v-if="prefillNotice" class="mt-2 flex items-start justify-between gap-2 rounded-[8px] border border-[#D9DDF4] bg-[#F6F7FF] px-2.5 py-1.5 text-[10.5px] leading-relaxed text-[#4F46E5]" role="status" data-testid="jobs-prefill-notice">
+          <span>{{ prefillNotice }}</span>
+          <button type="button" class="shrink-0 text-[#8A8EA4]" aria-label="关闭预填提示" @click="prefillNotice = ''">关闭</button>
         </div>
 
         <div class="mt-2 hidden flex-wrap items-center gap-1.5 text-[11px] lg:flex">
