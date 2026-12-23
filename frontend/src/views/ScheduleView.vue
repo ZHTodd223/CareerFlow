@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   Briefcase,
   CalendarDays,
@@ -78,6 +78,7 @@ import type {
 } from '@/types/schedule'
 
 const router = useRouter()
+const route = useRoute()
 const timezone = getBrowserTimeZone()
 const controller = useScheduleWorkspace()
 const {
@@ -118,7 +119,11 @@ const {
 const busy = computed(() => Boolean(busyAction.value))
 const activeTimezone = computed(() => workspace.value?.timezone ?? timezone)
 const localTodayKey = toDateKeyInZone(new Date().toISOString(), timezone)
-const focusKey = ref(localTodayKey)
+const initialDeepLinkDate =
+  typeof route.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(route.query.date)
+    ? route.query.date
+    : null
+const focusKey = ref(initialDeepLinkDate ?? localTodayKey)
 const viewMode = ref<ScheduleViewMode>('week')
 const calendarRef = ref<InstanceType<typeof ScheduleCalendar> | null>(null)
 
@@ -532,6 +537,72 @@ function closePlanningTask(): void {
   if (busy.value) return
   planningTask.value = null
 }
+
+/* ------------------------------ 首页可信 ID 定位 ------------------------------ */
+
+let handledItemDeepLink = ''
+let handledPlanningDeepLink = ''
+let handledMailDeepLink = ''
+
+function applyDeepLink() {
+  const itemId = route.query.item_id
+  if (typeof itemId !== 'string' || !itemId) {
+    handledItemDeepLink = ''
+  } else if (workspace.value && handledItemDeepLink !== itemId) {
+    const found = allKnownItems.value.find((item) => item.item_id === itemId)
+    if (found) {
+      handledItemDeepLink = itemId
+      openDetail(found)
+    }
+  }
+
+  const planningId = route.query.planning_task_id
+  if (typeof planningId !== 'string' || !planningId) {
+    handledPlanningDeepLink = ''
+  } else if (handledPlanningDeepLink !== planningId) {
+    handledPlanningDeepLink = planningId
+    void getPlanningTask(planningId).then((fresh) => {
+      if (fresh && planningTask.value?.task_id !== fresh.task_id) planningTask.value = fresh
+    })
+  }
+
+  const mailEventId = route.query.mail_event_id
+  if (typeof mailEventId !== 'string' || !mailEventId) {
+    handledMailDeepLink = ''
+  } else if (workspace.value && handledMailDeepLink !== mailEventId) {
+    const event = workspace.value.mail.events.find((entry) => entry.event_id === mailEventId)
+    if (event) {
+      handledMailDeepLink = mailEventId
+      openEvidence(event)
+    }
+  }
+}
+
+watch(
+  [
+    () => route.query.item_id,
+    () => route.query.planning_task_id,
+    () => route.query.mail_event_id,
+    () => workspace.value,
+  ],
+  applyDeepLink,
+  { immediate: true },
+)
+
+watch(
+  [() => route.query.item_id, () => route.query.date],
+  ([itemId, date]) => {
+    if (
+      typeof itemId === 'string' &&
+      itemId &&
+      typeof date === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+      focusKey.value !== date
+    ) {
+      focusKey.value = date
+    }
+  },
+)
 
 async function handlePlanningRefresh(): Promise<void> {
   const task = planningTask.value

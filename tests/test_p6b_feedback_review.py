@@ -1333,6 +1333,7 @@ class ReminderTests(unittest.TestCase):
         )
         self.assertIn(f"最近 {PLANNING_SCAN_LIMIT} 条", capped_group.message)
         self.assertIn("可能不完整", capped_group.message)
+        self.assertTrue(capped_group.truncated)
 
         # 部分失败：已读取的条目照常展示，同时标记部分不可用并说明条数。
         partial = ReminderService(
@@ -1354,17 +1355,20 @@ class ReminderTests(unittest.TestCase):
             def list_between(self, window):
                 raise RuntimeError("synthetic schedule failure")
 
-        summary = ReminderService(
-            schedule_service=BrokenSchedule(),
-            clock=lambda: datetime(2026, 12, 21, 2, 0, tzinfo=timezone.utc),
-        ).summarize()
+        with self.assertLogs("careerflow", level="WARNING") as captured:
+            summary = ReminderService(
+                schedule_service=BrokenSchedule(),
+                clock=lambda: datetime(2026, 12, 21, 2, 0, tzinfo=timezone.utc),
+            ).summarize()
         group = next(
             item
             for item in summary.groups
             if item.kind is ReminderKind.UPCOMING_INTERVIEW
         )
         self.assertFalse(group.available)
-        self.assertIn("synthetic schedule failure", group.message)
+        self.assertIn("暂时无法读取", group.message)
+        self.assertNotIn("synthetic schedule failure", group.message)
+        self.assertIn("synthetic schedule failure", "\n".join(captured.output))
 
 
 if __name__ == "__main__":

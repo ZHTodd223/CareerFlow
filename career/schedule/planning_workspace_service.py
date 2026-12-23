@@ -118,6 +118,16 @@ class SchedulePlanningWorkspaceService:
             raise PlanningTaskNotFoundError("规划任务不存在。")
         return task
 
+    @property
+    def store(self):
+        """提醒聚合等只读协作者复用的同一规划仓储实例。"""
+        return self._store
+
+    @property
+    def workflow(self):
+        """提醒聚合等只读协作者复用的同一规划工作流门面。"""
+        return self._workflow
+
     def _view(self, task_id: str) -> PlanningTaskView:
         task = self._require_task(task_id)
         record = next((item for item in self._store.list_task_records(limit=500) if item.task.task_id == task_id), None)

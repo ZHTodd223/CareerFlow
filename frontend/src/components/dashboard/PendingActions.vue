@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { ArrowRight, ChevronRight } from 'lucide-vue-next'
+import { ArrowRight, CheckCircle2, ChevronRight, TriangleAlert } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
 import { dashboardIconMap } from '@/lib/icons'
-import type { AccentTone, PendingAction } from '@/types/dashboard'
+import type { AccentTone, DashboardPending } from '@/types/dashboard'
 
 defineProps<{
-  actions: PendingAction[]
+  pending: DashboardPending
 }>()
 
 const cardRef = ref<HTMLElement | null>(null)
@@ -25,7 +25,11 @@ function focusFirstAction() {
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   card.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'center' })
   window.setTimeout(() => {
-    card.querySelector<HTMLElement>('[data-first-action="true"]')?.focus({ preventScroll: true })
+    const target =
+      card.querySelector<HTMLElement>('[data-first-action="true"]') ??
+      card.querySelector<HTMLElement>('[data-pending-alert]') ??
+      card
+    target.focus({ preventScroll: true })
   }, reducedMotion ? 0 : 280)
 }
 
@@ -37,34 +41,56 @@ defineExpose({ focusFirstAction })
     <div class="pending-header">
       <div class="pending-heading-row">
         <h2 id="pending-actions-title" class="section-title">需要你处理</h2>
-        <span class="pending-count" :aria-label="`${actions.length} 项待处理事务`">{{ actions.length }}</span>
+        <span
+          class="pending-count"
+          :aria-label="pending.available ? `${pending.items.length} 项待处理事务` : '待处理数量暂不可用'"
+        >{{ pending.available ? pending.items.length : '—' }}</span>
       </div>
       <RouterLink to="/applications" class="section-link">
-        查看全部
+        投递管理
         <ArrowRight :size="12" :stroke-width="1.8" aria-hidden="true" />
       </RouterLink>
     </div>
 
-    <ul class="pending-list">
-      <li v-for="(action, index) in actions" :key="action.id" class="pending-list__item">
+    <div v-if="!pending.available" class="pending-alert" role="status" data-pending-alert tabindex="-1">
+      <TriangleAlert :size="15" :stroke-width="1.8" aria-hidden="true" />
+      <span>{{ pending.message || '部分待办数据源暂不可用，以下仅展示已读取的条目。' }}</span>
+    </div>
+    <div v-else-if="pending.incomplete" class="pending-alert pending-alert--info" role="status" data-pending-alert tabindex="-1">
+      <TriangleAlert :size="15" :stroke-width="1.8" aria-hidden="true" />
+      <span>{{ pending.message || '待办数量可能不完整，请前往对应页面查看全部。' }}</span>
+    </div>
+
+    <ul v-if="pending.items.length" class="pending-list" aria-label="待办列表">
+      <li v-for="(action, index) in pending.items" :key="action.id" class="pending-list__item">
         <RouterLink
-          :to="action.to"
+          :to="action.target"
           class="pending-row"
           :data-first-action="index === 0 ? 'true' : undefined"
         >
-          <span class="pending-icon" :class="iconToneClasses[action.iconTone]" aria-hidden="true">
+          <span class="pending-icon" :class="iconToneClasses[action.icon_tone]" aria-hidden="true">
             <component :is="dashboardIconMap[action.icon]" :size="17" :stroke-width="1.8" />
           </span>
           <span class="pending-copy">
             <span class="pending-title">{{ action.title }}</span>
-            <span class="pending-desc">{{ action.description }}</span>
+            <span v-if="action.detail" class="pending-desc">{{ action.detail }}</span>
           </span>
-          <Badge :variant="action.statusTone">{{ action.statusLabel }}</Badge>
+          <Badge :variant="action.status_tone">{{ action.status_label }}</Badge>
           <ChevronRight :size="15" :stroke-width="1.8" class="pending-chevron" aria-hidden="true" />
           <span class="sr-only">，查看详情</span>
         </RouterLink>
       </li>
     </ul>
+
+    <div v-else-if="pending.available" class="pending-empty" role="status">
+      <CheckCircle2 :size="17" :stroke-width="1.7" aria-hidden="true" />
+      <span>当前没有需要处理的事项</span>
+    </div>
+
+    <div v-else class="pending-empty" role="status">
+      <TriangleAlert :size="17" :stroke-width="1.7" aria-hidden="true" />
+      <span>待办暂不可用，请稍后重试</span>
+    </div>
   </section>
 </template>
 
@@ -110,14 +136,48 @@ defineExpose({ focusFirstAction })
   font-variant-numeric: tabular-nums;
 }
 
+.pending-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid #f0d6a8;
+  border-radius: 9px;
+  background: #fff8ec;
+  color: #8a5a15;
+  font-size: 11px;
+  line-height: 1.5;
+  outline: none;
+}
+
+.pending-alert:focus-visible {
+  box-shadow: 0 0 0 2px rgba(210, 141, 35, 0.3);
+}
+
+.pending-alert svg {
+  margin-top: 1px;
+  flex-shrink: 0;
+}
+
+.pending-alert--info {
+  border-color: #d7daf0;
+  background: #f5f6ff;
+  color: #565a8c;
+}
+
 .pending-list {
   display: flex;
   flex: 1;
+  max-height: 286px;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
   margin: 6px 0 0;
   padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
   list-style: none;
+  scrollbar-width: thin;
 }
 
 .pending-list__item + .pending-list__item {
@@ -163,6 +223,7 @@ defineExpose({ focusFirstAction })
 .pending-title {
   display: block;
   margin: 0;
+  overflow-wrap: anywhere;
   color: #2c2d44;
   font-size: 13.5px;
   font-weight: 600;
@@ -171,11 +232,17 @@ defineExpose({ focusFirstAction })
 }
 
 .pending-desc {
-  display: block;
+  display: -webkit-box;
   margin: 1px 0 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   color: #686c83;
   font-size: 12px;
   line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 .pending-chevron {
@@ -187,6 +254,18 @@ defineExpose({ focusFirstAction })
 .pending-row:hover .pending-chevron {
   color: #6366f1;
   transform: translateX(2px);
+}
+
+.pending-empty {
+  display: flex;
+  min-height: 150px;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: #686c83;
+  font-size: 12px;
+  text-align: center;
 }
 
 @media (max-width: 639px) {

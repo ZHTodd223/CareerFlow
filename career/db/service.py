@@ -14,6 +14,7 @@ from career.db.models import (
     Application,
     ApplicationSource,
     ApplicationStatus,
+    ApplicationStatusEvent,
     JobSnapshot,
     StoredMaterial,
 )
@@ -98,6 +99,14 @@ class ApplicationService:
         """A3 列表查询；过滤、分页与排序由 Repository 定义。"""
         return self._repository.list_by_user(
             user_id=user_id, status=status, limit=limit, offset=offset
+        )
+
+    def list_status_events_for_applications(
+        self, application_ids: list[str], *, user_id: str = "local"
+    ) -> dict[str, list[ApplicationStatusEvent]]:
+        """批量读取多条投递的状态历史（一次仓储读取，供只读统计使用）。"""
+        return self._repository.list_status_events_for_applications(
+            application_ids, user_id=user_id
         )
 
 

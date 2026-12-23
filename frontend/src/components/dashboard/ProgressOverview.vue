@@ -1,60 +1,96 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
-import { ArrowRight } from 'lucide-vue-next'
-import type { ProgressSegment, ProgressTone } from '@/types/dashboard'
+import { ArrowRight, CircleAlert, ListChecks } from 'lucide-vue-next'
+import type { DashboardProgress, ProgressStatus } from '@/types/dashboard'
 
 const props = defineProps<{
-  segments: ProgressSegment[]
+  progress: DashboardProgress
 }>()
 
-const toneColors: Record<ProgressTone, string> = {
+const statusColors: Record<ProgressStatus, string> = {
   draft: '#CBD1DD',
-  applied: '#A7B4FF',
+  submitted: '#9EAEFF',
   interviewing: '#6366F1',
-  ended: '#858B9C',
+  offered: '#129E87',
+  rejected: '#D76676',
+  cancelled: '#9196AB',
 }
 
-const total = computed(() => props.segments.reduce((sum, segment) => sum + segment.count, 0))
-const ariaLabel = computed(() =>
-  `求职进展：${props.segments.map((segment) => `${segment.label} ${segment.count}`).join('，')}`
-)
+const total = computed(() => props.progress.total ?? 0)
+const hasData = computed(() => props.progress.available && total.value > 0)
+const ariaLabel = computed(() => {
+  if (!props.progress.available) return '求职进展数据暂不可用'
+  if (total.value === 0) return '求职进展：暂无投递记录'
+  return `当前投递状态分布：${props.progress.segments
+    .map((segment) => `${segment.label} ${segment.count}`)
+    .join('，')}`
+})
 </script>
 
 <template>
   <section class="surface-card progress-card" aria-labelledby="progress-overview-title">
-    <p class="sr-only">当前数值为 Mock 示例，累计投递与草稿的统计口径将在接入后端时明确。</p>
-    <div class="flex items-center justify-between gap-3">
-      <h2 id="progress-overview-title" class="section-title">求职进展</h2>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <h2 id="progress-overview-title" class="section-title">求职进展</h2>
+        <span class="progress-scope">当前状态分布 · 非历史转化率</span>
+      </div>
       <RouterLink to="/applications" class="section-link">
         查看投递
         <ArrowRight :size="12" :stroke-width="1.8" aria-hidden="true" />
       </RouterLink>
     </div>
 
-    <div class="progress-bar" role="img" :aria-label="ariaLabel">
-      <span
-        v-for="segment in segments.filter((item) => item.count > 0)"
-        :key="segment.id"
-        class="progress-bar__segment"
-        :style="{ flexGrow: segment.count, backgroundColor: toneColors[segment.tone] }"
-      />
-    </div>
+    <template v-if="progress.available">
+      <template v-if="hasData">
+        <div class="progress-bar" role="img" :aria-label="ariaLabel">
+          <span
+            v-for="segment in progress.segments.filter((item) => item.count > 0)"
+            :key="segment.status"
+            class="progress-bar__segment"
+            :style="{ flexGrow: segment.count, backgroundColor: statusColors[segment.status] }"
+          />
+        </div>
 
-    <ul class="progress-legend">
-      <li v-for="segment in segments" :key="segment.id" class="progress-legend__item">
-        <span class="progress-legend__swatch" :style="{ backgroundColor: toneColors[segment.tone] }" aria-hidden="true" />
-        <span>{{ segment.label }}</span>
-        <span class="progress-legend__count">{{ segment.count }}</span>
-      </li>
-    </ul>
-    <span class="sr-only">合计 {{ total }} 项</span>
+        <ul class="progress-legend">
+          <li v-for="segment in progress.segments" :key="segment.status" class="progress-legend__item">
+            <span
+              class="progress-legend__swatch"
+              :style="{ backgroundColor: statusColors[segment.status] }"
+              aria-hidden="true"
+            />
+            <span>{{ segment.label }}</span>
+            <span class="progress-legend__count">{{ segment.count }}</span>
+          </li>
+        </ul>
+        <p v-if="progress.truncated" class="progress-limit" role="status">
+          <CircleAlert :size="13" :stroke-width="1.8" aria-hidden="true" />
+          <span>{{ progress.message || '投递记录超过读取上限，统计可能不完整。' }}</span>
+        </p>
+        <span class="sr-only">合计 {{ total }} 条投递记录</span>
+      </template>
+      <div v-else class="progress-empty" role="status">
+        <ListChecks :size="17" :stroke-width="1.7" aria-hidden="true" />
+        <span>暂无投递记录。创建投递草稿或推进投递状态后，这里会按真实状态显示分布。</span>
+      </div>
+    </template>
+
+    <div v-else class="progress-unavailable" role="alert">
+      <CircleAlert :size="16" :stroke-width="1.8" aria-hidden="true" />
+      <span><strong>求职进展暂不可用</strong>{{ progress.message ? `：${progress.message}` : '，请稍后重试。' }}</span>
+    </div>
   </section>
 </template>
 
 <style scoped>
 .progress-card {
   padding: 14px 18px 13px;
+}
+
+.progress-scope {
+  color: #8a8fa5;
+  font-size: 10.5px;
+  line-height: 1.3;
 }
 
 .progress-bar {
@@ -77,7 +113,7 @@ const ariaLabel = computed(() =>
 .progress-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 9px 32px;
+  gap: 9px 26px;
   margin: 11px 0 0;
   padding: 0;
   list-style: none;
@@ -105,6 +141,46 @@ const ariaLabel = computed(() =>
   font-variant-numeric: tabular-nums;
 }
 
+.progress-limit {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 9px 0 0;
+  color: #8a5a15;
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.progress-limit svg {
+  margin-top: 1px;
+  flex-shrink: 0;
+}
+
+.progress-empty,
+.progress-unavailable {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 11px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: #f7f8fc;
+  color: #686c83;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.progress-unavailable {
+  border: 1px solid #f2d4d8;
+  background: #fff7f8;
+  color: #8f4452;
+}
+
+.progress-empty svg,
+.progress-unavailable svg {
+  flex-shrink: 0;
+}
+
 @media (max-width: 639px) {
   .progress-card {
     padding-right: 16px;
@@ -113,8 +189,8 @@ const ariaLabel = computed(() =>
 
   .progress-legend {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, max-content));
-    gap: 8px 36px;
+    grid-template-columns: repeat(3, minmax(0, max-content));
+    gap: 8px 24px;
   }
 }
 </style>

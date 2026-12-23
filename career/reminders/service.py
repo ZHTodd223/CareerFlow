@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import logging
 
 from career.reminders.models import (
     ReminderGroup,
@@ -32,6 +33,8 @@ from career.reminders.models import (
 from career.schedule.models import ScheduleKind, TimeRange
 from career.workflows.planning_state import PlanningOutcome, WaitingType
 from career.workflows.state import RunStage
+
+log = logging.getLogger("careerflow")
 
 DEFAULT_WINDOW_HOURS = 24
 # 单次汇总最多扫描的任务条数（规划与审批各自独立）。命中上限时页面会明确说明
@@ -47,6 +50,11 @@ PLANNING_CONFIRMATION_WAITING = (
     WaitingType.COMMUNICATION_CONFIRMATION,
 )
 PLANNING_MANUAL_OUTCOMES = (PlanningOutcome.MANUAL_REVIEW, PlanningOutcome.INVALID)
+PLANNING_CONFIRMATION_HINTS = {
+    WaitingType.CANDIDATE_SELECTION: "请查看候选时间并确认安排。",
+    WaitingType.COMMUNICATION_CONFIRMATION: "请确认是否记录模拟改期沟通。",
+    WaitingType.REGISTRATION_CONFIRMATION: "请确认最终登记安排。",
+}
 SOURCE_SCHEDULE = "日程服务 / ScheduleService"
 SOURCE_APPROVAL = "投递审批 / ApplicationApprovalService"
 SOURCE_PLANNING = "日程规划 / PlanningStore + 工作流 inspect"
@@ -72,14 +80,31 @@ def _upcoming_interviews(
 ) -> ReminderGroup:
     kind = ReminderKind.UPCOMING_INTERVIEW
     # 日程查询要求整秒精度，这里统一取整后再构造窗口。
-    window_start = _ceil_second(now)
+    window_start = _ceil_second(now.astimezone(timezone.utc))
     window_end = window_start + timedelta(hours=window_hours)
+    # ScheduleService 要求查询窗口与已存日程使用彼此可解释的时区表示。
+    # 提醒的窗口语义是绝对时间；若日程使用 IANA 时区（如 Asia/Shanghai），
+    # 直接用 UTC 窗口会被时区一致性校验拒绝。按已存日程的时区表达同一窗口，
+    # 不改动绝对时刻，也不做隐式数据转换。
+    query_start, query_end = window_start, window_end
+    try:
+        list_all = getattr(schedule_service, "list_all", None)
+        existing = list_all() if callable(list_all) else []
+        if existing:
+            zone = existing[0].time_range.start.tzinfo
+            if zone is not None:
+                query_start = window_start.astimezone(zone)
+                query_end = window_end.astimezone(zone)
+    except Exception:
+        log.warning("Reminder schedule read failed", exc_info=True)
+        return _unavailable(kind, "近期日程暂时无法读取，请稍后重试。")
     try:
         items = schedule_service.list_between(
-            TimeRange(start=window_start, end=window_end)
+            TimeRange(start=query_start, end=query_end)
         )
-    except Exception as exc:  # 日程数据不可读时不猜测
-        return _unavailable(kind, f"读取日程失败（{type(exc).__name__}）：{exc}")
+    except Exception:  # 日程数据不可读时不猜测
+        log.warning("Reminder upcoming schedule read failed", exc_info=True)
+        return _unavailable(kind, "近期日程暂时无法读取，请稍后重试。")
 
     reminders: list[ReminderItem] = []
     for item in items:
@@ -102,6 +127,11 @@ def _upcoming_interviews(
                 reference_id=item.item_id,
                 due_at=item.time_range.start,
                 source=SOURCE_SCHEDULE,
+                task_label=label,
+                business_name=item.title,
+                action_hint="请提前准备并按时参加。",
+                ends_at=item.time_range.end,
+                location=item.location,
             )
         )
     reminders.sort(key=lambda item: item.due_at or now)
@@ -119,8 +149,9 @@ def _pending_approvals(approval_service) -> ReminderGroup:
         return _unavailable(kind, "未接入模拟投递审批服务，无法读取待审批任务。")
     try:
         views = approval_service.list_task_views(limit=APPROVAL_SCAN_LIMIT)
-    except Exception as exc:
-        return _unavailable(kind, f"读取审批任务失败（{type(exc).__name__}）：{exc}")
+    except Exception:
+        log.warning("Reminder approval task read failed", exc_info=True)
+        return _unavailable(kind, "待审批任务暂时无法读取，请稍后重试。")
 
     reminders: list[ReminderItem] = []
     for view in views:
@@ -143,6 +174,14 @@ def _pending_approvals(approval_service) -> ReminderGroup:
                 reference_id=task.task_id,
                 due_at=view.record.created_at,
                 source=SOURCE_APPROVAL,
+                task_label="模拟投递",
+                business_name="",
+                action_hint=(
+                    "该审批绑定已失效，请前往投递管理重新发起。"
+                    if view.stale_reason
+                    else "请确认投递材料后完成审批。"
+                ),
+                application_id=task.application_id,
             )
         )
     reminders.sort(key=lambda item: item.due_at or datetime.min.replace(tzinfo=timezone.utc))
@@ -156,6 +195,7 @@ def _pending_approvals(approval_service) -> ReminderGroup:
     return ReminderGroup(
         kind=kind,
         available=True,
+        truncated=len(views) >= APPROVAL_SCAN_LIMIT,
         message=message,
         items=reminders,
     )
@@ -173,8 +213,9 @@ def _planning_groups(planning_store, planning_workflow) -> list[ReminderGroup]:
         return [_unavailable(kind, message) for kind in kinds]
     try:
         records = planning_store.list_task_records(limit=PLANNING_SCAN_LIMIT)
-    except Exception as exc:
-        message = f"读取规划任务失败（{type(exc).__name__}）：{exc}"
+    except Exception:
+        log.warning("Reminder planning task read failed", exc_info=True)
+        message = "规划任务暂时无法读取，请稍后重试。"
         return [_unavailable(kind, message) for kind in kinds]
 
     confirmation: list[ReminderItem] = []
@@ -186,6 +227,9 @@ def _planning_groups(planning_store, planning_workflow) -> list[ReminderGroup]:
         try:
             run = planning_workflow.inspect(task.task_id)
         except Exception:
+            log.warning(
+                "Reminder planning task inspect failed: task_id=%s", task.task_id, exc_info=True
+            )
             # 单个任务读不到进度时跳过它，但整组仍标记为"部分不可用"。
             inspect_failures += 1
             continue
@@ -207,6 +251,12 @@ def _planning_groups(planning_store, planning_workflow) -> list[ReminderGroup]:
                     reference_id=task.task_id,
                     due_at=target_start,
                     source=SOURCE_PLANNING,
+                    task_label="日程规划",
+                    business_name=title,
+                    action_hint=PLANNING_CONFIRMATION_HINTS.get(
+                        run.waiting_type, "请确认日程规划安排。"
+                    ),
+                    ends_at=target.time_range.end,
                 )
             )
         elif run.waiting_type is WaitingType.RECRUITER_REPLY:
@@ -222,6 +272,10 @@ def _planning_groups(planning_store, planning_workflow) -> list[ReminderGroup]:
                     reference_id=task.task_id,
                     due_at=target_start,
                     source=SOURCE_PLANNING,
+                    task_label="日程规划",
+                    business_name=title,
+                    action_hint="招聘方尚未回复，暂无需操作。",
+                    ends_at=target.time_range.end,
                 )
             )
         elif run.outcome in PLANNING_MANUAL_OUTCOMES:
@@ -242,6 +296,10 @@ def _planning_groups(planning_store, planning_workflow) -> list[ReminderGroup]:
                     reference_id=task.task_id,
                     due_at=target_start,
                     source=SOURCE_PLANNING,
+                    task_label="日程规划",
+                    business_name=title,
+                    action_hint="规划未能自动完成，请前往智能日程查看原因并处理。",
+                    ends_at=target.time_range.end,
                 )
             )
 
@@ -267,6 +325,7 @@ def _planning_groups(planning_store, planning_workflow) -> list[ReminderGroup]:
             # 部分失败时仍然展示已成功读取的条目，同时标记为部分不可用：
             # 两者都要，不能因为"有内容"就把失败掩盖掉。
             available=inspect_failures == 0,
+            truncated=len(records) >= PLANNING_SCAN_LIMIT,
             message=message,
             items=items,
         )

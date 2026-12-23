@@ -8,7 +8,7 @@ import { formatHeroDate, getGreeting } from '@/lib/date'
 
 const props = defineProps<{
   now: Date
-  pendingCount: number
+  pendingCount: number | null
   quote: DailyQuote
 }>()
 
@@ -37,9 +37,10 @@ const greeting = computed(() => getGreeting(props.now))
       <div class="welcome-copy">
         <p class="welcome-date">{{ dateLine }}</p>
         <h2 id="welcome-greeting" class="welcome-greeting">{{ greeting }}</h2>
-        <p class="welcome-summary">
-          今天有 <strong>{{ pendingCount }}</strong> 项求职事务需要你关注
+        <p v-if="pendingCount !== null" class="welcome-summary">
+          当前有 <strong>{{ pendingCount }}</strong> 项求职事务需要你关注
         </p>
+        <p v-else class="welcome-summary welcome-summary--unavailable">待办数量暂不可用，请稍后重新读取。</p>
         <div class="welcome-actions">
           <Button
             class="h-[35px] rounded-[9px] px-4 text-[12.5px] shadow-[0_5px_14px_rgba(99,102,241,0.2)]"
@@ -133,6 +134,10 @@ const greeting = computed(() => getGreeting(props.now))
   color: #343552;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.welcome-summary--unavailable {
+  color: #8f4452;
 }
 
 .welcome-actions {
