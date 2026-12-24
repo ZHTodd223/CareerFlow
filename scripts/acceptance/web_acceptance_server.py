@@ -37,11 +37,21 @@ def _configure_environment(runtime_dir: Path, backend: str) -> None:
     os.environ["CAREERFLOW_WORKFLOW_CHECKPOINT_FILE"] = str(
         runtime_dir / "workflows" / "checkpoint.db"
     )
+    os.environ["MAIL_DB_PATH"] = str(runtime_dir / "mail.db")
     os.environ["CAREERFLOW_STORAGE_BACKEND"] = backend
     # 显式关闭外部能力，防止任何意外付费调用；替身只在本进程内。
     os.environ["CAREERFLOW_HOST_TOKEN"] = ""
     os.environ["CHAT_API_KEY"] = ""
+    os.environ["CHAT_BASE_URL"] = ""
+    os.environ["CHAT_MODEL_NAME"] = ""
     os.environ["EMBEDDING_API_KEY"] = ""
+    os.environ["EMBEDDING_BASE_URL"] = ""
+    os.environ["EMBEDDING_MODEL_NAME"] = ""
+    os.environ["OFFERDAO_API_KEY"] = ""
+    os.environ["JOBRADAR_HOME"] = ""
+    os.environ["MAIL_IMAP_HOST"] = ""
+    os.environ["MAIL_USERNAME"] = ""
+    os.environ["MAIL_PASSWORD"] = ""
 
 
 def _reset_mysql_schema() -> None:

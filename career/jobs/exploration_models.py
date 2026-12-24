@@ -230,6 +230,7 @@ class ManualImportExtractRequest(BaseModel):
 
     record_id: str = Field(min_length=1, max_length=64)
     consented: StrictBool
+    expected_revision: int = Field(ge=0)
 
 
 class ManualImportLocalDraftRequest(BaseModel):
@@ -237,6 +238,7 @@ class ManualImportLocalDraftRequest(BaseModel):
 
     record_id: str = Field(min_length=1, max_length=64)
     draft: JobDraft
+    expected_revision: int = Field(ge=0)
 
 
 class ManualImportConfirmRequest(BaseModel):
@@ -249,6 +251,7 @@ class ManualImportConfirmRequest(BaseModel):
     origin: str = Field(default="", max_length=200)
     source_url: str | None = Field(default=None, max_length=2048)
     acknowledged: StrictBool
+    expected_revision: int = Field(ge=0)
 
 
 class ManualImportRecordResponse(BaseModel):
@@ -261,3 +264,4 @@ class ManualImportRecordResponse(BaseModel):
     extracted: bool
     confirmed_item: JobExplorationItem | None = None
     used_model: bool = False
+    revision: int = 0

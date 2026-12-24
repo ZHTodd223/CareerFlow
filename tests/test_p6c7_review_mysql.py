@@ -24,6 +24,7 @@ from career.review.models import (
 from career.review.service import JobSearchReviewService
 from career.review.workspace_service import ReviewWorkspaceService
 from career.schemas import ConfirmedResume, EvidenceFact, JobPreferences, ResumeProfile, Skill
+from tests._test_env import require_mysql_test_database
 from tests.test_db_mysql import (
     NOW,
     _feedback_schema_statements,
@@ -84,8 +85,7 @@ class P6C7ReviewMysqlTests(TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         config = MySQLConfig.from_env()
-        if not config.database.endswith("_test"):
-            raise RuntimeError("真实 MySQL 测试库名必须以 _test 结尾，拒绝清空其他数据库")
+        require_mysql_test_database(config)
         cls.database = MySQLDatabase(config)
         cls.schema = _schema_statements()
 

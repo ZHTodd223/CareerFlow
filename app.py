@@ -48,9 +48,22 @@ def _schedule_consent_key(session: str) -> str:
     return f"{SCHEDULE_CONSENT_KEY_PREFIX}:{session}"
 
 
+def _current_mail_scope() -> str:
+    """当前生效邮箱配置的来源作用域；配置不可用时返回空串。"""
+    try:
+        from career.mail.settings import MailSettings, mail_source_scope
+
+        return mail_source_scope(MailSettings())
+    except Exception:
+        return ""
+
+
 def _mail_event_consent_key(session: str) -> str:
-    """邮件事件数据授权键：只按对话隔离，不复用单封邮件识别授权。"""
-    return f"{MAIL_EVENT_CONSENT_KEY_PREFIX}:{session}"
+    """邮件事件数据授权键：按"对话 + 邮箱账户/文件夹/来源版本"隔离。
+
+    切换邮箱配置后得到新键，旧勾选状态不再生效，必须重新查看并授权。
+    """
+    return f"{MAIL_EVENT_CONSENT_KEY_PREFIX}:{session}:{_current_mail_scope() or 'unconfigured'}"
 
 
 def _material_consent_key(session: str, confirmed_at) -> str:
@@ -102,8 +115,17 @@ def _sync_tool_context(agent: ReactAgent, session: str) -> None:
         state.revoke_schedule_consent()
 
     # 邮件事件数据授权独立于单封邮件识别授权、简历授权、日程授权与材料授权。
-    if st.session_state.get(_mail_event_consent_key(session)) is True:
-        state.grant_mail_event_consent()
+    mail_scope = _current_mail_scope()
+    current_mail_key = _mail_event_consent_key(session)
+    for old_key in [
+        k
+        for k in st.session_state
+        if k.startswith(f"{MAIL_EVENT_CONSENT_KEY_PREFIX}:{session}:")
+        and k != current_mail_key
+    ]:
+        st.session_state.pop(old_key, None)
+    if st.session_state.get(current_mail_key) is True and mail_scope:
+        state.grant_mail_event_consent(mail_scope)
     else:
         state.revoke_mail_event_consent()
 
@@ -337,8 +359,9 @@ def build_app_pages():
     ]
 
 
-st.set_page_config(page_title="职序 · CareerFlow", page_icon=":material/work:", layout="wide")
-# 应用顶层先初始化/取得当前浏览器会话唯一共享的日程仓储；后续页面切换、
-# 聊天切换与 Streamlit 普通重跑都复用同一实例，ReactAgent 与页面共享它。
-get_schedule_repository()
-st.navigation(build_app_pages()).run()
+if __name__ == "__main__":
+    st.set_page_config(page_title="职序 · CareerFlow", page_icon=":material/work:", layout="wide")
+    # 应用顶层先初始化/取得当前浏览器会话唯一共享的日程仓储；后续页面切换、
+    # 聊天切换与 Streamlit 普通重跑都复用同一实例，ReactAgent 与页面共享它。
+    get_schedule_repository()
+    st.navigation(build_app_pages()).run()

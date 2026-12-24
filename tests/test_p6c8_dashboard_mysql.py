@@ -27,6 +27,7 @@ from career.mail.settings import MailSettings
 from career.schedule.planning_workspace_service import SchedulePlanningWorkspaceService
 from career.schedule.service import ScheduleService
 from career.schedule.workspace_service import ScheduleWorkspaceService
+from tests._test_env import TEST_TMP_ROOT, mark_submitted_for_test, require_mysql_test_database
 
 MYSQL = os.environ.get("RUN_MYSQL_TESTS") == "1"
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,16 +76,15 @@ class DashboardMysqlTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.config = MySQLConfig.from_env()
-        if not cls.config.database.endswith("_test"):
-            raise RuntimeError("真实 MySQL 测试库名必须以 _test 结尾，拒绝清空其他数据库")
+        require_mysql_test_database(cls.config)
         cls.database = MySQLDatabase(cls.config)
         cls.schema = [
             statement for path in SCHEMA_PATHS for statement in schema_statements(path)
         ]
 
     def setUp(self) -> None:
-        ROOT.joinpath(".runtime").mkdir(parents=True, exist_ok=True)
-        self.tmp = tempfile.TemporaryDirectory(dir=ROOT / ".runtime")
+        TEST_TMP_ROOT.mkdir(parents=True, exist_ok=True)
+        self.tmp = tempfile.TemporaryDirectory(dir=TEST_TMP_ROOT)
         self.clients: list[TestClient] = []
         with self.database.transaction() as cursor:
             cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
@@ -214,7 +214,7 @@ class DashboardMysqlTests(unittest.TestCase):
         self.assertEqual(schedule.status_code, 201, schedule.text)
         schedule_item = schedule.json()["item"]
 
-        services.applications.transition(application_id, ApplicationStatus.SUBMITTED)
+        mark_submitted_for_test(services, application_id)
         services.applications.transition(application_id, ApplicationStatus.INTERVIEWING)
         body = client.get(
             "/api/dashboard/overview",

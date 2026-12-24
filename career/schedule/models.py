@@ -30,6 +30,10 @@ class ScheduleConflictError(ScheduleError):
     """
 
 
+class ScheduleConcurrencyError(ScheduleError):
+    """编辑所基于的日程版本已过期（在仓储锁/事务内比较发现）。"""
+
+
 class ScheduleKind(StrEnum):
     """日程类型。只列当前真实需要的。"""
 

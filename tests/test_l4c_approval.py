@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+from tests._test_env import TEST_TMP_ROOT, require_mysql_test_database
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -37,7 +38,7 @@ from tests.test_db_mysql import (
     make_resume,
 )
 
-RUNTIME_DIR = Path(__file__).resolve().parents[1] / ".runtime"
+RUNTIME_DIR = TEST_TMP_ROOT
 APPROVAL_SCHEMA_PATH = Path(__file__).resolve().parents[1] / "career" / "db" / "approval_schema.sql"
 MYSQL = __import__("os").environ.get("RUN_MYSQL_TESTS") == "1"
 
@@ -448,8 +449,7 @@ class FormalApprovalMySQLTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         config = MySQLConfig.from_env()
-        if not config.database.endswith("_test"):
-            raise RuntimeError("真实 MySQL 测试库名必须以 _test 结尾，拒绝清空其他数据库")
+        require_mysql_test_database(config)
         cls.mysql_config = config
         cls.database = MySQLDatabase(config)
         cls.schema = _schema_statements()

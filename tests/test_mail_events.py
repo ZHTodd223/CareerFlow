@@ -1,4 +1,5 @@
 """B2 离线测试：全部使用合成招聘邮件与模型替身，不访问真实邮箱、真实模型或网络。"""
+from tests._test_env import TEST_TMP_ROOT
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
@@ -330,7 +331,7 @@ class MailEventServiceTests(unittest.TestCase):
         self.assertEqual(len(repository.list_events()), 2)
 
     def test_duplicate_extract_reuses_event_ids_after_sqlite_restart(self):
-        runtime = Path(__file__).resolve().parent.parent / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=runtime) as folder:
             db_path = Path(folder) / "mail.db"
@@ -433,7 +434,7 @@ class MailEventServiceTests(unittest.TestCase):
         self.assertEqual(len(repository.list_events()), 1)
 
     def test_extract_stored_reuses_b1_repository_and_is_idempotent(self):
-        runtime = Path(__file__).resolve().parent.parent / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=runtime) as folder:
             db_path = Path(folder) / "mail.db"

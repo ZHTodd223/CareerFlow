@@ -4,6 +4,7 @@
 __pycache__/
 *.py[cod]
 .runtime/
+.test-runtime/
 *.log
 .idea/
 .vscode/

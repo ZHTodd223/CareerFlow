@@ -27,6 +27,7 @@ from career.jobs.models import Job
 from career.materials.models import MaterialRecord, MaterialType
 from career.materials.service import MaterialService
 from career.schemas import ConfirmedResume
+from career.workflows.errors import ApplicationApprovalRequiredError
 
 
 def _utc_now() -> datetime:
@@ -69,7 +70,7 @@ class ApplicationService:
         return self._repository.create(application)
 
     def submit(self, application_id: str) -> Application:
-        """draft → submitted；只产生本地模拟状态。"""
+        """已禁用普通直接提交：submitted 只能由人工审批的模拟投递执行流程写入。"""
         return self.transition(application_id, ApplicationStatus.SUBMITTED)
 
     def transition(
@@ -81,6 +82,15 @@ class ApplicationService:
     ) -> Application:
         if not isinstance(to_status, ApplicationStatus):
             raise ValueError("to_status 必须是 ApplicationStatus")
+        if to_status is ApplicationStatus.SUBMITTED:
+            existing = self._repository.get(application_id)
+            if existing is None:
+                raise ApplicationNotFoundError(f"投递记录不存在：{application_id}")
+            if existing.status is ApplicationStatus.SUBMITTED:
+                return existing
+            raise ApplicationApprovalRequiredError(
+                "submitted 只能由经过人工审批的模拟投递执行流程写入；普通状态转换入口不能直接进入该状态。"
+            )
         return self._repository.update_status(
             application_id,
             to_status,
@@ -141,8 +151,8 @@ class MaterialRecordService:
         application = self._applications.get(application_id)
         if application is None:
             raise ApplicationNotFoundError(f"投递记录不存在：{application_id}")
-        if isinstance(job, Job) and job.identity != application.job.identity:
-            raise RepositoryError("材料岗位与所属投递记录的岗位不一致")
+        if isinstance(job, Job) and JobSnapshot.from_job(job) != application.job:
+            raise RepositoryError("材料岗位与所属投递记录的岗位快照不一致")
         record = self._material_service.generate(
             resume, job, material_type, consented=consented
         )

@@ -8,6 +8,7 @@ import type {
   FreeSlotResponse,
   FreeSlotsRequest,
   JobMailEvent,
+  MailMessageView,
   MailSyncResult,
   PlanningChooseRequest,
   PlanningCreateRequest,
@@ -182,10 +183,16 @@ export const scheduleApi = {
   syncMail() {
     return requestJson<MailSyncResult>('/api/schedule/mail/sync', { method: 'POST' })
   },
-  extractMail(messageId: string, consented: boolean) {
+  extractMail(message: MailMessageView, consented: boolean) {
     return requestJson<JobMailEvent[]>('/api/schedule/mail/extract', {
       method: 'POST',
-      body: JSON.stringify({ message_id: messageId, consented }),
+      body: JSON.stringify({
+        message_id: message.message_id,
+        consented,
+        account_id: message.account_id,
+        mailbox: message.mailbox,
+        source_version: message.source_version,
+      }),
     })
   },
   listPlanningTasks() {

@@ -1,6 +1,7 @@
 """P6-C3「我的简历」真实接口、持久化版本与助手可信简历联动回归。"""
 from __future__ import annotations
 
+from tests._test_env import TEST_TMP_ROOT
 import json
 import tempfile
 import threading
@@ -48,7 +49,7 @@ from career.schemas import (
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
-TMP_ROOT = ROOT / ".runtime" / "tmp"
+TMP_ROOT = TEST_TMP_ROOT
 
 
 def parse_sse(text: str) -> list[tuple[str, dict]]:

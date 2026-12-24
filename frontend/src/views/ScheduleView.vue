@@ -469,7 +469,7 @@ function closeExtract(): void {
 async function handleExtractConfirm(): Promise<void> {
   const target = extractTarget.value
   if (!target || busy.value) return
-  const ok = await extractMail(target.message_id, true)
+  const ok = await extractMail(target, true)
   if (ok) extractTarget.value = null
 }
 

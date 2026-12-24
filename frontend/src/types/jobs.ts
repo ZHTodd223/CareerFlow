@@ -181,6 +181,7 @@ export interface ManualImportRecord {
   extracted: boolean;
   confirmed_item: JobItem | null;
   used_model: boolean;
+  revision: number;
 }
 
 export interface ActiveResumeInfo {
@@ -206,9 +207,9 @@ export interface JobExplorationController {
   favoriteIdentities: () => Set<string>;
   matchBatch: (scope: ResultTab, items: JobItem[], confirmed: boolean) => Promise<MatchBatchResponse | null>;
   prepareImport: (payload: { raw_text: string; title: string; company: string; origin: string; source_url: string }) => Promise<ManualImportRecord | null>;
-  extractImport: (recordId: string, consented: boolean) => Promise<ManualImportRecord | null>;
-  saveLocalDraft: (recordId: string, draft: ManualDraftPayload) => Promise<ManualImportRecord | null>;
-  confirmImport: (payload: { record_id: string; draft: ManualDraftPayload; title: string; company: string; origin: string; source_url: string | null; acknowledged: boolean }) => Promise<ManualImportRecord | null>;
+  extractImport: (recordId: string, consented: boolean, expectedRevision: number) => Promise<ManualImportRecord | null>;
+  saveLocalDraft: (recordId: string, draft: ManualDraftPayload, expectedRevision: number) => Promise<ManualImportRecord | null>;
+  confirmImport: (payload: { record_id: string; draft: ManualDraftPayload; title: string; company: string; origin: string; source_url: string | null; acknowledged: boolean; expected_revision: number }) => Promise<ManualImportRecord | null>;
   validateMatchBatch: (batchId: string) => Promise<MatchBatchResponse | null>;
   handoffToAssistant: (sessionId: string, item: JobItem) => Promise<TrustedJobHandoffResponse | null>;
   clearFeedback: () => void;

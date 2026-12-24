@@ -20,6 +20,7 @@ from career.db import (
     MemoryMaterialRepository,
     RepositoryError,
 )
+from career.workflows.errors import ApplicationApprovalRequiredError
 from career.db.models import (
     Application,
     ApplicationSource,
@@ -233,7 +234,17 @@ class MemoryApplicationRepositoryTests(TestCase):
             service.create(make_job("synthetic-service"))
         with self.assertRaises(TypeError):
             service.create({"title": "not-a-Job"})
-        submitted = service.submit(created.application_id)
+        with self.assertRaises(ApplicationApprovalRequiredError):
+            service.submit(created.application_id)
+        with self.assertRaises(ApplicationApprovalRequiredError):
+            service.transition(created.application_id, ApplicationStatus.SUBMITTED)
+        self.assertEqual(repo.get(created.application_id).status, ApplicationStatus.DRAFT)
+        submitted = repo.update_status(
+            created.application_id,
+            ApplicationStatus.SUBMITTED,
+            reason="测试前置：模拟审批事务写入",
+            occurred_at=NOW + timedelta(seconds=1),
+        )
         self.assertEqual(submitted.status, ApplicationStatus.SUBMITTED)
         repo.update_status(created.application_id, ApplicationStatus.INTERVIEWING, occurred_at=NOW + timedelta(seconds=2))
         with self.assertRaises(ApplicationTransitionError):

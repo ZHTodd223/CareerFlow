@@ -1,4 +1,5 @@
 """B4 邮件页面测试：AppTest 驱动真实页面脚本，模型/IMAP 用合成替身，全部离线。"""
+from tests._test_env import TEST_TMP_ROOT
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
@@ -119,7 +120,7 @@ def field(at: AppTest, label: str):
 
 class MailPageTests(unittest.TestCase):
     def setUp(self):
-        runtime = Path(__file__).resolve().parent.parent / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         self._folder = tempfile.TemporaryDirectory(dir=runtime)
         self.addCleanup(self._folder.cleanup)

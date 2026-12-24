@@ -6,29 +6,29 @@
 
 | 验收项 | 命令/范围 | 结果 |
 |---|---|---|
-| 离线后端全量测试 | `CAREERFLOW_STORAGE_BACKEND=memory python -m unittest discover -s tests -q` | **通过**：Ran 1132 tests，OK（skipped=42） |
-| MySQL 集成测试 | 7 个套件分别在独立 `*_test` 空库运行，初始化/升级脚本幂等 | **通过**：24 tests 全部 OK |
+| 离线后端全量测试 | `python -m unittest discover -s tests -q`（`tests/_test_env.py` 自动隔离配置与全部运行数据路径到 `.test-runtime/run-<pid>/`；无真实密钥/外部服务） | **通过**：Ran 1154 tests，OK（skipped=43，且全部为真实模型/真实 IMAP/MySQL 等显式 opt-in 用例）；默认 `.runtime` 目录 mtime 与默认运行库文件前后一致，未被访问/创建/修改；新增继承运行目录隔离/目录安全/预设变量负向回归 |
+| MySQL 集成测试 | 10 个套件分别在独立重置的 `careerflow_audit_test`（`*_test`）库运行 schema.sql 基线，所有入口经统一测试库守卫拒绝正式库 | **通过**：全部 45 tests OK，无跳过（`test_db_mysql` 9、`test_application_management_mysql` 1、`test_job_exploration_mysql` 3、`test_course_import_mysql` 7、`test_p6c7_review_mysql` 1、`test_p6c8_dashboard_mysql` 1、`test_settings_mysql` 3、`test_i2_integration` 4、`test_l4c_approval` 7、`test_l5c_planning` 9） |
 | 前端类型检查与构建 | `npm run typecheck && npm run build && npm run build:mock` | **通过**；仅 Vite 提示构建 chunk >500 kB（非错误） |
-| Web 主线浏览器验收（memory） | `node scripts/acceptance/a2_web_mainline_acceptance.mjs --backend memory` | **通过**：173/173 断言 PASS |
-| Web 主线浏览器验收（MySQL） | 同上，`--backend mysql --reset-mysql`，隔离库 `careerflow_a2_web_test` | **通过**：173/173 断言 PASS |
-| 七个核心页面冒烟（真实模式 + 受控 Fake 模型） | 工作台/助手/简历/岗位/投递/日程/复盘 | **通过**：7/7 页面关键内容加载成功 |
+| Web 主线浏览器验收（memory） | `node scripts/acceptance/a2_web_mainline_acceptance.mjs --backend memory --runtime-dir .test-runtime/acceptance-final` | **通过**：173/173 断言 PASS，`ok=true`、`error=null` |
+| Web 主线浏览器验收（MySQL） | `node scripts/acceptance/a2_web_mainline_acceptance.mjs --backend mysql --reset-mysql`（隔离库 `careerflow_a2_web_test`，运行目录 `.test-runtime/acceptance-mysql`） | **通过**：173/173 断言 PASS，`ok=true`、`error=null` |
+| 七个核心页面冒烟（真实模式 + 受控 Fake 模型） | 工作台/助手/简历/岗位/投递/日程/复盘（真实 Vite 模式 + 隔离后端受控 Fake 简历/材料模型） | **通过**：7/7 页面 PASS，`consoleErrors=0`、API 异常 0，报告 `.test-runtime/acceptance-pages/screenshots/seven-pages-report.json` |
 
 说明：
 
-- 离线全量中的 42 项跳过均为需外部条件用例（真实模型、真实 IMAP、`RUN_MYSQL_TESTS` 外部开关等），未删减或弱化任何既有测试。
-- MySQL 集成套件：`test_db_mysql`(9)、`test_application_management_mysql`(1)、`test_job_exploration_mysql`(3)、`test_course_import_mysql`(6)、`test_p6c7_review_mysql`(1)、`test_p6c8_dashboard_mysql`(1)、`test_settings_mysql`(3)。
-- 浏览器验收报告写入已忽略的 `.runtime/a2-web-acceptance-*/screenshots/acceptance-report.json`；`consoleErrors` 仅来自脚本主动模拟真实接口失败的负向分支，不影响断言结果。
+- 离线全量中的 43 项跳过均为需外部条件用例（真实模型、真实 IMAP、`RUN_MYSQL_TESTS` 外部开关等），未删减或弱化任何既有测试；本轮针对性新增回归覆盖邮箱 A→B→A 及旧逐封请求拒绝/密码摘要不外露、继承运行目录隔离与预设变量/正式库拒绝、简历 `confirmed_at` 时区边界。
+- MySQL 集成套件：`test_db_mysql`(9)、`test_application_management_mysql`(1)、`test_job_exploration_mysql`(3)、`test_course_import_mysql`(7，含 memory/MySQL 日程同版本并发)、`test_p6c7_review_mysql`(1)、`test_p6c8_dashboard_mysql`(1)、`test_settings_mysql`(3)；另 `test_i2_integration`(4)、`test_l4c_approval`(7)、`test_l5c_planning`(9) 在 `RUN_MYSQL_TESTS=1` 下全部实际执行通过。数据库 `careerflow_audit_test` 为本轮专用隔离 `*_test` 库，未触碰正式业务库。
+- 浏览器验收报告写入隔离目录 `.test-runtime/acceptance-final/screenshots/acceptance-report.json`（未写默认 `.runtime`）；`consoleErrors` 7 条全部来自脚本主动模拟真实接口失败（502/503 等）的负向分支，不影响断言结果。浏览器脚本只验证页面操作与详情刷新幂等，不等同于服务重建或跨进程重启。
 
 ## 2. 关键链路验证清单
 
 | 验证点 | 覆盖方式与结论 |
 |---|---|
-| 待审批任务重启恢复 | `tests.test_application_approval` / `tests.test_approval_workflow` 覆盖检查点续跑、旧检查点不二次提交、首次决定优先；MySQL `test_trusted_creation_materials_approval_receipt_and_restart_consistency` 覆盖重启后状态/回执一致 |
+| 待审批任务重启恢复（分层表述） | 真正的跨进程重启：`tests.test_planning_sqlite_checkpoint`、`tests.test_l5c_planning` 以子进程 worker 启动并退出后由新进程恢复；服务/仓储重建与检查点滞后（同一进程内新建仓储与连接，不等同跨进程）：`tests.test_workflow_persistence`、`tests.test_l4c_approval` 与 MySQL `test_trusted_creation_materials_approval_receipt_and_restart_consistency`；页面/详情刷新幂等仅由浏览器主线脚本验证，不宣称跨进程重启 |
 | 数据隔离 | 仓储按 user_id 过滤；助手按「会话 × 5 scope」隔离且授权默认不跨重启恢复；运行目录/数据库名隔离，演示库校验标记与归属；`test_assistant_*`、`test_db_mysql`、`test_job_exploration_mysql`、`test_course_import_mysql` 均通过 |
 | 审批幂等 | 首次决定与唯一 `channel=simulated` 回执；拒绝不产生状态转换与回执；重复批准/刷新/并发恢复不重复；浏览器验收与 MySQL 套件均验证“一条状态事件 + 一份回执” |
 | 授权边界 | 简历提取/材料生成/岗位抽取/邮件事件/复盘均在服务层严格检查 `is True` 且先于模型客户端创建；Agent 无审批决定/授权变更/可信上下文写入权限；`CAREERFLOW_HOST_TOKEN` 未配置即 403；对应单测与 API 测试通过 |
 | 敏感信息 | 设置中心密钥不回显且保存原子；构建产物不含宿主令牌；Dashboard 已移除 `audit_detail` 且 `source` 改为面向用户的来源文案；扫描未发现提交的 `sk-`/`ghp_`/私钥或非示例文件中的宿主令牌 |
-| 废弃引用 | 旧兼容导出、旧占位视图与占位定义、历史阶段报告及预研临时脚本已删除；全仓检查无相关失效引用（`AGENTS.md`、`docs/CODEBASE_MAP.md`、`docs/modules/`、`study_tool_loop.py` 等原有未跟踪学习文件保持未改动） |
+| 废弃引用 | 旧兼容导出、旧占位视图与占位定义、历史阶段报告及预研临时脚本已删除；本轮清理正式文档中失效引用：审批实现改为 `career/workflows/application_approval.py`（不再有 `career/approval_service.py`），测试引用改为实际模块 `tests.test_l4c_approval` / `tests.test_workflow_persistence` / `tests.test_planning_sqlite_checkpoint`（不再引用不存在的 `tests.test_application_approval`），邮件变量改为 `MAIL_DB_PATH`（不再写 `CAREERFLOW_MAIL_DB`）；`study_tool_loop.py` 等原有未跟踪学习文件保持未改动 |
 | 材料事实标点重复 | `validate_generated_facts` / `revalidate_after_edit` 使用去除空白与中英文标点后的归一化键去重；新增单测 `test_duplicate_facts_differing_only_by_punctuation_are_merged` 通过 |
 | 验收截图弹窗动画残影 | 复核历史证据中全部弹窗/抽屉截图（p6c3 上传与授权弹窗、p6c5 向导与移动端弹窗、p6c9 未保存守卫弹窗），均为动画结束后的稳定帧，无残影或半透明副本；本轮新截图落在 `.runtime/`（不提交），未修改历史证据图片 |
 | 列表截断提示 | 日程工作区新增 `notices` 提示近期待面试/规划列表与 500 条读取上限截断；复盘概览新增 `applications_truncated` / `feedbacks_truncated`，前端不再在截断时显示“全部”；Dashboard 待办同时汇总不可用与不完整说明；相关单测与浏览器渲染正常 |
@@ -63,9 +63,12 @@
 - 前端生产构建存在 >500 kB 单 chunk 警告，属于可优化项，不影响功能验收。
 - 若本机全局设置 `PYTHONUTF8=1` 且 Git Bash 路径优先，Windows 权限探测相关单测（`test_settings_*`）可能因 `whoami/icacls` 输出编码/命令解析差异失败；属于测试运行环境影响，建议在默认系统编码与系统 PATH 下运行。
 - 历史证据截图中的合成数据仅用于验收，不代表真实业务记录或当前最新 UI 文案。
+- 本轮（审计 P1/P2 修复）验证结论：材料授权绑定所见简历版本/可信岗位快照（409 模型零调用）；邮箱配置来源版本使用不可复用生效代次/随机标识，A→B→A 永久失效且不暴露密码或可离线校验摘要，助手作用域、邮件工作区与逐封提取版本一致；简历 `confirmed_at` 缺失时区在可信入口与材料依赖层均被拒绝，不跳过版本一致性校验；测试环境继承运行目录时仍强制隔离并校验目录安全，所有 MySQL 集成入口统一拒绝正式库/自动默认测试库；日程同版本并发在 memory 写锁与 MySQL 事务行锁内仅一个成功、失败 409、成功版本标识可靠变化；已确认手动岗位禁止重复提取、revision 并发校验与失败重试保留；普通业务状态转换禁止进入 submitted；正式文档失效引用已清理。
+- 未验证/保留风险：真实模型、真实 IMAP、在线招聘/OfferDao 服务仍未验证；MySQL 首次建库仍需运维显式执行 `career/schema.sql` 基线（应用不自动 DDL）。
 
 ## 6. 回退方式
 
 - C1（架构整改）：`git revert <C1 合并提交>`，或回退 `refactor/c1-schedule-assembly` 分支上的提交；业务数据模型与 API 契约未变。
 - C2（清理与文档）：`git revert <C2 合并提交>` / 回退 `refactor/c2-cleanup-docs`（依赖 C1 分支，需先保留 C1 或在同一提交链上回退）；文档收敛与清理项可按提交粒度单独 revert。
+- 审计 P1/P2 修复（分支 `fix/audit-p1-p2-remediation`）：关联 PR 合并后可按提交粒度 `git revert <PR 合并提交>`，或回退该分支提交；不修改数据库结构、不删除正式业务数据、不引入新依赖、不触碰默认 `.runtime`/`.env`，回退不影响既有业务记录。
 - 所有变更不修改现有数据库结构、不删除正式业务数据、不引入新依赖；回退不影响既有业务记录与运行目录数据。

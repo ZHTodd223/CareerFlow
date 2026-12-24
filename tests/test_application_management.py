@@ -18,6 +18,7 @@ from career.business_services import build_business_services
 from career.db.errors import RepositoryUnavailableError
 from career.db.models import ApplicationStatus
 from career.feedback.models import FeedbackSource
+from career.jobs.exploration_models import job_snapshot_hash
 from career.jobs.exploration_service import JobExplorationService, TrustedJobRegistry
 from career.jobs.models import Job, RecruitType
 from career.mail.event_repository import MemoryMailEventRepository
@@ -94,6 +95,7 @@ class ApplicationManagementApiTests(unittest.TestCase):
             services=self.services,
             storage_backend="memory",
             assistant_store_path=str(Path(self.tmp.name) / "assistant.db"),
+            resume_store_path=str(Path(self.tmp.name) / "resume.db"),
             mail_event_repository=self.mail_events,
         )
         self.registry = TrustedJobRegistry(Path(self.tmp.name) / "trusted.json")
@@ -285,7 +287,10 @@ class ApplicationManagementApiTests(unittest.TestCase):
         self.current_time += timedelta(minutes=1)
         self.services.applications.transition(first_app["application_id"], ApplicationStatus.CANCELLED, reason="合成取消")
         self.current_time += timedelta(minutes=1)
-        self.services.applications.transition(second_app["application_id"], ApplicationStatus.SUBMITTED, reason="合成测试前置")
+        self.services.applications._repository.update_status(
+            second_app["application_id"], ApplicationStatus.SUBMITTED,
+            reason="合成测试前置", occurred_at=self.current_time,
+        )
         self.current_time += timedelta(minutes=1)
         self.services.applications.transition(second_app["application_id"], ApplicationStatus.INTERVIEWING, reason="合成面试")
 
@@ -563,6 +568,8 @@ class ApplicationManagementApiTests(unittest.TestCase):
                 "application_id": application_id,
                 "material_type": "cover_letter",
                 "consented": True,
+                "expected_resume_confirmed_at": iso_z(self.current_resume.confirmed_at),
+                "expected_job_snapshot_hash": job_snapshot_hash(job),
             },
         )
         self.assertEqual(denied_context.status_code, 409, denied_context.text)
@@ -581,6 +588,8 @@ class ApplicationManagementApiTests(unittest.TestCase):
                 "application_id": application_id,
                 "material_type": "cover_letter",
                 "consented": False,
+                "expected_resume_confirmed_at": iso_z(self.current_resume.confirmed_at),
+                "expected_job_snapshot_hash": job_snapshot_hash(job),
             },
         )
         self.assertEqual(no_consent.status_code, 403, no_consent.text)
@@ -593,6 +602,8 @@ class ApplicationManagementApiTests(unittest.TestCase):
                 "application_id": application_id,
                 "material_type": "cover_letter",
                 "consented": True,
+                "expected_resume_confirmed_at": iso_z(self.current_resume.confirmed_at),
+                "expected_job_snapshot_hash": job_snapshot_hash(job),
             },
         )
         self.assertEqual(generated.status_code, 201, generated.text)
@@ -705,6 +716,8 @@ class ApplicationManagementApiTests(unittest.TestCase):
                 "application_id": application_id,
                 "material_type": "cover_letter",
                 "consented": True,
+                "expected_resume_confirmed_at": old_resume_at,
+                "expected_job_snapshot_hash": job_snapshot_hash(job),
             },
         )
         self.assertEqual(generated.status_code, 201, generated.text)
@@ -721,6 +734,8 @@ class ApplicationManagementApiTests(unittest.TestCase):
                 "application_id": application_id,
                 "material_type": "greeting",
                 "consented": True,
+                "expected_resume_confirmed_at": old_resume_at,
+                "expected_job_snapshot_hash": job_snapshot_hash(job),
             },
         )
         self.assertEqual(greeting.status_code, 201, greeting.text)
@@ -759,6 +774,8 @@ class ApplicationManagementApiTests(unittest.TestCase):
                 "application_id": application_id,
                 "material_type": "greeting",
                 "consented": True,
+                "expected_resume_confirmed_at": new_resume_at,
+                "expected_job_snapshot_hash": job_snapshot_hash(job),
             },
         )
         self.assertEqual(regenerated.status_code, 201, regenerated.text)

@@ -9,6 +9,7 @@ import unittest
 
 from fastapi.testclient import TestClient
 
+from tests._test_env import require_mysql_test_database
 from career.api.app import create_app
 from career.application_workspace import ApplicationManagementService
 from career.business_services import build_business_services
@@ -80,8 +81,7 @@ class ApplicationManagementMySQLTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         config = MySQLConfig.from_env()
-        if not config.database.endswith("_test"):
-            raise RuntimeError("真实 MySQL 测试库名必须以 _test 结尾，拒绝清空其他数据库")
+        require_mysql_test_database(config)
         cls.mysql_config = config
         cls.database = MySQLDatabase(config)
         cls.schema_statements = [

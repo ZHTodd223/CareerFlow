@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from tests._test_env import TEST_TMP_ROOT
 import tempfile
 from pathlib import Path
 from unittest import TestCase
@@ -38,7 +39,7 @@ def combined_page(checkpoint_path) -> str:
 
 class ApplicationMaterialClosedLoopTests(TestCase):
     def test_shared_business_services_application_material_closed_loop(self) -> None:
-        runtime = Path(__file__).resolve().parents[1] / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         folder = tempfile.TemporaryDirectory(dir=runtime)
         self.addCleanup(folder.cleanup)

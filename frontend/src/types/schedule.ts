@@ -124,6 +124,9 @@ export interface MailMessageView {
   received_at: string
   has_attachments: boolean
   event_count: number
+  account_id: string
+  mailbox: string
+  source_version: string
 }
 
 export type MailStatusValue = 'unconfigured' | 'ready' | 'ok' | 'failed' | string
@@ -133,6 +136,7 @@ export interface MailStatusView {
   status: MailStatusValue
   account_id: string
   mailbox: string
+  source_version: string
   message_count: number
   last_sync_at: string | null
   message: string
@@ -583,7 +587,7 @@ export interface ScheduleWorkspaceController {
   updateItem: (itemId: string, payload: ScheduleUpdateRequest) => Promise<boolean>
   deleteItem: (itemId: string) => Promise<boolean>
   syncMail: () => Promise<MailSyncResult | null>
-  extractMail: (messageId: string, consented: boolean) => Promise<boolean>
+  extractMail: (message: MailMessageView, consented: boolean) => Promise<boolean>
   importCourseFile: (file: File) => Promise<CourseDraft | null>
   importCourseScreenshot: (file: File, consented: boolean) => Promise<CourseDraft | null>
   createManualDraft: (payload: CourseManualDraftRequest) => Promise<CourseDraft | null>

@@ -14,7 +14,7 @@ from career.mail.event_service import MailEventService
 from career.mail.events import JobMailEvent
 from career.mail.models import MailFetchStatus, MailboxKey, MailMessage, MailSyncResult
 from career.mail.repository import MailRepository, SqliteMailRepository
-from career.mail.settings import MailSettings
+from career.mail.settings import MailSettings, mail_source_version
 from career.mail_recognition_service import MailEventRecognitionService, MailRecognitionConsentRequired
 
 
@@ -26,6 +26,10 @@ class MailMessageNotFoundError(LookupError):
     """指定的已同步邮件不存在。"""
 
 
+class MailSourceScopeConflictError(ValueError):
+    """逐封邮件提取请求绑定的账户、文件夹或来源版本与当前配置不一致。"""
+
+
 class MailMessageView(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message_id: str
@@ -34,6 +38,9 @@ class MailMessageView(BaseModel):
     received_at: datetime
     has_attachments: bool
     event_count: int = 0
+    account_id: str = ""
+    mailbox: str = ""
+    source_version: str = ""
 
 
 class MailStatusView(BaseModel):
@@ -42,6 +49,7 @@ class MailStatusView(BaseModel):
     status: str
     account_id: str = ""
     mailbox: str = ""
+    source_version: str = ""
     message_count: int = 0
     last_sync_at: datetime | None = None
     message: str = ""
@@ -217,15 +225,38 @@ class MailScheduleService:
         else:
             status_value = "ready"
             message = "邮箱已配置，可手动同步新邮件。"
+        account_id, mailbox, source_version = self._source_binding()
         return MailStatusView(
             configured=True,
             status=status_value,
             account_id=self._mailbox.account_id,
             mailbox=self._mailbox.mailbox,
+            source_version=source_version,
             message_count=len(messages),
             last_sync_at=cursor.updated_at if cursor is not None else None,
             message=message,
         )
+
+    def _source_binding(self) -> tuple[str, str, str]:
+        """当前邮箱来源绑定：账户、文件夹与配置来源版本。"""
+        self._ensure()
+        settings = self._settings
+        if settings is None:
+            return "", "", ""
+        account_id = (
+            self._mailbox.account_id
+            if self._mailbox is not None
+            else str(getattr(settings, "mail_account_id", "") or "")
+        )
+        mailbox = (
+            self._mailbox.mailbox
+            if self._mailbox is not None
+            else str(getattr(settings, "mail_mailbox", "") or "")
+        )
+        source_version = mail_source_version(
+            settings, account_id=account_id, mailbox=mailbox
+        )
+        return account_id, mailbox, source_version
 
     @_serialized
     def list_messages(self) -> list[MailMessage]:
@@ -258,6 +289,7 @@ class MailScheduleService:
         for event in events:
             key = (event.mailbox.account_id, event.mailbox.mailbox, event.source_message_id)
             counts[key] = counts.get(key, 0) + 1
+        _, _, source_version = self._source_binding()
         views = [
             MailMessageView(
                 message_id=message.message_id,
@@ -266,6 +298,9 @@ class MailScheduleService:
                 received_at=message.received_at,
                 has_attachments=message.has_attachments,
                 event_count=counts.get((message.mailbox.account_id, message.mailbox.mailbox, message.message_id), 0),
+                account_id=message.mailbox.account_id,
+                mailbox=message.mailbox.mailbox,
+                source_version=source_version,
             )
             for message in messages
         ]
@@ -284,13 +319,39 @@ class MailScheduleService:
         return result
 
     @_serialized
-    def extract_events(self, message_id: str, *, consented: bool) -> list[JobMailEvent]:
+    def extract_events(
+        self,
+        message_id: str,
+        *,
+        consented: bool,
+        account_id: str,
+        mailbox: str,
+        source_version: str,
+    ) -> list[JobMailEvent]:
         if consented is not True:
             raise MailRecognitionConsentRequired("未获得用户明确授权，未将邮件正文发送给模型。")
         self._ensure()
         if not self._configured():
             raise MailNotConfiguredError("尚未配置只读邮箱，无法识别邮件。")
-        message = next((item for item in self.list_messages() if item.message_id == message_id), None)
+        current_account, current_mailbox, current_version = self._source_binding()
+        if (
+            account_id != current_account
+            or mailbox != current_mailbox
+            or source_version != current_version
+        ):
+            raise MailSourceScopeConflictError(
+                "当前邮箱账户、文件夹或配置来源已变化，旧请求已失效；请刷新邮件列表后重新选择并授权。"
+            )
+        message = next(
+            (
+                item
+                for item in self.list_messages()
+                if item.message_id == message_id
+                and item.mailbox.account_id == account_id
+                and item.mailbox.mailbox == mailbox
+            ),
+            None,
+        )
         if message is None:
             raise MailMessageNotFoundError("未找到已同步的邮件，请先同步邮箱。")
         if self._recognition_service is None:
@@ -354,6 +415,7 @@ __all__ = [
     "MailMessageView",
     "MailNotConfiguredError",
     "MailScheduleService",
+    "MailSourceScopeConflictError",
     "MailStatusView",
     "MailWorkspaceView",
 ]

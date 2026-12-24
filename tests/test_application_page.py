@@ -1,6 +1,7 @@
 """A4 投递记录页面测试：AppTest 驱动页面，合成简历/岗位与共享内存业务仓储。"""
 from __future__ import annotations
 
+from tests._test_env import TEST_TMP_ROOT
 import tempfile
 from pathlib import Path
 from unittest import TestCase
@@ -56,7 +57,7 @@ def application_page_script(checkpoint_path) -> str:
 
 class ApplicationPageTests(TestCase):
     def test_create_list_filter_status_and_linked_materials_empty(self) -> None:
-        runtime = Path(__file__).resolve().parents[1] / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         folder = tempfile.TemporaryDirectory(dir=runtime)
         self.addCleanup(folder.cleanup)

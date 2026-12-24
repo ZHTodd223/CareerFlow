@@ -18,6 +18,10 @@ class JobImportError(JobExplorationError):
     """手动导入流程中的可预期拒绝。"""
 
 
+class JobImportConflictError(JobImportError):
+    """手动导入记录已被其他操作更新（revision 不一致），旧请求不得覆写。"""
+
+
 class JobExplorationInvalidRequestError(JobExplorationError):
     """请求参数不满足业务规则。"""
 

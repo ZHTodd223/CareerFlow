@@ -1,6 +1,7 @@
 """B2 回归：邮件读取入口统一、延迟读取、关闭幂等与演示路径隔离。"""
 from __future__ import annotations
 
+from tests._test_env import TEST_TMP_ROOT
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import os
@@ -38,7 +39,7 @@ def make_job() -> Job:
 
 class MailLazyReadConsistencyTests(unittest.TestCase):
     def setUp(self) -> None:
-        runtime = ROOT / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         self.tmp = tempfile.TemporaryDirectory(dir=runtime)
         self.root = Path(self.tmp.name)
@@ -156,7 +157,7 @@ class MailLazyReadConsistencyTests(unittest.TestCase):
 
 class MailServiceCloseOwnershipTests(unittest.TestCase):
     def setUp(self) -> None:
-        runtime = ROOT / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         self.tmp = tempfile.TemporaryDirectory(dir=runtime)
         self.addCleanup(self.tmp.cleanup)
@@ -301,7 +302,7 @@ class MailServiceCloseOwnershipTests(unittest.TestCase):
 
 class RuntimePathIsolationTests(unittest.TestCase):
     def test_checkpoint_path_uses_env_override(self):
-        runtime = ROOT / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=runtime) as folder:
             custom = Path(folder) / "custom-checkpoint.db"
@@ -311,7 +312,7 @@ class RuntimePathIsolationTests(unittest.TestCase):
     def test_demo_bootstrap_isolates_all_persistent_paths(self):
         from demo import demo_app
 
-        runtime = ROOT / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=runtime) as folder:
             fake_root = Path(folder)
