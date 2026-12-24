@@ -1,6 +1,6 @@
 """P6-A 合成演示数据初始化入口（独立演示库、独立运行目录；只写入合成样例）。
 
-用法（详见 README 与 docs/P6-A.md）：
+用法（详见 README 与 docs/ACCEPTANCE.md）：
     uv run python -m career.demo_seed init
     uv run python -m career.demo_seed init --database careerflow_demo --reset-demo
 

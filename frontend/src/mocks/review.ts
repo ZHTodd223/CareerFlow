@@ -295,6 +295,8 @@ export function createMockReviewStore() {
       active_resume: resume,
       total_application_count: applications.length,
       warnings: ['当前为合成演示数据：所有企业、岗位、反馈与简历均为虚构，不代表任何真实记录。'],
+      applications_truncated: false,
+      feedbacks_truncated: false,
     }
   }
 

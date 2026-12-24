@@ -434,6 +434,26 @@ class CoverLetterClosedLoopTests(unittest.TestCase):
         _, record = generate(parts=["我曾在青禾合成制造有限公司实习。"], facts=[])
         self.assertTrue(record.draft.unsupported_claims)
 
+    def test_duplicate_facts_differing_only_by_punctuation_are_merged(self):
+        _, record = generate(
+            parts=[],
+            facts=[
+                {
+                    "statement": "我掌握 Python。",
+                    "resume_field": "profile.skills",
+                    "evidence": "技能：Python",
+                },
+                {
+                    "statement": "我掌握 Python！",
+                    "resume_field": "profile.skills",
+                    "evidence": "技能：Python",
+                },
+            ],
+        )
+        matching = [fact for fact in record.draft.facts if "Python" in fact.statement]
+        self.assertEqual(len(matching), 1)
+        self.assertEqual(record.draft.unsupported_claims, [])
+
     def test_fact_missing_from_content_is_unsupported(self):
         _, record = generate(
             parts=[],

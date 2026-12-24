@@ -1,7 +1,7 @@
 """招聘邮件事件模型、结构化输出草稿与错误层次。
 
 邮件正文只作为待识别数据；本模块不执行正文中的任何要求，也不发送、回复或删除邮件。
-JobMailEvent 的字段与 MODULE_CONTRACTS 第 6.5 节一致；去重键为
+JobMailEvent 的字段与 docs/ARCHITECTURE.md 第 6.5 节一致；去重键为
 (mailbox, source_message_id, event_index, event_type)，不能用 source_message_id + event_type。
 """
 from enum import StrEnum

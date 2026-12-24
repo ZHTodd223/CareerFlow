@@ -18,7 +18,7 @@ from typing import TypedDict
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-# 与 ``MODULE_CONTRACTS.md`` §5.3 的 ``ApplicationStatus.DRAFT`` 取值一致。
+# 与 ``docs/ARCHITECTURE.md`` §5.3 的 ``ApplicationStatus.DRAFT`` 取值一致。
 # A2 的 ``career/db/models.py`` 尚未实现，这里不复制一份枚举（那会形成两套真相），
 # 只用契约里已经写定的字符串值；A2 合并后改为直接引用其枚举。
 DRAFT_STATUS = "draft"

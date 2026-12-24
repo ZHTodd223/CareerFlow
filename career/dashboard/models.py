@@ -59,11 +59,6 @@ class DashboardPendingItem(BaseModel):
     due_at: AwareDatetime | None = None
     reference_id: str = Field(default="", max_length=64)
     source: str = Field(default="", max_length=200)
-    audit_detail: str = Field(
-        default="",
-        max_length=800,
-        description="仅供服务端/审计消费者保留的原始提醒详情，不在首页默认渲染。",
-    )
 
 
 class DashboardPending(BaseModel):

@@ -714,6 +714,7 @@ export function buildMockWorkspace(
       supported: true,
       message: '演示模式：合成视觉能力状态，不会调用模型或发送截图。',
     },
+    notices: [],
   })
 }
 

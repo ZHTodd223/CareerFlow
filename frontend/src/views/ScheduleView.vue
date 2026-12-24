@@ -871,6 +871,10 @@ void describeConflictDetail
           <button type="button" aria-label="关闭成功提示" @click="notice = ''"><X :size="13" /></button>
         </div>
       </div>
+      <div v-if="workspace.notices.length" class="feedback-banner is-warning" role="status" data-testid="schedule-truncation-notices">
+        <TriangleAlert :size="15" />
+        <span>{{ workspace.notices.join('；') }}</span>
+      </div>
 
       <section class="stat-grid" aria-label="日程概览">
         <article class="stat-card surface-card" data-testid="stat-today">
@@ -1201,6 +1205,7 @@ void describeConflictDetail
 .feedback-banner button:hover { background: rgba(0, 0, 0, 0.05); opacity: 1; }
 .feedback-banner.is-error { border-color: #f0cdcb; background: #fff5f4; color: #a74646; }
 .feedback-banner.is-success { border-color: #cae8d8; background: #f1fbf5; color: #22784d; }
+.feedback-banner.is-warning { border-color: #f0d6a8; background: #fff8ec; color: #8a5a15; }
 
 .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .stat-card { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 11px 13px; }

@@ -66,6 +66,8 @@ export interface ReviewOverview {
   active_resume: ReviewResumeSummary | null
   total_application_count: number
   warnings: string[]
+  applications_truncated: boolean
+  feedbacks_truncated: boolean
 }
 
 export interface ReviewSelectionItem {
