@@ -18,7 +18,11 @@ from career.db.models import (
     JobSnapshot,
     StoredMaterial,
 )
-from career.db.repositories import ApplicationRepository, MaterialRepository
+from career.db.repositories import (
+    ApplicationRepository,
+    MaterialRepository,
+    ensure_material_expected_state,
+)
 from career.jobs.models import Job
 from career.materials.models import MaterialRecord, MaterialType
 from career.materials.service import MaterialService
@@ -156,26 +160,50 @@ class MaterialRecordService:
         content: str,
         *,
         resume: ConfirmedResume,
+        expected_revision: int,
+        expected_confirmed_at: datetime | None,
     ) -> StoredMaterial:
         stored = self._require(material_id)
+        ensure_material_expected_state(
+            stored,
+            expected_revision=expected_revision,
+            expected_confirmed_at=expected_confirmed_at,
+        )
         updated = self._material_service.update_draft(
             stored, content, resume=resume
         )
         if not isinstance(updated, StoredMaterial):
             raise RepositoryError("材料服务返回了缺少服务端身份的记录，未保存")
-        return self._materials.save(updated, application_id=stored.application_id)
+        return self._materials.update_checked(
+            updated,
+            expected_revision=expected_revision,
+            expected_confirmed_at=expected_confirmed_at,
+        )
 
     def confirm(
         self,
         material_id: str,
         *,
         acknowledged: bool = False,
+        expected_revision: int,
+        expected_confirmed_at: datetime | None,
     ) -> StoredMaterial:
         stored = self._require(material_id)
+        ensure_material_expected_state(
+            stored,
+            expected_revision=expected_revision,
+            expected_confirmed_at=expected_confirmed_at,
+            idempotent_confirmed=True,
+        )
         updated = self._material_service.confirm(stored, acknowledged=acknowledged)
         if not isinstance(updated, StoredMaterial):
             raise RepositoryError("材料服务返回了缺少服务端身份的记录，未保存")
-        return self._materials.save(updated, application_id=stored.application_id)
+        return self._materials.update_checked(
+            updated,
+            expected_revision=expected_revision,
+            expected_confirmed_at=expected_confirmed_at,
+            idempotent_confirmed=True,
+        )
 
     def _require(self, material_id: str) -> StoredMaterial:
         stored = self._materials.get(material_id)

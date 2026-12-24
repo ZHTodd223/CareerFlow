@@ -26,6 +26,7 @@ from career.materials.models import (
     MaterialFact,
     MaterialGenerationOutput,
     MaterialRecord,
+    confirmed_matches_draft,
 )
 from career.materials.prompts import PROMPT_FILES, build_material_messages, load_material_prompt
 from career.schemas import (
@@ -810,6 +811,25 @@ class ConfirmGateTests(unittest.TestCase):
         confirmed = service.confirm(record, acknowledged=True)
         self.assertEqual(confirmed.confirmed.resume_confirmed_at, SYNTHETIC_CONFIRMED_AT)
         self.assertEqual(confirmed.confirmed.job_identity, make_job().identity)
+
+    def test_confirmation_state_is_distinct_from_revision_and_detects_mismatch(self):
+        service, record = generate(parts=["尊敬的招聘负责人："], facts=[])
+        confirmed = service.confirm(record, acknowledged=True)
+        # 确认不递增 revision：必须同时比较确认状态才能识别“同版本已确认”。
+        self.assertEqual(confirmed.revision, record.revision)
+        self.assertIsNotNone(confirmed.confirmed)
+        self.assertTrue(confirmed_matches_draft(confirmed))
+        self.assertFalse(confirmed_matches_draft(record))
+
+        # 同版本快照与当前草稿正文不一致时，共享判断能识别并重新生成新快照。
+        tampered_draft = confirmed.draft.model_copy(
+            deep=True, update={"content": confirmed.draft.content + "被篡改的正文"}
+        )
+        mismatched = confirmed.model_copy(deep=True, update={"draft": tampered_draft})
+        self.assertFalse(confirmed_matches_draft(mismatched))
+        replaced = service.confirm(mismatched, acknowledged=True)
+        self.assertEqual(replaced.confirmed.content, tampered_draft.content)
+        self.assertGreaterEqual(replaced.confirmed.confirmed_at, confirmed.confirmed.confirmed_at)
 
 
 class MaterialTypeExpansionTests(unittest.TestCase):

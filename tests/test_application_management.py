@@ -154,7 +154,10 @@ class ApplicationManagementApiTests(unittest.TestCase):
             consented=True,
         )
         return self.services.materials.confirm(
-            generated.material_id, acknowledged=True
+            generated.material_id,
+            acknowledged=True,
+            expected_revision=generated.revision,
+            expected_confirmed_at=None,
         )
 
     def new_session(self, title: str = "投递分析") -> str:

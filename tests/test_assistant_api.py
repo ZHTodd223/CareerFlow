@@ -609,7 +609,10 @@ class ApprovalApiTests(AssistantApiTestBase):
         )
         self.assertEqual(material_response.status_code, 201, material_response.text)
         material_id = material_response.json()["material_id"]
-        confirm_response = client.post(f"/api/materials/{material_id}/confirm", json={"acknowledged": True})
+        confirm_response = client.post(
+            f"/api/materials/{material_id}/confirm",
+            json={"acknowledged": True, "expected_revision": 0, "expected_confirmed_at": None},
+        )
         self.assertEqual(confirm_response.status_code, 200, confirm_response.text)
         return application_id, material_id, material_response.json()["job_identity"]
 
@@ -747,10 +750,19 @@ class ApprovalApiTests(AssistantApiTestBase):
             material_id,
             stored.draft.content + "感谢您的审阅。",
             resume=make_resume(),
+            expected_revision=stored.revision,
+            expected_confirmed_at=(
+                stored.confirmed.confirmed_at if stored.confirmed is not None else None
+            ),
         )
         self.assertIsNone(changed.confirmed)
         self.assertGreater(changed.revision, stored.revision)
-        confirmed = self.services.materials.confirm(material_id, acknowledged=True)
+        confirmed = self.services.materials.confirm(
+            material_id,
+            acknowledged=True,
+            expected_revision=changed.revision,
+            expected_confirmed_at=None,
+        )
         self.assertIsNotNone(confirmed.confirmed)
         third = client.post(
             f"/api/assistant/sessions/{session_id}/approvals",

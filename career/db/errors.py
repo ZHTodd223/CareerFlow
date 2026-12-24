@@ -25,10 +25,15 @@ class MaterialNotFoundError(RepositoryError):
     """按 material_id 更新材料记录时记录不存在。"""
 
 
+class MaterialConflictError(RepositoryError):
+    """材料版本或确认状态已变化，本次写入基于过期快照。"""
+
+
 __all__ = [
     "ApplicationDuplicateError",
     "ApplicationNotFoundError",
     "ApplicationTransitionError",
+    "MaterialConflictError",
     "MaterialNotFoundError",
     "RepositoryError",
     "RepositoryUnavailableError",

@@ -199,6 +199,7 @@ class ApiDocsAndHealthTests(ApiTestBase):
             "/api/resumes/draft/pages/{page}": {"get"},
             "/api/materials/generate": {"post"},
             "/api/materials/{material_id}": {"get"},
+            "/api/materials/{material_id}/draft": {"patch"},
             "/api/materials/{material_id}/confirm": {"post"},
             "/api/applications": {"get", "post"},
             "/api/applications/workspace": {"get"},
@@ -294,6 +295,7 @@ class ApiDocsAndHealthTests(ApiTestBase):
             "ApplicationCreateRequest",
             "ApplicationResponse",
             "MaterialGenerateRequest",
+            "MaterialDraftUpdateRequest",
             "MaterialConfirmRequest",
             "MaterialResponse",
             "FavoriteCreateRequest",
@@ -312,7 +314,19 @@ class ApiDocsAndHealthTests(ApiTestBase):
         self.assertIn("consented", generate_props)
         self.assertNotIn("resume", generate_props)
         self.assertNotIn("job", generate_props)
-        self.assertIn("acknowledged", schemas["MaterialConfirmRequest"]["properties"])
+        confirm_props = schemas["MaterialConfirmRequest"]["properties"]
+        self.assertIn("acknowledged", confirm_props)
+        self.assertIn("expected_revision", confirm_props)
+        self.assertIn("expected_confirmed_at", confirm_props)
+        self.assertEqual(
+            set(schemas["MaterialConfirmRequest"]["required"]),
+            {"acknowledged", "expected_revision", "expected_confirmed_at"},
+        )
+        update_props = schemas["MaterialDraftUpdateRequest"]["properties"]
+        for name in ("session_id", "expected_revision", "expected_confirmed_at", "content"):
+            self.assertIn(name, update_props)
+        self.assertNotIn("resume", update_props)
+        self.assertNotIn("job", update_props)
         self.assertIn("consented", schemas["ResumeExtractRequest"]["properties"])
         self.assertIn("acknowledged", schemas["ResumeConfirmRequest"]["properties"])
         self.assertNotIn("raw_text", schemas["ResumeWorkspaceResponse"]["properties"])
@@ -477,8 +491,13 @@ class MaterialApiTests(ApiTestBase):
         self.assertEqual(fetched.status_code, 200)
         self.assertEqual(fetched.json(), body)
 
+        confirm_payload = {
+            "acknowledged": True,
+            "expected_revision": 0,
+            "expected_confirmed_at": None,
+        }
         confirmed = self.client.post(
-            f"/api/materials/{material_id}/confirm", json={"acknowledged": True}
+            f"/api/materials/{material_id}/confirm", json=confirm_payload
         )
         self.assertEqual(confirmed.status_code, 200, confirmed.text)
         confirmed_body = confirmed.json()
@@ -486,6 +505,15 @@ class MaterialApiTests(ApiTestBase):
         self.assertEqual(confirmed_body["confirmed"]["content"], body["draft"]["content"])
         self.assertEqual(confirmed_body["confirmed"]["job_identity"], "job_radar:api-job-1")
         self.assertEqual(self.model.calls, 1)
+        # 同一请求重复确认保持幂等，返回同一确认快照。
+        repeated = self.client.post(
+            f"/api/materials/{material_id}/confirm", json=confirm_payload
+        )
+        self.assertEqual(repeated.status_code, 200, repeated.text)
+        self.assertEqual(
+            repeated.json()["confirmed"]["confirmed_at"],
+            confirmed_body["confirmed"]["confirmed_at"],
+        )
         reread = self.client.get(f"/api/materials/{material_id}")
         self.assertEqual(reread.json()["confirmed"]["content"], body["draft"]["content"])
 
@@ -560,9 +588,14 @@ class MaterialApiTests(ApiTestBase):
         self.trust_session()
 
         # 缺记录与确认门的错误映射。
+        missing_confirm = {
+            "acknowledged": True,
+            "expected_revision": 0,
+            "expected_confirmed_at": None,
+        }
         self.assert_error(self.client.get("/api/materials/missing"), 404, "material_not_found")
         self.assert_error(
-            self.client.post("/api/materials/missing/confirm", json={"acknowledged": True}),
+            self.client.post("/api/materials/missing/confirm", json=missing_confirm),
             404,
             "material_not_found",
         )
@@ -570,7 +603,21 @@ class MaterialApiTests(ApiTestBase):
         self.assertEqual(generated.status_code, 201, generated.text)
         material_id = generated.json()["material_id"]
         self.assertEqual(self.model.calls, 1)
-        for bad_body in ({"acknowledged": 1}, {"acknowledged": "true"}, {"acknowledged": None}, {"acknowledged": True, "confirmed": {}}):
+        valid_confirm = {
+            "acknowledged": True,
+            "expected_revision": 0,
+            "expected_confirmed_at": None,
+        }
+        for bad_body in (
+            {"acknowledged": 1, "expected_revision": 0, "expected_confirmed_at": None},
+            {"acknowledged": "true", "expected_revision": 0, "expected_confirmed_at": None},
+            {"acknowledged": None, "expected_revision": 0, "expected_confirmed_at": None},
+            {"acknowledged": True, "expected_revision": 0, "expected_confirmed_at": None, "confirmed": {}},
+            {"acknowledged": True, "expected_confirmed_at": None},
+            {"acknowledged": True, "expected_revision": 0},
+            {"acknowledged": True, "expected_revision": -1, "expected_confirmed_at": None},
+            {"acknowledged": True, "expected_revision": 0, "expected_confirmed_at": "not-a-date"},
+        ):
             self.assertEqual(
                 self.client.post(f"/api/materials/{material_id}/confirm", json=bad_body).status_code,
                 422,
@@ -578,12 +625,18 @@ class MaterialApiTests(ApiTestBase):
             )
         self.assertEqual(self.client.post(f"/api/materials/{material_id}/confirm").status_code, 422)
         denied_confirm = self.client.post(
-            f"/api/materials/{material_id}/confirm", json={"acknowledged": False}
+            f"/api/materials/{material_id}/confirm",
+            json={**valid_confirm, "acknowledged": False},
         )
         self.assert_error(denied_confirm, 400, "material_confirmation_required")
         self.assertIsNone(self.client.get(f"/api/materials/{material_id}").json()["confirmed"])
         self.assertEqual(self.client.get("/api/materials/" + "x" * 37).status_code, 422)
-        self.assertEqual(self.client.post("/api/materials/" + "x" * 37 + "/confirm", json={"acknowledged": True}).status_code, 422)
+        self.assertEqual(
+            self.client.post(
+                "/api/materials/" + "x" * 37 + "/confirm", json=valid_confirm
+            ).status_code,
+            422,
+        )
 
     def test_unresolved_claims_still_output_but_cannot_confirm(self):
         self.services, self.database, self.model = make_services(
@@ -601,13 +654,197 @@ class MaterialApiTests(ApiTestBase):
         self.assertEqual(body["draft"]["unsupported_claims"][0]["statement"], "我叫王小明，今年24岁，精通量子计算。")
         material_id = body["material_id"]
         blocked = self.client.post(
-            f"/api/materials/{material_id}/confirm", json={"acknowledged": True}
+            f"/api/materials/{material_id}/confirm",
+            json={
+                "acknowledged": True,
+                "expected_revision": 0,
+                "expected_confirmed_at": None,
+            },
         )
         self.assert_error(blocked, 409, "material_unresolved_claims")
         reread = self.client.get(f"/api/materials/{material_id}")
         self.assertEqual(reread.status_code, 200)
         self.assertIsNone(reread.json()["confirmed"])
         self.assertGreater(len(reread.json()["draft"]["unsupported_claims"]), 0)
+
+    def edit_payload(
+        self,
+        *,
+        content: str = "您好！\n\n感谢您阅读修改后的材料。",
+        expected_revision: int = 0,
+        expected_confirmed_at=None,
+        **overrides,
+    ) -> dict:
+        payload = {
+            "session_id": self.session_id,
+            "expected_revision": expected_revision,
+            "expected_confirmed_at": expected_confirmed_at,
+            "content": content,
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_edit_draft_revalidates_and_rejects_invalid_or_untrusted_writes(self):
+        application = self.create_application()
+        self.trust_session()
+        generated = self.generate(application["application_id"])
+        self.assertEqual(generated.status_code, 201, generated.text)
+        material_id = generated.json()["material_id"]
+        self.assertEqual(self.model.calls, 1)
+
+        edited = self.client.patch(
+            f"/api/materials/{material_id}/draft",
+            json=self.edit_payload(content="您好！\n\n我掌握 Python。"),
+        )
+        self.assertEqual(edited.status_code, 200, edited.text)
+        body = edited.json()
+        self.assertEqual(body["revision"], 1)
+        self.assertEqual(body["draft"]["revision"], 1)
+        self.assertIsNone(body["confirmed"])
+        self.assertEqual(self.model.calls, 1)
+
+        # 缺少可信会话上下文时拒绝写入，不落库。
+        untrusted = self.client.patch(
+            f"/api/materials/{material_id}/draft",
+            json=self.edit_payload(
+                expected_revision=1, session_id="untrusted-session", content="不可信修改"
+            ),
+        )
+        self.assert_error(untrusted, 409, "trusted_material_context_missing")
+        self.assertIn("我掌握 Python", self.client.get(f"/api/materials/{material_id}").json()["draft"]["content"])
+
+        # 简历版本与草稿不一致时拒绝写入。
+        old_resume = make_resume().model_copy(
+            update={"confirmed_at": datetime(2026, 12, 2, tzinfo=timezone.utc)}
+        )
+        self.trust_resume(old_resume)
+        stale_resume = self.client.patch(
+            f"/api/materials/{material_id}/draft",
+            json=self.edit_payload(expected_revision=1, content="按旧简历修改"),
+        )
+        self.assert_error(stale_resume, 400, "material_input_invalid")
+        self.trust_session()
+
+        # 空正文被材料业务规则拒绝。
+        blank = self.client.patch(
+            f"/api/materials/{material_id}/draft",
+            json=self.edit_payload(expected_revision=1, content="   "),
+        )
+        self.assert_error(blank, 422, "material_validation_failed")
+
+        # 缺字段、伪造字段与非严格类型均在请求边界 422。
+        for bad in (
+            {"expected_revision": 1, "expected_confirmed_at": None, "content": "x"},
+            {"session_id": self.session_id, "expected_confirmed_at": None, "content": "x"},
+            {"session_id": self.session_id, "expected_revision": 1, "content": "x"},
+            {**self.edit_payload(expected_revision=1), "resume": resume_payload()},
+            {**self.edit_payload(expected_revision=1), "job": job_payload()},
+            {**self.edit_payload(expected_revision=1), "confirmed": {}},
+            {**self.edit_payload(expected_revision=1), "unsupported_statements": []},
+            self.edit_payload(expected_revision=-1),
+            self.edit_payload(expected_revision=1, expected_confirmed_at="not-a-date"),
+        ):
+            self.assertEqual(
+                self.client.patch(f"/api/materials/{material_id}/draft", json=bad).status_code,
+                422,
+                bad,
+            )
+        self.assert_error(
+            self.client.patch("/api/materials/missing/draft", json=self.edit_payload()),
+            404,
+            "material_not_found",
+        )
+        self.assertEqual(
+            self.client.patch(
+                "/api/materials/" + "x" * 37 + "/draft", json=self.edit_payload()
+            ).status_code,
+            422,
+        )
+
+    def test_concurrent_windows_edit_and_confirm_conflict_without_overwrite(self):
+        application = self.create_application()
+        self.trust_session()
+
+        # 1) 先后编辑：旧窗口冲突，不覆盖较新正文。
+        first = self.generate(application["application_id"]).json()
+        first_id = first["material_id"]
+        newer = self.client.patch(
+            f"/api/materials/{first_id}/draft",
+            json=self.edit_payload(content="窗口 A 的新正文。"),
+        )
+        self.assertEqual(newer.status_code, 200, newer.text)
+        stale_edit = self.client.patch(
+            f"/api/materials/{first_id}/draft",
+            json=self.edit_payload(content="窗口 B 的旧正文。"),
+        )
+        self.assert_error(stale_edit, 409, "material_conflict")
+        current = self.client.get(f"/api/materials/{first_id}").json()
+        self.assertEqual(current["revision"], 1)
+        self.assertEqual(current["draft"]["content"], newer.json()["draft"]["content"])
+        self.assertIn("窗口 A", current["draft"]["content"])
+
+        # 2) 先编辑后确认：旧窗口的确认请求冲突，不替代已编辑内容。
+        second_id = self.generate(application["application_id"]).json()["material_id"]
+        edited = self.client.patch(
+            f"/api/materials/{second_id}/draft",
+            json=self.edit_payload(content="编辑后的最新正文。"),
+        )
+        self.assertEqual(edited.status_code, 200, edited.text)
+        stale_confirm = self.client.post(
+            f"/api/materials/{second_id}/confirm",
+            json={
+                "acknowledged": True,
+                "expected_revision": 0,
+                "expected_confirmed_at": None,
+            },
+        )
+        self.assert_error(stale_confirm, 409, "material_conflict")
+        current = self.client.get(f"/api/materials/{second_id}").json()
+        self.assertEqual(current["revision"], 1)
+        self.assertIsNone(current["confirmed"])
+        self.assertIn("编辑后的最新正文", current["draft"]["content"])
+
+        # 3) 先确认后旧窗口编辑：旧编辑冲突并保留确认快照。
+        third_id = self.generate(application["application_id"]).json()["material_id"]
+        confirm_payload = {
+            "acknowledged": True,
+            "expected_revision": 0,
+            "expected_confirmed_at": None,
+        }
+        confirmed = self.client.post(
+            f"/api/materials/{third_id}/confirm", json=confirm_payload
+        )
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        confirmed_at = confirmed.json()["confirmed"]["confirmed_at"]
+        stale_old_edit = self.client.patch(
+            f"/api/materials/{third_id}/draft",
+            json=self.edit_payload(content="旧窗口覆盖已确认材料。", expected_confirmed_at=None),
+        )
+        self.assert_error(stale_old_edit, 409, "material_conflict")
+        current = self.client.get(f"/api/materials/{third_id}").json()
+        self.assertIsNotNone(current["confirmed"])
+        self.assertEqual(current["confirmed"]["confirmed_at"], confirmed_at)
+        self.assertEqual(current["confirmed"]["content"], confirmed.json()["confirmed"]["content"])
+
+        # 同一确认请求重复提交保持幂等。
+        repeated = self.client.post(
+            f"/api/materials/{third_id}/confirm", json=confirm_payload
+        )
+        self.assertEqual(repeated.status_code, 200, repeated.text)
+        self.assertEqual(repeated.json()["confirmed"]["confirmed_at"], confirmed_at)
+
+        # 用户明确针对当前已确认快照发起编辑：允许重新核验并使旧确认失效。
+        allowed = self.client.patch(
+            f"/api/materials/{third_id}/draft",
+            json=self.edit_payload(
+                content="主动修改已确认材料。", expected_confirmed_at=confirmed_at
+            ),
+        )
+        self.assertEqual(allowed.status_code, 200, allowed.text)
+        after_edit = allowed.json()
+        self.assertEqual(after_edit["revision"], 1)
+        self.assertIsNone(after_edit["confirmed"])
+        self.assertIn("主动修改已确认材料", after_edit["draft"]["content"])
 
     def test_model_failure_maps_to_502_without_partial_record(self):
         self.services, self.database, self.model = make_services(
@@ -694,7 +931,12 @@ class ApiRepresentativeClosureTests(ApiTestBase):
         self.assertEqual(generated.status_code, 201, generated.text)
         material_id = generated.json()["material_id"]
         confirmed = self.client.post(
-            f"/api/materials/{material_id}/confirm", json={"acknowledged": True}
+            f"/api/materials/{material_id}/confirm",
+            json={
+                "acknowledged": True,
+                "expected_revision": 0,
+                "expected_confirmed_at": None,
+            },
         )
         self.assertEqual(confirmed.status_code, 200, confirmed.text)
         self.assertIsNotNone(confirmed.json()["confirmed"])

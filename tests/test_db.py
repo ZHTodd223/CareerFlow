@@ -12,6 +12,7 @@ from career.db import (
     ApplicationDuplicateError,
     ApplicationNotFoundError,
     ApplicationTransitionError,
+    MaterialConflictError,
     MaterialNotFoundError,
     MemoryApplicationRepository,
     MemoryDatabase,
@@ -354,27 +355,49 @@ class MaterialRecordServiceTests(TestCase):
         self.assertEqual(len(self.service.list_by_application("app-1")), 1)
 
         edited = self.service.update_draft(
-            generated.material_id, "您好！\n\n期待与您进一步沟通。", resume=self.resume
+            generated.material_id,
+            "您好！\n\n期待与您进一步沟通。",
+            resume=self.resume,
+            expected_revision=0,
+            expected_confirmed_at=None,
         )
         self.assertEqual(edited.revision, 1)
         self.assertEqual(edited.created_at, generated.created_at)
         self.assertIsNone(edited.confirmed)
         self.assertEqual(self.service.get(generated.material_id).draft.content, edited.draft.content)
         with self.assertRaises(MaterialConfirmationRequired):
-            self.service.confirm(generated.material_id)
+            self.service.confirm(
+                generated.material_id,
+                expected_revision=1,
+                expected_confirmed_at=None,
+            )
         self.assertIsNone(self.service.get(generated.material_id).confirmed)
 
-        confirmed = self.service.confirm(generated.material_id, acknowledged=True)
+        confirmed = self.service.confirm(
+            generated.material_id,
+            acknowledged=True,
+            expected_revision=1,
+            expected_confirmed_at=None,
+        )
         self.assertIsNotNone(confirmed.confirmed)
         self.assertEqual(confirmed.confirmed.content, edited.draft.content)
         self.assertEqual(confirmed.revision, 1)
         self.assertEqual(self.service.get(generated.material_id).confirmed.content, edited.draft.content)
-        # 同一草稿重复确认幂等，不改变确认时间。
-        again = self.service.confirm(generated.material_id, acknowledged=True)
+        # 同一草稿重复确认幂等，不改变确认时间（沿用首次请求携带的旧确认状态）。
+        again = self.service.confirm(
+            generated.material_id,
+            acknowledged=True,
+            expected_revision=1,
+            expected_confirmed_at=None,
+        )
         self.assertEqual(again.confirmed.confirmed_at, confirmed.confirmed.confirmed_at)
 
         reedited = self.service.update_draft(
-            generated.material_id, "您好！\n\n感谢您阅读，期待进一步交流。", resume=self.resume
+            generated.material_id,
+            "您好！\n\n感谢您阅读，期待进一步交流。",
+            resume=self.resume,
+            expected_revision=1,
+            expected_confirmed_at=confirmed.confirmed.confirmed_at,
         )
         self.assertEqual(reedited.revision, 2)
         self.assertIsNone(reedited.confirmed)
@@ -389,7 +412,12 @@ class MaterialRecordServiceTests(TestCase):
         self.assertEqual(len(self.model.calls), 0)
         self.assertEqual(self.service.list_by_application("app-1"), [])
         with self.assertRaises(MaterialNotFoundError):
-            self.service.confirm("missing", acknowledged=True)
+            self.service.confirm(
+                "missing",
+                acknowledged=True,
+                expected_revision=0,
+                expected_confirmed_at=None,
+            )
 
         claim = MaterialFact(statement="我精通量子计算。", resume_field="profile.skills", evidence="")
         bad = MaterialRecord(
@@ -409,11 +437,116 @@ class MaterialRecordServiceTests(TestCase):
         client_copy.draft.unsupported_claims.clear()
         client_copy.unsupported_statements.clear()
         with self.assertRaises(MaterialUnresolvedClaims):
-            self.service.confirm(stored.material_id, acknowledged=True)
+            self.service.confirm(
+                stored.material_id,
+                acknowledged=True,
+                expected_revision=stored.revision,
+                expected_confirmed_at=None,
+            )
         server_copy = self.service.get(stored.material_id)
         self.assertIsNone(server_copy.confirmed)
         self.assertEqual(server_copy.unsupported_statements, [claim.statement])
         self.assertEqual(len(server_copy.draft.unsupported_claims), 1)
+
+    def test_stale_edit_and_confirm_snapshots_never_overwrite_newer_state(self):
+        def generate(job_id: str) -> StoredMaterial:
+            job = make_job(job_id)
+            application = self.applications.create(make_application(f"app-{job_id}", job))
+            return self.service.generate(
+                application.application_id,
+                self.resume,
+                job,
+                MaterialType.COVER_LETTER,
+                consented=True,
+            )
+
+        # 1) 两个窗口读到同一草稿，先后编辑：旧窗口冲突，不覆盖新正文。
+        first = generate("concurrent-edit")
+        window_a = self.service.get(first.material_id)
+        window_b = self.service.get(first.material_id)
+        self.assertEqual(window_a.revision, 0)
+        self.assertEqual(window_b.revision, 0)
+        edited = self.service.update_draft(
+            first.material_id,
+            "窗口 A 的新正文。",
+            resume=self.resume,
+            expected_revision=0,
+            expected_confirmed_at=None,
+        )
+        with self.assertRaises(MaterialConflictError):
+            self.service.update_draft(
+                first.material_id,
+                "窗口 B 的旧正文。",
+                resume=self.resume,
+                expected_revision=0,
+                expected_confirmed_at=None,
+            )
+        current = self.service.get(first.material_id)
+        self.assertEqual(current.revision, 1)
+        self.assertEqual(current.draft.content, edited.draft.content)
+        self.assertIn("窗口 A", current.draft.content)
+
+        # 2) 先编辑后由旧窗口确认：版本已变化，旧确认冲突且不写快照。
+        second = generate("concurrent-edit-confirm")
+        self.service.update_draft(
+            second.material_id,
+            "编辑后的最新正文。",
+            resume=self.resume,
+            expected_revision=0,
+            expected_confirmed_at=None,
+        )
+        with self.assertRaises(MaterialConflictError):
+            self.service.confirm(
+                second.material_id,
+                acknowledged=True,
+                expected_revision=0,
+                expected_confirmed_at=None,
+            )
+        current = self.service.get(second.material_id)
+        self.assertEqual(current.revision, 1)
+        self.assertIsNone(current.confirmed)
+        self.assertIn("编辑后的最新正文", current.draft.content)
+
+        # 3) 先确认后由旧窗口编辑：确认状态已变化，旧编辑冲突且保留确认快照。
+        third = generate("concurrent-confirm-edit")
+        confirmed = self.service.confirm(
+            third.material_id,
+            acknowledged=True,
+            expected_revision=0,
+            expected_confirmed_at=None,
+        )
+        with self.assertRaises(MaterialConflictError):
+            self.service.update_draft(
+                third.material_id,
+                "旧窗口试图覆盖已确认材料。",
+                resume=self.resume,
+                expected_revision=0,
+                expected_confirmed_at=None,
+            )
+        current = self.service.get(third.material_id)
+        self.assertIsNotNone(current.confirmed)
+        self.assertEqual(current.confirmed.content, confirmed.confirmed.content)
+        self.assertEqual(current.revision, 0)
+
+        # 相同快照重复确认保持幂等。
+        repeated = self.service.confirm(
+            third.material_id,
+            acknowledged=True,
+            expected_revision=0,
+            expected_confirmed_at=None,
+        )
+        self.assertEqual(repeated.confirmed.confirmed_at, confirmed.confirmed.confirmed_at)
+
+        # 携带用户实际看到的确认状态时，仍可主动修改已确认材料并重新核验。
+        reedited = self.service.update_draft(
+            third.material_id,
+            "主动修改已确认材料并重新核验。",
+            resume=self.resume,
+            expected_revision=0,
+            expected_confirmed_at=confirmed.confirmed.confirmed_at,
+        )
+        self.assertEqual(reedited.revision, 1)
+        self.assertIsNone(reedited.confirmed)
 
 
 if __name__ == "__main__":

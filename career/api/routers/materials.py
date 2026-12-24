@@ -4,10 +4,15 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path
 
-from career.api.deps import get_material_service, get_trusted_material_context
+from career.api.deps import (
+    get_material_service,
+    get_trusted_material_context,
+    get_trusted_material_draft_context,
+)
 from career.api.errors import ERROR_RESPONSES
 from career.api.schemas import (
     MaterialConfirmRequest,
+    MaterialDraftUpdateRequest,
     MaterialGenerateRequest,
     MaterialResponse,
 )
@@ -54,14 +59,39 @@ def get_material(
     return material
 
 
+@router.patch(
+    "/{material_id}/draft",
+    response_model=MaterialResponse,
+    summary="保存人工修改并重新核验（须携带用户看到的版本与确认状态）",
+)
+def update_material_draft(
+    material_id: MaterialId,
+    payload: MaterialDraftUpdateRequest,
+    context: TrustedMaterialContext = Depends(get_trusted_material_draft_context),
+    service: MaterialRecordService = Depends(get_material_service),
+) -> MaterialResponse:
+    return service.update_draft(
+        material_id,
+        payload.content,
+        resume=context.resume,
+        expected_revision=payload.expected_revision,
+        expected_confirmed_at=payload.expected_confirmed_at,
+    )
+
+
 @router.post(
     "/{material_id}/confirm",
     response_model=MaterialResponse,
-    summary="确认服务端草稿并生成快照（须显式确认；不接受客户端完整材料对象）",
+    summary="确认服务端草稿并生成快照（须显式确认，并携带用户看到的版本与确认状态）",
 )
 def confirm_material(
     material_id: MaterialId,
     payload: MaterialConfirmRequest,
     service: MaterialRecordService = Depends(get_material_service),
 ) -> MaterialResponse:
-    return service.confirm(material_id, acknowledged=payload.acknowledged)
+    return service.confirm(
+        material_id,
+        acknowledged=payload.acknowledged,
+        expected_revision=payload.expected_revision,
+        expected_confirmed_at=payload.expected_confirmed_at,
+    )

@@ -83,7 +83,10 @@ class FormalApprovalTestBase(unittest.TestCase):
             consented=True,
         )
         confirmed = self.services.materials.confirm(
-            generated.material_id, acknowledged=True
+            generated.material_id,
+            acknowledged=True,
+            expected_revision=generated.revision,
+            expected_confirmed_at=None,
         )
         return application, confirmed
 
@@ -214,7 +217,11 @@ class FormalApprovalMemoryTests(FormalApprovalTestBase):
         task_id = record.task.task_id
         self.approval.start_task(task_id)
         self.services.materials.update_draft(
-            material.material_id, "修改后的正文", resume=make_resume()
+            material.material_id,
+            "修改后的正文",
+            resume=make_resume(),
+            expected_revision=material.revision,
+            expected_confirmed_at=material.confirmed.confirmed_at,
         )
         changed = self.approval.decide_task(task_id, ApprovalDecision.APPROVED)
         self.assertEqual(changed.outcome, WorkflowOutcome.INVALID)
@@ -255,7 +262,10 @@ class FormalApprovalMemoryTests(FormalApprovalTestBase):
             consented=True,
         )
         second_material = self.services.materials.confirm(
-            second_draft.material_id, acknowledged=True
+            second_draft.material_id,
+            acknowledged=True,
+            expected_revision=second_draft.revision,
+            expected_confirmed_at=None,
         )
         self.assertEqual(first_material.revision, second_material.revision)
         switched_record = self.approval.create_task(
@@ -498,7 +508,10 @@ class FormalApprovalMySQLTests(unittest.TestCase):
             consented=True,
         )
         confirmed = self.services.materials.confirm(
-            generated.material_id, acknowledged=True
+            generated.material_id,
+            acknowledged=True,
+            expected_revision=generated.revision,
+            expected_confirmed_at=None,
         )
         return application, confirmed
 

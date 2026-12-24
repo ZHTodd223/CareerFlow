@@ -147,7 +147,13 @@ def _render_material_record(
         if save_clicked:
             try:
                 updated = services.materials.update_draft(
-                    record.material_id, content, resume=current_resume
+                    record.material_id,
+                    content,
+                    resume=current_resume,
+                    expected_revision=record.revision,
+                    expected_confirmed_at=(
+                        record.confirmed.confirmed_at if record.confirmed is not None else None
+                    ),
                 )
             except (MaterialError, RepositoryError, ValueError) as exc:
                 st.error(f"保存修改失败：{exc}")
@@ -175,7 +181,14 @@ def _render_material_record(
             disabled=not acknowledged or blocked_by_claims or version_mismatch,
         ):
             try:
-                services.materials.confirm(record.material_id, acknowledged=acknowledged)
+                services.materials.confirm(
+                    record.material_id,
+                    acknowledged=acknowledged,
+                    expected_revision=record.revision,
+                    expected_confirmed_at=(
+                        record.confirmed.confirmed_at if record.confirmed is not None else None
+                    ),
+                )
             except (MaterialError, RepositoryError, ValueError) as exc:
                 st.error(f"确认失败：{exc}")
             else:

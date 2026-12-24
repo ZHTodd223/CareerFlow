@@ -4,14 +4,16 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from datetime import datetime
 
+from career.db.errors import MaterialConflictError
 from career.db.models import (
     Application,
     ApplicationStatus,
     ApplicationStatusEvent,
     JobFavorite,
     StoredMaterial,
+    to_utc,
 )
-from career.materials.models import MaterialRecord
+from career.materials.models import MaterialRecord, confirmed_matches_draft
 
 
 class ApplicationRepository(ABC):
@@ -70,10 +72,50 @@ class ApplicationRepository(ABC):
         }
 
 
+def material_confirmation_state(material: MaterialRecord) -> datetime | None:
+    """把确认状态归一为快照确认时间；未确认返回 None。"""
+    if material.confirmed is None:
+        return None
+    return to_utc(material.confirmed.confirmed_at)
+
+
+def ensure_material_expected_state(
+    material: MaterialRecord,
+    *,
+    expected_revision: int,
+    expected_confirmed_at: datetime | None,
+    idempotent_confirmed: bool = False,
+) -> bool:
+    """在锁内校验调用方看到的版本与确认状态。
+
+    返回 True 表示当前已存在与草稿一致的确认快照，重复确认可直接返回该快照。
+    版本或确认状态不一致时抛出 MaterialConflictError。
+    """
+    if material.revision != expected_revision:
+        raise MaterialConflictError("材料版本已更新，请重新加载后再操作。")
+    if idempotent_confirmed and confirmed_matches_draft(material):
+        return True
+    expected = to_utc(expected_confirmed_at) if expected_confirmed_at is not None else None
+    if material_confirmation_state(material) != expected:
+        raise MaterialConflictError("材料确认状态已变化，请重新加载后再操作。")
+    return False
+
+
 class MaterialRepository(ABC):
     @abstractmethod
     def save(self, material: MaterialRecord, *, application_id: str) -> StoredMaterial:
         """新建工作区（普通 MaterialRecord）或更新已有 StoredMaterial。"""
+
+    @abstractmethod
+    def update_checked(
+        self,
+        material: StoredMaterial,
+        *,
+        expected_revision: int,
+        expected_confirmed_at: datetime | None,
+        idempotent_confirmed: bool = False,
+    ) -> StoredMaterial:
+        """在锁/行锁内比较版本与确认状态后更新已有记录；过期则抛 MaterialConflictError。"""
 
     @abstractmethod
     def get(self, material_id: str) -> StoredMaterial | None: ...
@@ -93,4 +135,10 @@ class FavoriteRepository(ABC):
     def list_by_user(self, *, user_id: str = "local", limit: int = 50) -> list[JobFavorite]: ...
 
 
-__all__ = ["ApplicationRepository", "MaterialRepository", "FavoriteRepository"]
+__all__ = [
+    "ApplicationRepository",
+    "FavoriteRepository",
+    "MaterialRepository",
+    "ensure_material_expected_state",
+    "material_confirmation_state",
+]

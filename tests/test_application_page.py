@@ -123,7 +123,10 @@ class ApplicationPageTests(TestCase):
             consented=True,
         )
         confirmed_material = services.materials.confirm(
-            generated.material_id, acknowledged=True
+            generated.material_id,
+            acknowledged=True,
+            expected_revision=generated.revision,
+            expected_confirmed_at=None,
         )
         at.run(timeout=30)
         self.assertEqual(list(at.exception), [])
