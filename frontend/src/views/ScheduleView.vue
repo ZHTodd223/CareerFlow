@@ -89,6 +89,7 @@ const {
   notice,
   isMock,
   loadWorkspace,
+  refreshWorkspace,
   clearFeedback,
   createItem,
   updateItem,
@@ -333,7 +334,14 @@ function handleEditFromDetail(item: ScheduleItem): void {
 }
 
 async function handleDeleteItem(itemId: string): Promise<void> {
-  const ok = await deleteItem(itemId)
+  const target = detailItem.value
+  if (!target || target.item_id !== itemId) {
+    detailItemId.value = null
+    await refreshWorkspace()
+    error.value = '日程详情已失效，已重新加载工作区，请重新打开后再操作。'
+    return
+  }
+  const ok = await deleteItem(itemId, target.updated_at)
   if (ok) detailItemId.value = null
 }
 

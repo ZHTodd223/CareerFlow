@@ -678,9 +678,12 @@ export function useMockApplications(): ApplicationsController {
     return false;
   }
 
-  async function handoffToAssistant(_applicationId: string): Promise<boolean> {
+  async function handoffToAssistant(
+    _applicationId: string,
+    _purpose: "analysis" | "materials" = "analysis",
+  ): Promise<string | null> {
     notice.value = "Mock 合成演示：已模拟绑定投递与可信岗位上下文；不会发送消息、请求后端或调用模型。";
-    return true;
+    return "mock-session";
   }
 
   async function loadTrustedJobs(): Promise<JobItem[]> {

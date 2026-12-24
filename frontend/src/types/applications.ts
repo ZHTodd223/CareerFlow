@@ -295,7 +295,10 @@ export interface ApplicationsController {
   createApproval: (applicationId: string, materialId: string) => Promise<boolean>;
   decideApproval: (taskId: string, decision: "approved" | "rejected") => Promise<boolean>;
   resumeApproval: (taskId: string) => Promise<boolean>;
-  handoffToAssistant: (applicationId: string) => Promise<boolean>;
+  handoffToAssistant: (
+    applicationId: string,
+    purpose?: "analysis" | "materials",
+  ) => Promise<string | null>;
   loadTrustedJobs: () => Promise<import("./jobs").JobItem[]>;
   registerJobCandidate: (item: import("./jobs").JobItem) => void;
   clearFeedback: () => void;

@@ -275,13 +275,20 @@ class ScheduleWorkspaceService:
         )
         return ScheduleMutationView(item=saved, conflicts=conflicts)
 
-    def delete_item(self, item_id: str) -> bool:
+    def delete_item(
+        self,
+        item_id: str,
+        *,
+        expected_updated_at: datetime | None = None,
+    ) -> bool:
         existing = self.schedule.get(item_id)
         if existing is None:
             return False
         if self.course.owns_schedule(item_id) or existing.kind is ScheduleKind.COURSE:
             raise CourseManagedScheduleError("课程日程由课程表维护，请移除或替换课程表。")
-        return self.schedule.delete(item_id)
+        if expected_updated_at is not None and existing.updated_at != expected_updated_at:
+            raise ScheduleConcurrencyError("日程已被其他操作更新，请刷新后重试。")
+        return self.schedule.delete(item_id, expected_updated_at=expected_updated_at)
 
     def check_conflicts(self, window: TimeRange, *, buffer_minutes: int = 0) -> ConflictCheckResult:
         return self.schedule.check_conflicts(window, buffer_minutes=buffer_minutes)

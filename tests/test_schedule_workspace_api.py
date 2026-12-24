@@ -494,7 +494,10 @@ class ScheduleWorkspaceApiTests(unittest.TestCase):
         )
         self.assertEqual(edited_course.status_code, 409)
         self.assertEqual(edited_course.json()["detail"]["code"], "course_managed_schedule")
-        deleted_course = self.client.delete(f"/api/schedule/items/{course_items[0]['item_id']}")
+        deleted_course = self.client.delete(
+            f"/api/schedule/items/{course_items[0]['item_id']}",
+            params={"expected_updated_at": course_items[0]["updated_at"]},
+        )
         self.assertEqual(deleted_course.status_code, 409)
 
         free = self.client.post(
@@ -664,7 +667,10 @@ class ScheduleWorkspaceApiTests(unittest.TestCase):
         )
         self.assertEqual(stale_update.status_code, 409)
         self.assertEqual(stale_update.json()["detail"]["code"], "schedule_concurrency_conflict")
-        deleted_temp = self.client.delete(f"/api/schedule/items/{temp_item['item_id']}")
+        deleted_temp = self.client.delete(
+            f"/api/schedule/items/{temp_item['item_id']}",
+            params={"expected_updated_at": updated_temp.json()["item"]["updated_at"]},
+        )
         self.assertEqual(deleted_temp.status_code, 200)
         self.assertTrue(deleted_temp.json()["removed"])
         self.assertIsNone(self.h.schedules.get(temp_item["item_id"]))
@@ -962,6 +968,49 @@ class ScheduleWorkspaceApiTests(unittest.TestCase):
         with patch.object(self.h.planning_store, "list_task_records", side_effect=RuntimeError("synthetic planning failure")):
             with self.assertRaises(RuntimeError):
                 self.h.workspace.workspace()
+    def test_delete_item_requires_expected_version_and_rejects_stale(self):
+        created = self.client.post(
+            "/api/schedule/items",
+            json={
+                "title": "待删除合成日程",
+                "kind": "personal",
+                "start": "2026-12-27T12:00:00+08:00",
+                "end": "2026-12-27T13:00:00+08:00",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        item = created.json()["item"]
+        missing_version = self.client.delete(f"/api/schedule/items/{item['item_id']}")
+        self.assertEqual(missing_version.status_code, 422)
+        self.assertIsNotNone(self.h.schedules.get(item["item_id"]))
+
+        self.h.clock.value += timedelta(seconds=1)
+        updated = self.client.patch(
+            f"/api/schedule/items/{item['item_id']}",
+            json={"title": "其他页面修改后的合成日程", "expected_updated_at": item["updated_at"]},
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        newer = updated.json()["item"]
+        self.assertNotEqual(newer["updated_at"], item["updated_at"])
+
+        stale_delete = self.client.delete(
+            f"/api/schedule/items/{item['item_id']}",
+            params={"expected_updated_at": item["updated_at"]},
+        )
+        self.assertEqual(stale_delete.status_code, 409, stale_delete.text)
+        self.assertEqual(stale_delete.json()["detail"]["code"], "schedule_concurrency_conflict")
+        stored = self.h.schedules.get(item["item_id"])
+        self.assertIsNotNone(stored)
+        self.assertEqual(stored.title, "其他页面修改后的合成日程")
+
+        removed = self.client.delete(
+            f"/api/schedule/items/{item['item_id']}",
+            params={"expected_updated_at": newer["updated_at"]},
+        )
+        self.assertEqual(removed.status_code, 200, removed.text)
+        self.assertTrue(removed.json()["removed"])
+        self.assertIsNone(self.h.schedules.get(item["item_id"]))
+
     def test_screenshot_endpoint_blocks_non_vision_model_without_draft(self):
         png = b"\x89PNG\r\n\x1a\n" + b"synthetic-image-data"
         response = self.client.post(

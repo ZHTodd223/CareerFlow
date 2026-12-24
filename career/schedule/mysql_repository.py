@@ -160,9 +160,22 @@ class MySQLScheduleRepository(ScheduleRepository):
             )
         return item.model_copy(deep=True)
 
-    def delete(self, item_id: str) -> bool:
+    def delete(self, item_id: str, *, expected_updated_at: datetime | None = None) -> bool:
         with self._db.transaction() as cursor:
             acquire_schedule_write_lock(cursor)
+            cursor.execute(
+                "SELECT updated_at FROM schedules WHERE item_id = %s FOR UPDATE",
+                (item_id,),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                return False
+            existing_updated_at = _utc_time(row["updated_at"])
+            if (
+                expected_updated_at is not None
+                and existing_updated_at != expected_updated_at
+            ):
+                raise ScheduleConcurrencyError("日程已被其他操作更新，请刷新后重试。")
             cursor.execute("DELETE FROM schedules WHERE item_id = %s", (item_id,))
             return cursor.rowcount > 0
 

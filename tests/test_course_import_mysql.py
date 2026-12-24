@@ -432,6 +432,28 @@ class MySQLCourseImportTests(unittest.TestCase):
         self.assertEqual(stored.title, successes[0])
         self.assertGreater(stored.updated_at, seen_version)
 
+    def test_stale_delete_is_rejected_in_mysql_and_newer_delete_succeeds(self):
+        _, schedules, _ = self.make_stack()
+        schedule_service = ScheduleService(schedules)
+        created = schedule_service.create(
+            self.non_course("mysql-delete-version", "MySQL 删除版本", ScheduleKind.PERSONAL, 25, 10)
+        )
+        newer = created.model_copy(
+            update={
+                "title": "MySQL 已修改日程",
+                "updated_at": created.updated_at + timedelta(seconds=1),
+            }
+        )
+        saved = schedule_service.update(newer, expected_updated_at=created.updated_at)
+        with self.assertRaises(ScheduleConcurrencyError):
+            schedules.delete(created.item_id, expected_updated_at=created.updated_at)
+        stored = MySQLScheduleRepository(self.database).get(created.item_id)
+        self.assertIsNotNone(stored)
+        self.assertEqual(stored.title, "MySQL 已修改日程")
+        self.assertEqual(stored.updated_at, saved.updated_at)
+        self.assertTrue(schedules.delete(created.item_id, expected_updated_at=saved.updated_at))
+        self.assertIsNone(schedules.get(created.item_id))
+
     def test_course_schema_is_repeatable_and_keeps_existing_course_and_schedule_data(self):
         service, schedules, _ = self.make_stack()
         draft = self.create_draft(service, [entry("DDL 幂等保留课程")])

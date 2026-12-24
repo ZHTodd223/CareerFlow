@@ -71,9 +71,9 @@ class ScheduleService:
             validate_schedule_items(resulting)
         return self._repository.update(item, expected_updated_at=expected_updated_at)
 
-    def delete(self, item_id: str) -> bool:
+    def delete(self, item_id: str, *, expected_updated_at: datetime | None = None) -> bool:
         """删除日程；返回是否删除了已有记录。"""
-        return self._repository.delete(item_id)
+        return self._repository.delete(item_id, expected_updated_at=expected_updated_at)
 
     def get(self, item_id: str) -> ScheduleItem | None:
         """按标识读取日程；不存在时返回 None。"""

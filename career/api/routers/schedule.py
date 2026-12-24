@@ -84,12 +84,15 @@ def update_schedule_item(
     return service.update_item(item_id, changes=changes, expected_updated_at=payload.expected_updated_at)
 
 
-@router.delete("/items/{item_id}", response_model=ScheduleRemovedResponse, summary="删除非课程日程")
+@router.delete("/items/{item_id}", response_model=ScheduleRemovedResponse, summary="按版本删除非课程日程")
 def delete_schedule_item(
     item_id: str,
+    expected_updated_at: AwareDatetime = Query(..., description="日程当前 updated_at 版本，必须带时区"),
     service: ScheduleWorkspaceService = Depends(get_schedule_workspace),
 ):
-    return ScheduleRemovedResponse(removed=service.delete_item(item_id))
+    return ScheduleRemovedResponse(
+        removed=service.delete_item(item_id, expected_updated_at=expected_updated_at)
+    )
 
 
 @router.post("/conflicts/check", response_model=ConflictCheckResult, summary="检测指定窗口的日程冲突")

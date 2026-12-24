@@ -137,18 +137,67 @@ export function useRealApplications(): ApplicationsController {
     return (await loadDetail(applicationId)) !== null;
   }
 
-  async function resolveAssistantSession(): Promise<string> {
+  const applicationSessionIds = new Map<string, string>();
+
+  function applicationLabel(applicationId: string): { company: string; title: string } {
+    const fromDetail = detail.value?.application;
+    const record = fromDetail?.application_id === applicationId
+      ? fromDetail
+      : workspace.value?.items.find((item) => item.application.application_id === applicationId)?.application ?? null;
+    if (!record) return { company: "", title: "" };
+    return { company: record.job.company, title: record.job.title };
+  }
+
+  /** 每个投递使用独立且稳定可识别的会话，避免串用其他投递或历史会话。 */
+  function applicationSessionTitle(prefix: string, applicationId: string): string {
+    const { company, title } = applicationLabel(applicationId);
+    const base = [prefix, company, title].filter(Boolean).join(" · ").slice(0, 31);
+    return `${base} · ${applicationId.slice(0, 6)}`;
+  }
+
+  async function findOrCreateApplicationSession(prefix: string, applicationId: string): Promise<string> {
+    const key = `${prefix}:${applicationId}`;
+    const cached = applicationSessionIds.get(key);
+    if (cached) return cached;
+    const title = applicationSessionTitle(prefix, applicationId);
     const sessions = await assistantApi.listSessions();
-    if (sessions.length) return sessions[0].id;
-    const created = await assistantApi.createSession("投递管理");
-    return created.id;
+    const existing = sessions.find((session) => session.title === title);
+    const sessionId = existing ? existing.id : (await assistantApi.createSession(title)).id;
+    applicationSessionIds.set(key, sessionId);
+    return sessionId;
   }
 
   async function ensureMaterialSession(applicationId: string): Promise<string> {
-    const sessionId = await resolveAssistantSession();
-    // 每次材料写操作前重新绑定服务端可信岗位，服务重启后同一 session_id 仍能恢复上下文。
-    await applicationsApi.handoffToAssistant(applicationId, sessionId);
+    const key = `投递材料:${applicationId}`;
+    const cached = applicationSessionIds.get(key);
+    if (cached) {
+      try {
+        // 每次材料写操作前重新绑定服务端可信岗位，服务重启后同一 session_id 仍能恢复上下文。
+        await applicationsApi.handoffToAssistant(applicationId, cached);
+        return cached;
+      } catch (err: unknown) {
+        if (err instanceof ApplicationsApiError && err.status === 404) {
+          applicationSessionIds.delete(key);
+        } else {
+          throw err;
+        }
+      }
+    }
+    const sessionId = await findOrCreateApplicationSession("投递材料", applicationId);
+    try {
+      await applicationsApi.handoffToAssistant(applicationId, sessionId);
+    } catch (err: unknown) {
+      applicationSessionIds.delete(key);
+      throw err;
+    }
     return sessionId;
+  }
+
+  async function resolveApprovalSession(applicationId: string): Promise<string> {
+    const title = applicationSessionTitle("投递审批", applicationId);
+    const sessions = await assistantApi.listSessions();
+    const existing = sessions.find((session) => session.title === title);
+    return existing ? existing.id : (await assistantApi.createSession(title)).id;
   }
 
   function isMaterialConflict(err: unknown): boolean {
@@ -373,7 +422,7 @@ export function useRealApplications(): ApplicationsController {
     try {
       let result: Awaited<ReturnType<typeof assistantApi.createApproval>>;
       try {
-        const sessionId = await resolveAssistantSession();
+        const sessionId = await resolveApprovalSession(applicationId);
         result = await assistantApi.createApproval(sessionId, applicationId, materialId);
       } catch (err: unknown) {
         error.value = `发起模拟投递审批失败：${messageOf(err)}`;
@@ -457,19 +506,35 @@ export function useRealApplications(): ApplicationsController {
     }
   }
 
-  async function handoffToAssistant(applicationId: string): Promise<boolean> {
-    if (mutating.value) return false;
+  async function handoffToAssistant(
+    applicationId: string,
+    purpose: "analysis" | "materials" = "analysis",
+  ): Promise<string | null> {
+    if (mutating.value) return null;
     mutating.value = true;
     error.value = "";
     notice.value = "";
+    let createdId: string | null = null;
     try {
-      const sessionId = await resolveAssistantSession();
-      await applicationsApi.handoffToAssistant(applicationId, sessionId);
+      const prefix = purpose === "materials" ? "投递材料" : "投递分析";
+      const created = await assistantApi.createSession(applicationSessionTitle(prefix, applicationId));
+      createdId = created.id;
+      const result = await applicationsApi.handoffToAssistant(applicationId, created.id);
+      if (result.session_id !== created.id) {
+        throw new Error("服务端返回的会话与本次绑定不一致");
+      }
+      const expectedJob = detail.value?.application.application_id === applicationId
+        ? detail.value.trusted_job
+        : null;
+      if (expectedJob && (result.job_identity !== expectedJob.job_identity || result.snapshot_hash !== expectedJob.snapshot_hash)) {
+        throw new Error("服务端绑定的岗位上下文与当前投递不一致");
+      }
       notice.value = "已绑定服务端投递与可信岗位上下文；发送由你在 AI 助手中确认。";
-      return true;
+      return result.session_id;
     } catch (err: unknown) {
+      if (createdId) void assistantApi.deleteSession(createdId).catch(() => {});
       error.value = `交接投递上下文到 AI 助手失败：${messageOf(err)}`;
-      return false;
+      return null;
     } finally {
       mutating.value = false;
     }

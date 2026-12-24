@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { onBeforeRouteLeave, RouterLink } from 'vue-router'
 import {
   ArrowRight,
   CheckCircle2,
@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { useResumeWorkspace } from '@/composables/useResumeWorkspace'
 import { RESUME_MODE_LABEL } from '@/config/resumeMode'
 import type {
@@ -107,6 +108,86 @@ async function saveEdit(): Promise<void> {
     syncForm()
   }
 }
+
+// ---- 未保存修改离开保护 --------------------------------------------------
+const unsavedOpen = ref(false)
+const unsavedMessage = ref('')
+const unsavedConfirmLabel = ref('放弃修改')
+let unsavedConfirmAction: (() => void) | null = null
+let unsavedCancelAction: (() => void) | null = null
+
+function discardEditing(): void {
+  editing.value = false
+  syncForm()
+  clearFeedback()
+}
+
+function askUnsaved(
+  message: string,
+  confirmLabel: string,
+  onConfirm: () => void,
+  onCancel?: () => void,
+): void {
+  unsavedMessage.value = message
+  unsavedConfirmLabel.value = confirmLabel
+  unsavedConfirmAction = onConfirm
+  unsavedCancelAction = onCancel ?? null
+  unsavedOpen.value = true
+}
+
+function clearUnsavedActions(): void {
+  unsavedOpen.value = false
+  unsavedConfirmAction = null
+  unsavedCancelAction = null
+}
+
+function cancelUnsaved(): void {
+  const cancel = unsavedCancelAction
+  clearUnsavedActions()
+  cancel?.()
+}
+
+function confirmUnsaved(): void {
+  const confirm = unsavedConfirmAction
+  clearUnsavedActions()
+  confirm?.()
+}
+
+function setUnsavedOpen(open: boolean): void {
+  if (!open) cancelUnsaved()
+}
+
+function guardUnsaved(message: string, confirmLabel: string, action: () => void): void {
+  if (!formDirty.value) {
+    action()
+    return
+  }
+  askUnsaved(message, confirmLabel, () => {
+    discardEditing()
+    action()
+  })
+}
+
+function handleBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!formDirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onBeforeRouteLeave(() => {
+  if (!formDirty.value) return true
+  return new Promise<boolean>((resolve) => {
+    askUnsaved(
+      '当前简历有尚未保存的修改，离开后这些修改将丢失。',
+      '放弃修改并离开',
+      () => {
+        discardEditing()
+        resolve(true)
+      },
+      () => resolve(false),
+    )
+  })
+})
 
 watch(
   () => workspace.value?.draft,
@@ -246,8 +327,14 @@ function setUploadOpen(open: boolean): void {
   if (!open) clearFeedback()
 }
 function openUpload(): void {
-  clearFeedback()
-  uploadOpen.value = true
+  guardUnsaved(
+    '当前简历有尚未保存的修改，上传新简历将替换当前草稿。',
+    '放弃修改并上传',
+    () => {
+      clearFeedback()
+      uploadOpen.value = true
+    },
+  )
 }
 async function handleUpload(file: File): Promise<void> {
   const ok = await uploadResume(file)
@@ -314,6 +401,16 @@ function setHistoryOpen(open: boolean): void {
   }
 }
 async function openHistory(): Promise<void> {
+  guardUnsaved(
+    '当前简历有尚未保存的修改，查看或切换版本记录前需要先确认。',
+    '放弃修改并查看',
+    () => {
+      void openHistoryView()
+    },
+  )
+}
+
+async function openHistoryView(): Promise<void> {
   clearFeedback()
   historyOpen.value = true
   historyError.value = ''
@@ -329,10 +426,12 @@ async function openHistory(): Promise<void> {
 
 onMounted(() => {
   void loadWorkspace()
+  window.addEventListener('beforeunload', handleBeforeUnload)
 })
 onBeforeUnmount(() => {
   pageRequestToken += 1
   evidenceRequestToken += 1
+  window.removeEventListener('beforeunload', handleBeforeUnload)
 })
 </script>
 
@@ -510,6 +609,23 @@ onBeforeUnmount(() => {
       @update:open="setHistoryOpen"
       @select-version="selectHistoryVersion"
     />
+    <Dialog :open="unsavedOpen" @update:open="setUnsavedOpen">
+      <DialogContent class="max-w-[460px]">
+        <div class="grid gap-3 px-5 py-5">
+          <div class="flex items-start gap-3">
+            <span class="unsaved-icon"><CircleAlert :size="18" /></span>
+            <div>
+              <DialogTitle class="m-0 text-[16px] font-semibold tracking-[-0.015em] text-[#242438]">有尚未保存的修改</DialogTitle>
+              <DialogDescription class="mt-1 text-[11.5px] leading-relaxed text-[#73778e]">{{ unsavedMessage }}</DialogDescription>
+            </div>
+          </div>
+          <div class="flex flex-wrap justify-end gap-2">
+            <Button variant="outline" size="sm" data-testid="resume-unsaved-cancel" @click="cancelUnsaved">继续编辑</Button>
+            <Button size="sm" data-testid="resume-unsaved-confirm" @click="confirmUnsaved">{{ unsavedConfirmLabel }}</Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   </main>
 </template>
 
@@ -557,6 +673,7 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 .page-state.is-error { color: #a14a4a; }
+.unsaved-icon { display: flex; width: 36px; height: 36px; flex: 0 0 auto; align-items: center; justify-content: center; border-radius: 10px; background: #fff7e8; color: #a2711d; }
 .page-state p { margin: 0; max-width: 520px; line-height: 1.7; }
 .page-state .page-state-hint { color: #8a8ea4; font-size: 10.5px; }
 .feedback-stack { display: grid; gap: 7px; }

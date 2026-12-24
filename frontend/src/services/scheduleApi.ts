@@ -116,8 +116,9 @@ export const scheduleApi = {
       body: JSON.stringify(payload),
     })
   },
-  deleteItem(itemId: string) {
-    return requestJson<ScheduleRemovedResponse>(`/api/schedule/items/${encodeId(itemId)}`, {
+  deleteItem(itemId: string, expectedUpdatedAt: string) {
+    const query = new URLSearchParams({ expected_updated_at: expectedUpdatedAt })
+    return requestJson<ScheduleRemovedResponse>(`/api/schedule/items/${encodeId(itemId)}?${query.toString()}`, {
       method: 'DELETE',
     })
   },

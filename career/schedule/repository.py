@@ -32,8 +32,12 @@ class ScheduleRepository(ABC):
         """
 
     @abstractmethod
-    def delete(self, item_id: str) -> bool:
-        """删除日程并返回是否确实删除了已有记录。"""
+    def delete(self, item_id: str, *, expected_updated_at: datetime | None = None) -> bool:
+        """删除日程并返回是否确实删除了已有记录。
+
+        传入 ``expected_updated_at`` 时，在仓储写锁/事务行锁内比较已存版本，
+        不一致抛出 ``ScheduleConcurrencyError``，避免旧版本请求删除他人刚修改的日程。
+        """
 
     @abstractmethod
     def get(self, item_id: str) -> ScheduleItem | None:
@@ -77,8 +81,16 @@ class MemoryScheduleRepository(ScheduleRepository):
             self._items[item.item_id] = self._copy(item)
             return self._copy(item)
 
-    def delete(self, item_id: str) -> bool:
+    def delete(self, item_id: str, *, expected_updated_at: datetime | None = None) -> bool:
         with self._lock:
+            existing = self._items.get(item_id)
+            if existing is None:
+                return False
+            if (
+                expected_updated_at is not None
+                and existing.updated_at != expected_updated_at
+            ):
+                raise ScheduleConcurrencyError("日程已被其他操作更新，请刷新后重试。")
             return self._items.pop(item_id, None) is not None
 
     def get(self, item_id: str) -> ScheduleItem | None:

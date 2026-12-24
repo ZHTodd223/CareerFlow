@@ -122,13 +122,24 @@ export function useRealScheduleWorkspace(timeZone: string): ScheduleWorkspaceCon
     return Boolean(result)
   }
 
-  async function deleteItem(itemId: string): Promise<boolean> {
+  async function deleteItem(itemId: string, expectedUpdatedAt: string): Promise<boolean> {
     const result = await runAction('item-delete', async () => {
-      const removed = await scheduleApi.deleteItem(itemId)
-      if (!removed.removed) throw new Error('日程不存在或已被删除，已刷新工作区。')
-      notice.value = '日程已删除，后端已重新计算冲突。'
-      await refreshQuietly()
-      return true
+      try {
+        const removed = await scheduleApi.deleteItem(itemId, expectedUpdatedAt)
+        if (!removed.removed) {
+          await refreshQuietly()
+          throw new Error('日程不存在或已被删除，已刷新工作区。')
+        }
+        notice.value = '日程已删除，后端已重新计算冲突。'
+        await refreshQuietly()
+        return true
+      } catch (caught) {
+        if (caught instanceof ScheduleApiError && caught.status === 409 && caught.code === 'schedule_concurrency_conflict') {
+          await refreshQuietly()
+          throw new Error('数据已变化：该日程已被其他页面或操作更新，已重新加载工作区，请核对后再决定是否删除。')
+        }
+        throw caught
+      }
     })
     return Boolean(result)
   }

@@ -24,6 +24,7 @@ const {
   isAwaitingAuthorization,
   activeAuthorizedCount,
   isInitializing,
+  isOpeningConversation,
   loadError,
   actionError,
   retryInitialization,
@@ -33,6 +34,7 @@ const {
   loadApprovalCandidates,
   createApproval,
   selectConversation,
+  openConversation,
   createNewConversation,
   renameConversation,
   deleteConversation,
@@ -51,16 +53,11 @@ const handoffPrompt = handoffContext?.prompt ?? takePendingAssistantPrompt()
 const draft = ref('')
 if (handoffPrompt) draft.value = handoffPrompt
 
-// 岗位探索交接的目标会话 ID 明确传递，加载完成后直接切换到该会话。
-watch(
-  () => state.conversations.length,
-  () => {
-    if (handoffContext && state.conversations.some((item) => item.id === handoffContext.sessionId)) {
-      selectConversation(handoffContext.sessionId)
-    }
-  },
-  { immediate: true },
-)
+// 一次性消费交接上下文：只打开交接指定的目标会话一次；Mock 模式仅填充提示词。
+if (handoffContext?.sessionId && !IS_MOCK_ASSISTANT) {
+  const failurePrefix = handoffContext.applicationId ? '无法打开投递绑定的会话' : '无法打开岗位分析会话'
+  void openConversation(handoffContext.sessionId, failurePrefix)
+}
 
 const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null)
 const scrollRef = ref<HTMLDivElement | null>(null)
@@ -294,11 +291,11 @@ onMounted(async () => {
               <p class="assistant-banner__text">{{ actionError }}</p>
             </div>
           </div>
-          <div v-if="isInitializing && !activeConversation" class="assistant-loading" role="status">
+          <div v-if="(isInitializing || isOpeningConversation) && !activeConversation" class="assistant-loading" role="status">
             <LoaderCircle :size="18" :stroke-width="1.9" class="animate-spin" aria-hidden="true" />
-            <span>正在加载历史会话…</span>
+            <span>{{ isOpeningConversation ? '正在打开目标会话…' : '正在加载历史会话…' }}</span>
           </div>
-          <div v-else-if="!activeConversation && !loadError" class="assistant-loading" role="status">
+          <div v-else-if="!activeConversation && !loadError && !actionError" class="assistant-loading" role="status">
             <span>暂无可用会话，请点击“新建对话”。</span>
           </div>
           <div v-else-if="activeConversation && activeConversation.messages.length === 0" class="chat-welcome-wrap">
