@@ -24,6 +24,7 @@ from career.materials.models import (
     MaterialType,
     MaterialUnresolvedClaims,
     MaterialValidationError,
+    confirmed_matches_draft,
 )
 from career.materials.prompts import (
     MAX_MATERIAL_CONTENT_CHARS,
@@ -296,16 +297,8 @@ class MaterialService:
             raise MaterialConfirmationRequired("请先核对材料内容与事实依据，并确认后再生成快照。")
 
         # 同一份草稿重复确认保持幂等：已存在快照时只做深拷贝返回。
-        if record.confirmed is not None:
-            existing = record.confirmed
-            if (
-                existing.material_type == record.draft.material_type
-                and existing.content == record.draft.content
-                and existing.facts == record.draft.facts
-                and existing.resume_confirmed_at == record.draft.resume_confirmed_at
-                and existing.job_identity == record.job_identity
-            ):
-                return record.model_copy(deep=True)
+        if confirmed_matches_draft(record):
+            return record.model_copy(deep=True)
 
         snapshot = ConfirmedMaterial(
             material_type=record.draft.material_type,

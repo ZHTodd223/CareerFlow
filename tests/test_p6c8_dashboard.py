@@ -227,7 +227,12 @@ class DashboardHarness:
             MaterialType.COVER_LETTER,
             consented=True,
         )
-        confirmed = self.services.materials.confirm(material.material_id, acknowledged=True)
+        confirmed = self.services.materials.confirm(
+            material.material_id,
+            acknowledged=True,
+            expected_revision=material.revision,
+            expected_confirmed_at=None,
+        )
         assert confirmed.confirmed is not None
         view = self.services.approvals.create_and_start_task(
             application_id=application["application_id"],

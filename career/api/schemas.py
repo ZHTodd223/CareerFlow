@@ -69,9 +69,21 @@ class MaterialGenerateRequest(BaseModel):
     consented: StrictBool
 
 
+class MaterialDraftUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str = Field(min_length=1, max_length=200)
+    # 必填且可为 null：null 表示用户看到的是未确认草稿。
+    expected_confirmed_at: AwareDatetime | None
+    expected_revision: int = Field(ge=0)
+    content: str
+
+
 class MaterialConfirmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    expected_confirmed_at: AwareDatetime | None
+    expected_revision: int = Field(ge=0)
     acknowledged: StrictBool
 
 
@@ -129,6 +141,7 @@ __all__ = [
     "JobFavoriteResponse",
     "MaterialConfirmRequest",
     "MaterialDraftResponse",
+    "MaterialDraftUpdateRequest",
     "MaterialFactResponse",
     "MaterialGenerateRequest",
     "MaterialResponse",

@@ -30,7 +30,12 @@ from career.db.models import (
     to_utc,
     validate_list_args,
 )
-from career.db.repositories import ApplicationRepository, FavoriteRepository, MaterialRepository
+from career.db.repositories import (
+    ApplicationRepository,
+    FavoriteRepository,
+    MaterialRepository,
+    ensure_material_expected_state,
+)
 from career.db.session import MySQLDatabase
 from career.materials.models import MaterialRecord
 
@@ -352,6 +357,59 @@ class MySQLMaterialRepository(MaterialRepository):
         status = "confirmed" if record.confirmed is not None else "draft"
         return _json_dump(record.model_dump(mode="json")), status
 
+    def _update_in_transaction(
+        self,
+        cursor,
+        stored: StoredMaterial,
+        *,
+        application_id: str,
+        now: datetime,
+        expected: tuple[int, datetime | None, bool] | None = None,
+    ) -> StoredMaterial:
+        db_now = _db_time(now)
+        cursor.execute(
+            f"SELECT {_MATERIAL_COLUMNS} FROM materials "
+            "WHERE material_id = %s FOR UPDATE",
+            (stored.material_id,),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            raise MaterialNotFoundError(f"材料记录不存在：{stored.material_id}")
+        if row["application_id"] != application_id:
+            raise RepositoryError("材料记录不得重新绑定到其他投递记录")
+        if expected is not None:
+            expected_revision, expected_confirmed_at, idempotent_confirmed = expected
+            existing = _row_to_stored_material(row)
+            if ensure_material_expected_state(
+                existing,
+                expected_revision=expected_revision,
+                expected_confirmed_at=expected_confirmed_at,
+                idempotent_confirmed=idempotent_confirmed,
+            ):
+                return existing
+        record = _record_only(stored)
+        payload, status = self._payload(record)
+        self._check_application_job(cursor, application_id, record.job_identity)
+        cursor.execute(
+            "UPDATE materials SET material_type = %s, version = %s, status = %s, "
+            "record_json = %s, updated_at = %s WHERE material_id = %s",
+            (
+                record.material_type.value,
+                record.revision,
+                status,
+                payload,
+                db_now,
+                stored.material_id,
+            ),
+        )
+        return StoredMaterial(
+            **record.model_dump(),
+            material_id=stored.material_id,
+            application_id=application_id,
+            created_at=_utc_time(row["created_at"]),
+            updated_at=now,
+        )
+
     def save(self, material: MaterialRecord, *, application_id: str) -> StoredMaterial:
         if not isinstance(material, MaterialRecord):
             raise TypeError("material 必须是 MaterialRecord")
@@ -361,38 +419,9 @@ class MySQLMaterialRepository(MaterialRepository):
             stored = StoredMaterial.model_validate(material.model_dump())
             if stored.application_id != application_id:
                 raise RepositoryError("材料记录不得重新绑定到其他投递记录")
-            record = _record_only(stored)
-            payload, status = self._payload(record)
             with self._db.transaction() as cursor:
-                cursor.execute(
-                    "SELECT application_id, created_at FROM materials "
-                    "WHERE material_id = %s FOR UPDATE",
-                    (stored.material_id,),
-                )
-                row = cursor.fetchone()
-                if row is None:
-                    raise MaterialNotFoundError(f"材料记录不存在：{stored.material_id}")
-                if row["application_id"] != application_id:
-                    raise RepositoryError("材料记录不得重新绑定到其他投递记录")
-                self._check_application_job(cursor, application_id, record.job_identity)
-                cursor.execute(
-                    "UPDATE materials SET material_type = %s, version = %s, status = %s, "
-                    "record_json = %s, updated_at = %s WHERE material_id = %s",
-                    (
-                        record.material_type.value,
-                        record.revision,
-                        status,
-                        payload,
-                        db_now,
-                        stored.material_id,
-                    ),
-                )
-                return StoredMaterial(
-                    **record.model_dump(),
-                    material_id=stored.material_id,
-                    application_id=application_id,
-                    created_at=_utc_time(row["created_at"]),
-                    updated_at=now,
+                return self._update_in_transaction(
+                    cursor, stored, application_id=application_id, now=now
                 )
 
         record = MaterialRecord.model_validate(material.model_dump())
@@ -422,6 +451,27 @@ class MySQLMaterialRepository(MaterialRepository):
             created_at=now,
             updated_at=now,
         )
+
+    def update_checked(
+        self,
+        material: StoredMaterial,
+        *,
+        expected_revision: int,
+        expected_confirmed_at: datetime | None,
+        idempotent_confirmed: bool = False,
+    ) -> StoredMaterial:
+        if not isinstance(material, StoredMaterial):
+            raise TypeError("material 必须是 StoredMaterial")
+        stored = StoredMaterial.model_validate(material.model_dump())
+        now = datetime.now(timezone.utc)
+        with self._db.transaction() as cursor:
+            return self._update_in_transaction(
+                cursor,
+                stored,
+                application_id=stored.application_id,
+                now=now,
+                expected=(expected_revision, expected_confirmed_at, idempotent_confirmed),
+            )
 
     def get(self, material_id: str) -> StoredMaterial | None:
         with self._db.transaction() as cursor:

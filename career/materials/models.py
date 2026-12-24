@@ -105,6 +105,21 @@ class MaterialRecord(BaseModel):
     unsupported_statements: list[str] = Field(default_factory=list)
 
 
+def confirmed_matches_draft(record: MaterialRecord) -> bool:
+    """已确认快照是否与当前草稿保持一致（用于重复确认幂等判断）。"""
+    draft = record.draft
+    confirmed = record.confirmed
+    if draft is None or confirmed is None:
+        return False
+    return (
+        confirmed.material_type == draft.material_type
+        and confirmed.content == draft.content
+        and confirmed.facts == draft.facts
+        and confirmed.resume_confirmed_at == draft.resume_confirmed_at
+        and confirmed.job_identity == record.job_identity
+    )
+
+
 class MaterialError(ValueError):
     """材料流程可向用户说明的错误基类。"""
 
@@ -218,4 +233,5 @@ __all__ = [
     "MaterialType",
     "MaterialUnresolvedClaims",
     "MaterialValidationError",
+    "confirmed_matches_draft",
 ]

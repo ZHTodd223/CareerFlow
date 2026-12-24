@@ -19,6 +19,7 @@ from career.db import (
     ApplicationDuplicateError,
     ApplicationNotFoundError,
     ApplicationTransitionError,
+    MaterialConflictError,
     MaterialNotFoundError,
     RepositoryError,
 )
@@ -330,13 +331,26 @@ class MySQLRepositoryTests(TestCase):
         self.assertNotIn("material_id", row["record_json"])
 
         edited = service.update_draft(
-            generated.material_id, "您好！\n\n期待与您进一步沟通。", resume=resume
+            generated.material_id,
+            "您好！\n\n期待与您进一步沟通。",
+            resume=resume,
+            expected_revision=0,
+            expected_confirmed_at=None,
         )
         self.assertEqual(edited.revision, 1)
         self.assertIsNone(reader.get(generated.material_id).confirmed)
         with self.assertRaises(MaterialConfirmationRequired):
-            service.confirm(generated.material_id)
-        confirmed = service.confirm(generated.material_id, acknowledged=True)
+            service.confirm(
+                generated.material_id,
+                expected_revision=1,
+                expected_confirmed_at=None,
+            )
+        confirmed = service.confirm(
+            generated.material_id,
+            acknowledged=True,
+            expected_revision=1,
+            expected_confirmed_at=None,
+        )
         self.assertIsNotNone(confirmed.confirmed)
         self.assertEqual(reader.get(generated.material_id).confirmed.content, edited.draft.content)
         with self.database.transaction() as cursor:
@@ -390,8 +404,117 @@ class MySQLRepositoryTests(TestCase):
             material_service=MaterialService(model=FakeMaterialModel()),
         )
         with self.assertRaises(MaterialUnresolvedClaims):
-            service.confirm(stored.material_id, acknowledged=True)
+            service.confirm(
+                stored.material_id,
+                acknowledged=True,
+                expected_revision=stored.revision,
+                expected_confirmed_at=None,
+            )
         self.assertIsNone(MySQLMaterialRepository(self.database).get(stored.material_id).confirmed)
+
+    def test_mysql_stale_edit_and_confirm_snapshots_conflict_atomically(self):
+        service = MaterialRecordService(
+            MySQLMaterialRepository(self.database),
+            MySQLApplicationRepository(self.database),
+            material_service=MaterialService(model=FakeMaterialModel()),
+        )
+        resume = make_resume()
+
+        def generate(suffix: str) -> StoredMaterial:
+            job = make_job(f"mysql-concurrent-{suffix}")
+            constructed = ApplicationService(
+                MySQLApplicationRepository(self.database)
+            ).create(job, resume_confirmed_at=resume.confirmed_at)
+            return service.generate(
+                constructed.application_id,
+                resume,
+                job,
+                MaterialType.COVER_LETTER,
+                consented=True,
+            )
+
+        # 先后编辑：第二个旧窗口快照必须冲突，不能覆盖最新正文。
+        first = generate("edit")
+        window_a = service.get(first.material_id)
+        window_b = service.get(first.material_id)
+        self.assertEqual(window_a.revision, window_b.revision)
+        edited = service.update_draft(
+            first.material_id,
+            "MySQL 窗口 A 的新正文。",
+            resume=resume,
+            expected_revision=0,
+            expected_confirmed_at=None,
+        )
+        with self.assertRaises(MaterialConflictError):
+            service.update_draft(
+                first.material_id,
+                "MySQL 窗口 B 的旧正文。",
+                resume=resume,
+                expected_revision=0,
+                expected_confirmed_at=None,
+            )
+        current = service.get(first.material_id)
+        self.assertEqual(current.revision, 1)
+        self.assertEqual(current.draft.content, edited.draft.content)
+
+        # 先编辑后确认：旧窗口确认冲突且不落库确认快照。
+        second = generate("edit-confirm")
+        service.update_draft(
+            second.material_id,
+            "MySQL 编辑后的最新正文。",
+            resume=resume,
+            expected_revision=0,
+            expected_confirmed_at=None,
+        )
+        with self.assertRaises(MaterialConflictError):
+            service.confirm(
+                second.material_id,
+                acknowledged=True,
+                expected_revision=0,
+                expected_confirmed_at=None,
+            )
+        current = service.get(second.material_id)
+        self.assertEqual(current.revision, 1)
+        self.assertIsNone(current.confirmed)
+
+        # 先确认后旧窗口编辑：确认状态已变化，旧编辑冲突并保留确认快照。
+        third = generate("confirm-edit")
+        confirmed = service.confirm(
+            third.material_id,
+            acknowledged=True,
+            expected_revision=0,
+            expected_confirmed_at=None,
+        )
+        with self.assertRaises(MaterialConflictError):
+            service.update_draft(
+                third.material_id,
+                "MySQL 旧窗口覆盖已确认材料。",
+                resume=resume,
+                expected_revision=0,
+                expected_confirmed_at=None,
+            )
+        current = service.get(third.material_id)
+        self.assertIsNotNone(current.confirmed)
+        self.assertEqual(current.confirmed.content, confirmed.confirmed.content)
+        self.assertEqual(current.revision, 0)
+
+        # 相同快照重复确认幂等，并允许携带确认状态主动编辑材料。
+        repeated = service.confirm(
+            third.material_id,
+            acknowledged=True,
+            expected_revision=0,
+            expected_confirmed_at=None,
+        )
+        self.assertEqual(repeated.confirmed.confirmed_at, confirmed.confirmed.confirmed_at)
+        reedited = service.update_draft(
+            third.material_id,
+            "MySQL 主动修改已确认材料。",
+            resume=resume,
+            expected_revision=0,
+            expected_confirmed_at=confirmed.confirmed.confirmed_at,
+        )
+        self.assertEqual(reedited.revision, 1)
+        self.assertIsNone(reedited.confirmed)
 
     def test_favorites_are_persistent_idempotent_and_case_sensitive(self):
         first = self.favorites.add(make_favorite(make_job("Case-Job"), created_at=NOW))
@@ -502,7 +625,12 @@ class MySQLRepositoryTests(TestCase):
         generated = material_service.generate(
             created.application_id, make_resume(), job, MaterialType.COVER_LETTER, consented=True
         )
-        confirmed = material_service.confirm(generated.material_id, acknowledged=True)
+        confirmed = material_service.confirm(
+            generated.material_id,
+            acknowledged=True,
+            expected_revision=0,
+            expected_confirmed_at=None,
+        )
         self.assertIsNotNone(confirmed.confirmed)
         submitted = application_service.submit(created.application_id)
         self.assertEqual(submitted.status, ApplicationStatus.SUBMITTED)

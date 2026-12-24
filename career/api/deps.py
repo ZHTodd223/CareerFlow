@@ -1,7 +1,9 @@
 """A3 依赖装配：默认内存，可用 CAREERFLOW_STORAGE_BACKEND=mysql 切到 A2 MySQL。"""
 from __future__ import annotations
 
-from fastapi import Depends, Request
+from typing import Annotated
+
+from fastapi import Depends, Path, Request
 
 from career.business_services import (
     BusinessServices,
@@ -9,7 +11,7 @@ from career.business_services import (
     build_business_services,
 )
 from career.api.errors import TrustedMaterialContextMissingError
-from career.api.schemas import MaterialGenerateRequest
+from career.api.schemas import MaterialDraftUpdateRequest, MaterialGenerateRequest
 from career.api.trusted_inputs import TrustedMaterialContext, TrustedMaterialContextProvider
 from career.feedback.service import ApplicationFeedbackService
 from career.jobs.exploration_service import JobExplorationService
@@ -17,7 +19,7 @@ from career.application_workspace import ApplicationManagementService
 from career.dashboard.service import DashboardWorkspaceService
 from career.review.workspace_service import ReviewWorkspaceService
 from career.db.service import ApplicationService, MaterialRecordService
-from career.db.errors import ApplicationNotFoundError
+from career.db.errors import ApplicationNotFoundError, MaterialNotFoundError
 from career.resume_workspace import ResumeWorkspaceService
 
 
@@ -121,6 +123,31 @@ def get_trusted_material_context(
     application = applications.get(payload.application_id)
     if application is None:
         raise ApplicationNotFoundError(f"投递记录不存在：{payload.application_id}")
+    context = provider.resolve(
+        session_id=payload.session_id,
+        job_identity=application.job.identity,
+    )
+    if context is None:
+        raise TrustedMaterialContextMissingError(
+            "当前会话缺少服务端已确认简历或可信岗位，请先在会话中完成简历确认并保存岗位。"
+        )
+    return context
+
+
+def get_trusted_material_draft_context(
+    material_id: Annotated[str, Path(min_length=1, max_length=36)],
+    payload: MaterialDraftUpdateRequest,
+    materials: MaterialRecordService = Depends(get_material_service),
+    applications: ApplicationService = Depends(get_application_service),
+    provider: TrustedMaterialContextProvider = Depends(get_trusted_material_provider),
+) -> TrustedMaterialContext:
+    """编辑草稿时按材料所属投递定位岗位，并从服务端可信会话读取已确认简历。"""
+    material = materials.get(material_id)
+    if material is None:
+        raise MaterialNotFoundError(f"材料记录不存在：{material_id}")
+    application = applications.get(material.application_id)
+    if application is None:
+        raise ApplicationNotFoundError(f"投递记录不存在：{material.application_id}")
     context = provider.resolve(
         session_id=payload.session_id,
         job_identity=application.job.identity,

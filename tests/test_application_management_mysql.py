@@ -203,7 +203,12 @@ class ApplicationManagementMySQLTests(unittest.TestCase):
             MaterialType.COVER_LETTER,
             consented=True,
         )
-        confirmed = services.materials.confirm(generated.material_id, acknowledged=True)
+        confirmed = services.materials.confirm(
+            generated.material_id,
+            acknowledged=True,
+            expected_revision=generated.revision,
+            expected_confirmed_at=None,
+        )
         self.assertIsNotNone(confirmed.confirmed)
         session = client.post("/api/assistant/sessions", json={"title": "C5 MySQL 审批"})
         self.assertEqual(session.status_code, 201, session.text)

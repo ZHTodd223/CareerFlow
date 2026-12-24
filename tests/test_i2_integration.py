@@ -469,7 +469,11 @@ class I2MySQLIntegrationTests(TestCase):
 
         without_ack = trusted_client.post(
             f"/api/materials/{api_material_id}/confirm",
-            json={"acknowledged": False},
+            json={
+                "acknowledged": False,
+                "expected_revision": 0,
+                "expected_confirmed_at": None,
+            },
         )
         self.assertEqual(without_ack.status_code, 400, without_ack.text)
         self.assertEqual(
@@ -478,7 +482,11 @@ class I2MySQLIntegrationTests(TestCase):
         self.assertIsNone(api_services.materials.get(api_material_id).confirmed)
         confirmed = trusted_client.post(
             f"/api/materials/{api_material_id}/confirm",
-            json={"acknowledged": True},
+            json={
+                "acknowledged": True,
+                "expected_revision": 0,
+                "expected_confirmed_at": None,
+            },
         )
         self.assertEqual(confirmed.status_code, 200, confirmed.text)
         api_confirmed_material = api_services.materials.get(api_material_id)

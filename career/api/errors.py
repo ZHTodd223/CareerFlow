@@ -19,6 +19,7 @@ from career.db.errors import (
     ApplicationDuplicateError,
     ApplicationNotFoundError,
     ApplicationTransitionError,
+    MaterialConflictError,
     MaterialNotFoundError,
     RepositoryError,
     RepositoryUnavailableError,
@@ -126,6 +127,7 @@ ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     ApplicationNotFoundError: (404, "application_not_found"),
     ApplicationTransitionError: (400, "invalid_application_transition"),
     MaterialNotFoundError: (404, "material_not_found"),
+    MaterialConflictError: (409, "material_conflict"),
     MaterialConsentRequired: (403, "material_consent_required"),
     MaterialConfirmationRequired: (400, "material_confirmation_required"),
     MaterialUnresolvedClaims: (409, "material_unresolved_claims"),
@@ -221,7 +223,10 @@ ERROR_RESPONSES: dict[int | str, dict] = {
     400: {"model": ErrorResponse, "description": "请求不符合业务规则（如非法状态转换）"},
     403: {"model": ErrorResponse, "description": "未获得向外部模型发送材料的授权"},
     404: {"model": ErrorResponse, "description": "投递记录或材料不存在"},
-    409: {"model": ErrorResponse, "description": "资源冲突（重复投递、未解决断言等）"},
+    409: {
+        "model": ErrorResponse,
+        "description": "资源冲突（重复投递、材料版本或确认状态过期、未解决断言等）",
+    },
     502: {"model": ErrorResponse, "description": "材料生成模型调用失败"},
     503: {"model": ErrorResponse, "description": "持久化存储暂不可用"},
 }

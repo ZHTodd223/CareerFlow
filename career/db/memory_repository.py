@@ -28,7 +28,12 @@ from career.db.models import (
     to_utc,
     validate_list_args,
 )
-from career.db.repositories import ApplicationRepository, FavoriteRepository, MaterialRepository
+from career.db.repositories import (
+    ApplicationRepository,
+    FavoriteRepository,
+    MaterialRepository,
+    ensure_material_expected_state,
+)
 from career.materials.models import MaterialRecord
 
 ALLOWED_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] = {
@@ -256,6 +261,42 @@ class MemoryMaterialRepository(MaterialRepository):
             raise RepositoryError("材料岗位与所属投递记录的岗位不一致")
         return application
 
+    def _update_locked(
+        self,
+        stored: StoredMaterial,
+        application_id: str,
+        *,
+        now: datetime,
+        expected: tuple[int, datetime | None, bool] | None = None,
+    ) -> StoredMaterial:
+        if stored.application_id != application_id:
+            raise RepositoryError("材料记录不得重新绑定到其他投递记录")
+        existing = self._db.materials.get(stored.material_id)
+        if existing is None:
+            raise MaterialNotFoundError(f"材料记录不存在：{stored.material_id}")
+        if existing.application_id != application_id:
+            raise RepositoryError("材料记录不得重新绑定到其他投递记录")
+        if expected is not None:
+            expected_revision, expected_confirmed_at, idempotent_confirmed = expected
+            if ensure_material_expected_state(
+                existing,
+                expected_revision=expected_revision,
+                expected_confirmed_at=expected_confirmed_at,
+                idempotent_confirmed=idempotent_confirmed,
+            ):
+                return existing.model_copy(deep=True)
+        self._check_application_job(application_id, stored.job_identity)
+        record = _record_from_stored(stored)
+        updated = _stored_from_record(
+            record,
+            material_id=existing.material_id,
+            application_id=existing.application_id,
+            created_at=existing.created_at,
+            updated_at=now,
+        )
+        self._db.materials[updated.material_id] = updated
+        return updated.model_copy(deep=True)
+
     def save(self, material: MaterialRecord, *, application_id: str) -> StoredMaterial:
         if not isinstance(material, MaterialRecord):
             raise TypeError("material 必须是 MaterialRecord")
@@ -263,24 +304,7 @@ class MemoryMaterialRepository(MaterialRepository):
         with self._db.lock:
             if isinstance(material, StoredMaterial):
                 stored = StoredMaterial.model_validate(material.model_dump())
-                if stored.application_id != application_id:
-                    raise RepositoryError("材料记录不得重新绑定到其他投递记录")
-                existing = self._db.materials.get(stored.material_id)
-                if existing is None:
-                    raise MaterialNotFoundError(f"材料记录不存在：{stored.material_id}")
-                if existing.application_id != application_id:
-                    raise RepositoryError("材料记录不得重新绑定到其他投递记录")
-                self._check_application_job(application_id, stored.job_identity)
-                record = _record_from_stored(stored)
-                updated = _stored_from_record(
-                    record,
-                    material_id=existing.material_id,
-                    application_id=existing.application_id,
-                    created_at=existing.created_at,
-                    updated_at=now,
-                )
-                self._db.materials[updated.material_id] = updated
-                return updated.model_copy(deep=True)
+                return self._update_locked(stored, application_id, now=now)
 
             record = MaterialRecord.model_validate(material.model_dump())
             self._check_application_job(application_id, record.job_identity)
@@ -293,6 +317,26 @@ class MemoryMaterialRepository(MaterialRepository):
             )
             self._db.materials[stored.material_id] = stored
             return stored.model_copy(deep=True)
+
+    def update_checked(
+        self,
+        material: StoredMaterial,
+        *,
+        expected_revision: int,
+        expected_confirmed_at: datetime | None,
+        idempotent_confirmed: bool = False,
+    ) -> StoredMaterial:
+        if not isinstance(material, StoredMaterial):
+            raise TypeError("material 必须是 StoredMaterial")
+        stored = StoredMaterial.model_validate(material.model_dump())
+        now = datetime.now(timezone.utc)
+        with self._db.lock:
+            return self._update_locked(
+                stored,
+                stored.application_id,
+                now=now,
+                expected=(expected_revision, expected_confirmed_at, idempotent_confirmed),
+            )
 
     def get(self, material_id: str) -> StoredMaterial | None:
         with self._db.lock:
