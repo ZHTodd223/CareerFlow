@@ -28,7 +28,7 @@
 | 审批幂等 | 首次决定与唯一 `channel=simulated` 回执；拒绝不产生状态转换与回执；重复批准/刷新/并发恢复不重复；浏览器验收与 MySQL 套件均验证“一条状态事件 + 一份回执” |
 | 授权边界 | 简历提取/材料生成/岗位抽取/邮件事件/复盘均在服务层严格检查 `is True` 且先于模型客户端创建；Agent 无审批决定/授权变更/可信上下文写入权限；`CAREERFLOW_HOST_TOKEN` 未配置即 403；对应单测与 API 测试通过 |
 | 敏感信息 | 设置中心密钥不回显且保存原子；构建产物不含宿主令牌；Dashboard 已移除 `audit_detail` 且 `source` 改为面向用户的来源文案；扫描未发现提交的 `sk-`/`ghp_`/私钥或非示例文件中的宿主令牌 |
-| 废弃引用 | `career/api/services.py`、`PlaceholderView.vue`、旧占位定义、历史阶段报告与预研脚本已删除；全仓检查无 `api.services`、`PlaceholderView`、`MODULE_CONTRACTS`、`DEVELOPMENT_GUIDE`、旧阶段文档文件名等失效引用（`AGENTS.md`、`docs/CODEBASE_MAP.md`、`docs/modules/`、`study_tool_loop.py` 等原有未跟踪学习文件保持未改动） |
+| 废弃引用 | 旧兼容导出、旧占位视图与占位定义、历史阶段报告及预研临时脚本已删除；全仓检查无相关失效引用（`AGENTS.md`、`docs/CODEBASE_MAP.md`、`docs/modules/`、`study_tool_loop.py` 等原有未跟踪学习文件保持未改动） |
 | 材料事实标点重复 | `validate_generated_facts` / `revalidate_after_edit` 使用去除空白与中英文标点后的归一化键去重；新增单测 `test_duplicate_facts_differing_only_by_punctuation_are_merged` 通过 |
 | 验收截图弹窗动画残影 | 复核历史证据中全部弹窗/抽屉截图（p6c3 上传与授权弹窗、p6c5 向导与移动端弹窗、p6c9 未保存守卫弹窗），均为动画结束后的稳定帧，无残影或半透明副本；本轮新截图落在 `.runtime/`（不提交），未修改历史证据图片 |
 | 列表截断提示 | 日程工作区新增 `notices` 提示近期待面试/规划列表与 500 条读取上限截断；复盘概览新增 `applications_truncated` / `feedbacks_truncated`，前端不再在截断时显示“全部”；Dashboard 待办同时汇总不可用与不完整说明；相关单测与浏览器渲染正常 |

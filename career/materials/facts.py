@@ -76,14 +76,16 @@ CLAIM_SIGNAL_PATTERN = re.compile(
     r"我叫|名字|本人|岁|年龄|曾"
 )
 COMPOUND_CLAUSE_SPLITTER = re.compile(r"[，,；;]|(?:并且|而且|同时|以及|并|且)")
-STATEMENT_KEY_PUNCTUATION = re.compile(
-    r"[\s，,。．.！!？?；;：:、（）()【】\[\]「」『』“”\"'‘’《》<>…—]+"
-)
+STATEMENT_KEY_TRAILING_PUNCTUATION = re.compile(r"(?:[。．.!！?？;；…]+\s*)+$")
 
 
 def _statement_key(text: str) -> str:
-    """去重比较键：忽略空白与中英文标点差异，保留原有词序与大小写折叠。"""
-    return STATEMENT_KEY_PUNCTUATION.sub("", text).casefold()
+    """去重比较键：仅忽略首尾空白与句末标点。
+
+    保留数字小数点、版本号、技术名称及内部标点，避免把 GPA 3.5 与 GPA 35、
+    Python 3.10 与 Python 310 等语义不同的事实误合并。
+    """
+    return STATEMENT_KEY_TRAILING_PUNCTUATION.sub("", text.strip()).strip()
 
 
 def _strip_bullet(line: str) -> str:
