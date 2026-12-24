@@ -295,7 +295,18 @@ class SettingsService:
         except Exception:
             mail_path = None
         entries.append(("mail", "邮件与招聘事件", mail_path))
-        entries.append(("workflow", "工作流检查点", ROOT / ".runtime" / "workflows" / "checkpoint.db"))
+        trusted_raw = str(getattr(s, "careerflow_trusted_jobs_file", "") or "").strip()
+        trusted_path = (
+            Path(trusted_raw).expanduser()
+            if trusted_raw
+            else ROOT / ".runtime" / "job_exploration_trusted_jobs.json"
+        )
+        if not trusted_path.is_absolute():
+            trusted_path = ROOT / trusted_path
+        entries.append(("trusted_jobs", "可信岗位登记", trusted_path))
+        from career.workflows.checkpoint import default_checkpoint_path
+
+        entries.append(("workflow", "工作流检查点", default_checkpoint_path()))
         result: list[dict[str, Any]] = []
         for key, label, path in entries:
             exists = bool(path is not None and path.is_file())

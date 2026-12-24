@@ -33,6 +33,10 @@ def _configure_environment(runtime_dir: Path, backend: str) -> None:
     os.environ["CAREERFLOW_SETTINGS_FILE"] = str(runtime_dir / "settings.json")
     os.environ["CAREERFLOW_ASSISTANT_DB"] = str(runtime_dir / "assistant.db")
     os.environ["CAREERFLOW_RESUME_DB"] = str(runtime_dir / "resume.db")
+    os.environ["CAREERFLOW_TRUSTED_JOBS_FILE"] = str(runtime_dir / "trusted_jobs.json")
+    os.environ["CAREERFLOW_WORKFLOW_CHECKPOINT_FILE"] = str(
+        runtime_dir / "workflows" / "checkpoint.db"
+    )
     os.environ["CAREERFLOW_STORAGE_BACKEND"] = backend
     # 显式关闭外部能力，防止任何意外付费调用；替身只在本进程内。
     os.environ["CAREERFLOW_HOST_TOKEN"] = ""

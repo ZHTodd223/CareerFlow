@@ -122,9 +122,9 @@ uv run streamlit run demo/demo_app.py --server.address 127.0.0.1 --server.port 8
 ```
 
 - `init` 只在新的/空的演示库或本工具标记（`p6a_demo_seed_meta`）的演示库中建表并写入；已存在且非空但没有该标记的库会被拒绝。`--reset-demo` 只重建本工具标记的演示库和 `.runtime/demo/<database>/` 运行目录，并按当天（Asia/Shanghai）重新生成日程、邮件与岗位日期；刷新日期时再运行 `uv run python -m career.demo_seed init --reset-demo`（之后刷新浏览器/新开会话重新载入预载岗位）。
-- 每个演示库对应独立运行目录 `.runtime/demo/<database>/`（`mail.db`、`seed.json`、`synthetic_resume.pdf`、`synthetic_jobs.json`、`run/`，全部被 Git 忽略）。示例端口 8531 便于与真实运行区分。
+- 每个演示库对应独立运行目录 `.runtime/demo/<database>/`（`mail.db`、`seed.json`、`synthetic_resume.pdf`、`synthetic_jobs.json`、`run/`，全部被 Git 忽略）。`run/` 内分别保存演示的助手库、简历库、可信岗位登记、设置文件、工作流检查点与对话历史，不与正式 `.runtime` 串用。示例端口 8531 便于与真实运行区分。
 - **启动前数据库侧校验**：`demo/demo_app.py` 不只依赖库名与本地 `seed.json`，还会只读查询目标 MySQL 的 `p6a_demo_seed_meta`，校验 `owner=careerflow-p6a-demo`、`status=complete`、`seed_version=p6a-demo-v1`（以及 `synthetic=1`）。缺失、未完成、归属或版本不符会拒绝启动，不创建或修改业务数据；本地 `seed.json` 仅作为附加一致性检查。
-- `demo/demo_app.py` 在导入 config 前清空真实 IMAP 凭据与 `EMBEDDING_*`，禁用向量能力并使用演示 `MAIL_DB_PATH`，把工作目录、SQLite 检查点、对话历史都放到演示目录，把 `CHAT_*` 留给合成 PDF 的真实模型提取。**不要直接用 `streamlit run app.py` 充当演示**，否则会按本机真实配置使用数据库/邮箱/向量库。
+- `demo/demo_app.py` 在导入 config 前清空真实 IMAP 凭据与 `EMBEDDING_*`，禁用向量能力并使用演示 `MAIL_DB_PATH`，同时把 `CAREERFLOW_ASSISTANT_DB`、`CAREERFLOW_RESUME_DB`、`CAREERFLOW_TRUSTED_JOBS_FILE`、`CAREERFLOW_SETTINGS_FILE`、`CAREERFLOW_WORKFLOW_CHECKPOINT_FILE` 指向演示运行目录，把工作目录、SQLite 检查点、对话历史都放到演示目录，把 `CHAT_*` 留给合成 PDF 的真实模型提取。**不要直接用 `streamlit run app.py` 充当演示**，否则会按本机真实配置使用数据库/邮箱/向量库。
 - **OfferDao 与 Job Radar 在演示启动器里不再被清空**：它们按本机 `.env`/进程环境照常启用，`岗位搜索` 页与对话的 `search_jobs` 可在已配置时正常使用（Job Radar 只读本地快照，OfferDao 官方 API）。它们返回的是**真实来源岗位**，页面按来源标识，和下列合成手动岗位严格区分；未配置时如实显示 unavailable，不影响合成主线。演示不会自动查询或更新这些外部来源。
 - **5 条合成手动岗位**在每次新演示会话启动时预载到当前会话的 `manual_job_store`（数据模型与 `导入岗位` 页确认后的 `ConfirmedImportJob`/`JobDraft` 相同，来源 `manual`，不写数据库、不调用模型）：公司名、原始 JD 文本和有效期说明均带「合成演示 / 虚构 / 非真实招聘」标记，岗位日期按演示当天相对生成。它们与真实 OfferDao/Job Radar 结果不是同一来源；用户在本会话删掉后不会被自动补回。
 - 合成简历为 `demo/assets/synthetic_resume_a.pdf`（姓名、学校、联系方式均为虚构）。邮件、事件、日程与岗位样例的提示都明确标记合成；预置事件/岗位是合成样例，不是真实模型识别或真实招聘数据。所有投递、招聘方回复、日程规划仍为本地模拟，不真实投递、不发真实邮件。
@@ -223,7 +223,7 @@ MySQL 模式需要额外执行 `career/db/feedback_schema.sql`（只新增 `appl
 - config.py 替代原 YAML 加载器和 settings.py。model/factory.py 按需创建两个模型。
 - agent/middleware.py 观察模型与工具。原客服报告分支、CSV 和随机工具已移出。
 - memory/conversation.py 按用户及会话读取 JSONL，每行一轮。memory/semantic.py 绑定当前用户的两个记忆工具。rag/vector_store.py 与 rag/rag_service.py 管理另一个集合。
-- 本地记录位于 .runtime，未加密。请求可能把输入、历史及检索片段交给配置的模型服务。仅用脱敏样例，不提交 .env、私人文档或运行数据。
+- 本地记录位于 .runtime，未加密。请求可能把输入、历史及检索片段交给配置的模型服务。仅用脱敏样例，不提交 .env、私人文档或运行数据。旧入口（Streamlit 对话 / CLI）的历史按每轮授权上下文标记回放：授权撤销或变更后旧轮次不再发送给模型，升级前无标记的历史也不会再外发；需要复查历史时仍在本地界面展示。
 
 学习阶段及验收见 [AGENT_LEARNING_ROADMAP.md](AGENT_LEARNING_ROADMAP.md)。
 

@@ -14,6 +14,7 @@ from career.workflows.application_approval import (
 from career.workflows.checkpoint import (
     DEFAULT_CHECKPOINT_PATH,
     DEMO_CHECKPOINT_PATH,
+    default_checkpoint_path,
     memory_checkpointer,
     sqlite_checkpointer,
 )
@@ -80,6 +81,7 @@ __all__ = [
     "WorkflowRun",
     "WorkflowStores",
     "build_approval_graph",
+    "default_checkpoint_path",
     "memory_checkpointer",
     "sqlite_checkpointer",
 ]

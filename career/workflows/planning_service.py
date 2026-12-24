@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 import threading
 
-from career.workflows.checkpoint import DEFAULT_CHECKPOINT_PATH, sqlite_checkpointer
+from career.workflows.checkpoint import default_checkpoint_path, sqlite_checkpointer
 from career.workflows.planning_errors import PlanningRecruiterReplyRejectedError
 from career.workflows.planning_state import (
     PlanningRun,
@@ -42,13 +42,15 @@ class PlanningWorkflowService:
         store,
         schedules,
         *,
-        checkpoint_path: str | Path = DEFAULT_CHECKPOINT_PATH,
+        checkpoint_path: str | Path | None = None,
         clock=None,
         max_replans: int = 3,
     ) -> None:
         self._store = store
         self._schedules = schedules
-        self._checkpoint_path = Path(checkpoint_path)
+        self._checkpoint_path = (
+            Path(checkpoint_path) if checkpoint_path is not None else default_checkpoint_path()
+        )
         self._clock = clock
         self._max_replans = max_replans
 

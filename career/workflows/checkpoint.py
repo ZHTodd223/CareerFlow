@@ -15,6 +15,7 @@
 是什么"，不是任务、投递记录或回执。业务事实在 ``sqlite_stores`` 里，两者是独立的
 数据库连接、独立的事务。这一点在 ``docs/P3-02-L4-B.md`` 有专门说明。
 """
+import os
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -30,6 +31,26 @@ DEFAULT_CHECKPOINT_PATH = Path(".runtime") / "workflows" / "checkpoint.db"
 DEMO_CHECKPOINT_PATH = Path(".runtime") / "workflows" / "demo" / "checkpoint.db"
 
 
+def default_checkpoint_path() -> Path:
+    """解析检查点路径；CAREERFLOW_WORKFLOW_CHECKPOINT_FILE 可覆盖默认位置。"""
+    raw = os.environ.get("CAREERFLOW_WORKFLOW_CHECKPOINT_FILE", "").strip()
+    if not raw:
+        try:
+            from config import settings
+
+            raw = str(getattr(settings, "careerflow_workflow_checkpoint_file", "") or "").strip()
+        except Exception:
+            raw = ""
+    if raw:
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            from config import ROOT
+
+            path = ROOT / path
+        return path
+    return DEFAULT_CHECKPOINT_PATH
+
+
 def memory_checkpointer():
     """进程内检查点，用于离线测试与不需要跨进程的演示。
 
@@ -40,7 +61,7 @@ def memory_checkpointer():
 
 
 @contextmanager
-def sqlite_checkpointer(path: str | Path = DEFAULT_CHECKPOINT_PATH):
+def sqlite_checkpointer(path: str | Path | None = None):
     """打开一个 SQLite 检查点，退出时关闭连接。
 
     ``SqliteSaver`` 需要一个 ``sqlite3.Connection``，而连接的关闭必须由调用方负责
@@ -58,7 +79,7 @@ def sqlite_checkpointer(path: str | Path = DEFAULT_CHECKPOINT_PATH):
             ...
         # 离开 with 时连接已关闭
     """
-    db_path = Path(path)
+    db_path = Path(path) if path is not None else default_checkpoint_path()
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     connection = sqlite3.connect(str(db_path), check_same_thread=False)

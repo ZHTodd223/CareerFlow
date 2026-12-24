@@ -42,7 +42,7 @@ from career.feedback.service import ApplicationFeedbackService
 from career.jobs.models import Job
 from career.materials.service import MaterialService
 from career.workflows.application_approval import ApplicationApprovalService
-from career.workflows.checkpoint import DEFAULT_CHECKPOINT_PATH
+from career.workflows.checkpoint import default_checkpoint_path
 
 if TYPE_CHECKING:
     from career.db.session import MySQLConfig
@@ -197,7 +197,7 @@ def build_business_services(
     )
     approval_service = ApplicationApprovalService(
         approval_store,
-        checkpoint_path=approval_checkpoint_path or DEFAULT_CHECKPOINT_PATH,
+        checkpoint_path=approval_checkpoint_path or default_checkpoint_path(),
     )
     return BusinessServices(
         applications=ApplicationService(application_repository),

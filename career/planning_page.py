@@ -31,7 +31,7 @@ from career.db.planning_repository import PlanningStore, build_planning_store
 from career.schedule.mail_models import ScheduleMailSource
 from career.schedule.models import ScheduleKind, TimeRange
 from career.schedule_page import get_schedule_repository
-from career.workflows.checkpoint import DEFAULT_CHECKPOINT_PATH, memory_checkpointer
+from career.workflows.checkpoint import default_checkpoint_path, memory_checkpointer
 from career.workflows.planning_errors import (
     PlanningRecruiterReplyRejectedError,
     PlanningWaitingTypeMismatchError,
@@ -64,7 +64,7 @@ PLANNING_RUNTIME_KEY = "l5b3_planning_runtime"
 PLANNING_TASK_LINKS_KEY = "l5b3_planning_task_links"
 PLANNING_REPLY_LINKS_KEY = "l5b3_planning_reply_links"
 PLANNING_STORE_KEY = "l5c_planning_store"
-PLANNING_CHECKPOINT_PATH = DEFAULT_CHECKPOINT_PATH
+PLANNING_CHECKPOINT_PATH = default_checkpoint_path()
 
 EVENT_TYPE_LABELS = {
     MailEventType.INTERVIEW: "面试邀请",
