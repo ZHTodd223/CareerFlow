@@ -291,6 +291,32 @@ class AssistantApiTestBase(unittest.TestCase):
 
 
 class SessionAndStreamingTests(AssistantApiTestBase):
+    def test_history_reads_local_sessions_in_one_snapshot(self):
+        client = self.make_client([])
+        first = self.create_session(client)
+        second = self.create_session(client)
+        store = self.assistant_store
+        foreign = store.create_session(user_id="other")["id"]
+        store.add_message(foreign, role="user", blocks=[{"type": "text", "content": "private"}])
+        store.add_message(first, role="user")
+        reply = store.add_message(first, role="assistant", retry_context={"prompt": "continue"})
+        store.set_pending_authorization(first, "resume", reply["id"], "request-1")
+        with (
+            patch.object(store, "_connect", wraps=store._connect) as connect,
+            patch.object(self.last_assistant, "_fetch_canonical_resume", return_value=(False, None)) as resume,
+        ):
+            result = client.get("/api/assistant/sessions")
+            self.assertEqual(result.status_code, 200)
+            connect.assert_called_once()
+            resume.assert_called_once()
+        sessions = result.json()
+        self.assertEqual([item["id"] for item in sessions], [first, second])
+        self.assertEqual([m["role"] for m in sessions[0]["messages"]], ["user", "assistant"])
+        self.assertEqual(sessions[0]["pendingTurn"]["sourcePrompt"], "continue")
+        self.assertIsNone(sessions[1]["pendingTurn"])
+        self.assertEqual(client.get(f"/api/assistant/sessions/{first}").json(), sessions[0])
+        self.assertEqual(client.get(f"/api/assistant/sessions/{foreign}").status_code, 404)
+
     def test_session_crud_history_refresh_restart_and_authorization_reset(self):
         client = self.make_client([
             AIMessage(content="第一轮真实回复"),

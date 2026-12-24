@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
@@ -55,6 +56,14 @@ def _text_from_blocks(blocks: list[dict]) -> str:
         for block in blocks
         if block.get("type") == "text" and block.get("content")
     ).strip()
+
+
+@dataclass
+class SessionHistory:
+    session: dict
+    messages: list[dict] = field(default_factory=list)
+    authorizations: dict[str, dict] = field(default_factory=dict)
+    pending: dict | None = None
 
 
 class AssistantStore:
@@ -225,6 +234,41 @@ class AssistantStore:
                 "SELECT * FROM assistant_sessions WHERE user_id = 'local' ORDER BY updated_at DESC, rowid DESC"
             ).fetchall()
         return [_session_from_row(row) for row in rows]
+
+    def read_history(self, session_id: str | None = None) -> list[SessionHistory]:
+        """一次读取本地会话及其历史，保证四组查询使用同一个 SQLite 快照。"""
+        where = " WHERE s.user_id = 'local'"
+        params = ()
+        if session_id is not None:
+            where += " AND s.id = ?"
+            params = (session_id,)
+        with self._connection() as connection:
+            connection.execute("BEGIN")
+            sessions = connection.execute(
+                "SELECT s.* FROM assistant_sessions s" + where + " ORDER BY s.updated_at DESC, s.rowid DESC",
+                params,
+            )
+            history = {row["id"]: SessionHistory(_session_from_row(row)) for row in sessions}
+            if not history:
+                return []
+            for row in connection.execute(
+                "SELECT m.* FROM assistant_messages m JOIN assistant_sessions s ON s.id = m.session_id"
+                + where + " ORDER BY m.rowid", params,
+            ):
+                history[row["session_id"]].messages.append(_message_from_row(row))
+            for row in connection.execute(
+                "SELECT a.* FROM assistant_authorizations a JOIN assistant_sessions s ON s.id = a.session_id"
+                + where, params,
+            ):
+                history[row["session_id"]].authorizations[row["scope"]] = dict(row)
+            for row in connection.execute(
+                "SELECT p.* FROM assistant_pending_authorizations p JOIN assistant_sessions s ON s.id = p.session_id"
+                + where + " ORDER BY p.created_at", params,
+            ):
+                item = history[row["session_id"]]
+                if item.pending is None:
+                    item.pending = dict(row)
+        return list(history.values())
 
     def touch_session(self, session_id: str, updated_at: str | None = None) -> bool:
         now = updated_at or utc_now()

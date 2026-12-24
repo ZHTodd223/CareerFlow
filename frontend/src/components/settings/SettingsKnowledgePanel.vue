@@ -74,8 +74,6 @@ function confirmAction(): void {
     category="知识库与记忆"
     title="管理知识库与偏好"
     description="用 Embedding 模型为资料建立索引，选择是否让助手记住你的求职偏好。"
-    :configured="embedSection?.configured ?? false"
-    show-status
     :pending="embedSection?.pending_restart ?? false"
   />
 

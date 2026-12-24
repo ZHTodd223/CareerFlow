@@ -77,8 +77,6 @@ function formatBytes(value: number | null): string {
     category="数据与系统"
     title="管理存储与运行状态"
     description="选择求职数据的存储位置，查看系统服务和本地文件状态。"
-    :configured="section?.configured ?? false"
-    show-status
     :pending="section?.pending_restart ?? false"
   />
 

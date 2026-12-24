@@ -262,7 +262,7 @@ async function createNewConversation(): Promise<string | null> {
   }
 }
 
-/** 精确打开交接的目标会话：等待初始化完成，按会话 ID 拉取并加入列表；失败明确提示且不改选其他会话。 */
+/** 初次进入复用刚加载的会话，后续交接只读取指定会话。 */
 async function openConversation(sessionId: string, failurePrefix = '无法打开目标会话'): Promise<boolean> {
   if (!sessionId) return false
   const token = invalidateNavigation()
@@ -272,8 +272,15 @@ async function openConversation(sessionId: string, failurePrefix = '无法打开
   pendingOpen.value = { sessionId, failurePrefix }
   isOpeningConversation.value = true
   try {
-    await initialize()
-    if (token !== navigationToken || loadError.value) return false
+    if (initializePromise || loadError.value) {
+      await initialize()
+      if (token !== navigationToken || loadError.value) return false
+      if (findConversation(sessionId)) {
+        state.activeConversationId = sessionId
+        pendingOpen.value = null
+        return true
+      }
+    }
     const session = await assistantApi.getSession(sessionId)
     if (token !== navigationToken) return false
     if (session.id !== sessionId) throw new Error('返回的会话与目标不一致，请重试。')

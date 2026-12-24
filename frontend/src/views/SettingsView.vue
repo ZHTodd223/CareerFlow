@@ -124,7 +124,6 @@ onBeforeRouteLeave(async () => {
         <template v-else-if="overview?.store_ok">
           <span v-if="saving" class="settings-status is-info">保存中…</span>
           <span v-else-if="controller.anyDirty.value" class="settings-status is-warn">有未保存的修改</span>
-          <span v-else class="settings-status is-ok">{{ overview.saved_at ? '设置已保存' : '使用当前配置' }}</span>
           <span v-if="overview.saved_at" class="settings-intro-meta">上次保存 {{ formatDateTimeCn(overview.saved_at) }}</span>
         </template>
         <Button

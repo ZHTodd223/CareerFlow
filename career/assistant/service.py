@@ -386,10 +386,11 @@ class AssistantService:
         return result
 
     def _sync_effective_authorizations(self, session_id: str) -> dict[str, dict]:
-        # 已启用确认记录时，每次读取/授权都先验证当前可信版本是否仍有效。
         self._sync_session_resume_locked(session_id)
+        return self._validate_authorizations(session_id, self.store.get_authorization_rows(session_id))
+
+    def _validate_authorizations(self, session_id: str, rows: dict[str, dict]) -> dict[str, dict]:
         state = self.session_store.for_session(session_id)
-        rows = self.store.get_authorization_rows(session_id)
         resume = state.confirmed_resume
         current_resume_at = resume.confirmed_at.isoformat() if isinstance(resume, ConfirmedResume) else None
         for scope, row in rows.items():
@@ -423,6 +424,10 @@ class AssistantService:
             return None
         row = pending_rows[0]
         message = self.store.get_message(row["assistant_message_id"])
+        return self._serialize_pending_turn(row, message)
+
+    @staticmethod
+    def _serialize_pending_turn(row: dict, message: dict | None) -> dict:
         retry = (message or {}).get("retryContext") or {}
         prompt = str(retry.get("prompt") or "") if isinstance(retry, dict) else ""
         return {
@@ -436,29 +441,49 @@ class AssistantService:
 
     # ---- 会话 CRUD 与可信上下文 ---------------------------------------
 
-    def _serialize_session(self, session: dict) -> dict:
-        session_id = session["id"]
-        messages = self.store.list_messages(session_id)
-        messages = self._refresh_approval_blocks(messages)
-        authorizations = self.get_authorizations(session_id)
-        return {
-            "id": session_id,
-            "title": session["title"],
-            "createdAt": session["createdAt"],
-            "updatedAt": session["updatedAt"],
-            "messages": messages,
-            "authorizations": authorizations,
-            "events": [],
-            "pendingTurn": self._pending_turn(session_id),
-        }
+    def _read_sessions(self, session_id: str | None = None) -> list[dict]:
+        self._ensure_ready()
+        sessions = []
+        with self._auth_lock:
+            history = self.store.read_history(session_id)
+            if not history:
+                return []
+            # 仅在本次请求内复用可信简历，授权仍逐会话校验。
+            _, canonical = self._fetch_canonical_resume()
+            for item in history:
+                current_id = item.session["id"]
+                changed = self._sync_session_resume_locked(current_id, canonical=canonical)
+                rows = item.authorizations
+                if changed or not all(scope in rows for scope in DATA_SCOPE_ORDER):
+                    rows = self.store.get_authorization_rows(current_id)
+                rows = self._validate_authorizations(current_id, rows)
+                pending = None
+                if changed:
+                    # 简历变更会撤销旧授权并清理待确认操作。
+                    pending = self._pending_turn(current_id)
+                elif item.pending:
+                    message_id = item.pending["assistant_message_id"]
+                    message = next((m for m in item.messages if m["id"] == message_id), None)
+                    pending = self._serialize_pending_turn(item.pending, message)
+                sessions.append({
+                    **item.session,
+                    "messages": item.messages,
+                    "authorizations": {scope: self._serialize_authorization(scope, rows[scope]) for scope in DATA_SCOPE_ORDER},
+                    "events": [],
+                    "pendingTurn": pending,
+                })
+        for session in sessions:
+            session["messages"] = self._refresh_approval_blocks(session["messages"])
+        return sessions
 
     def get_session(self, session_id: str) -> dict:
-        session = self._require_session(session_id)
-        return self._serialize_session(session)
+        sessions = self._read_sessions(session_id)
+        if not sessions:
+            raise AssistantSessionNotFoundError(f"助手会话不存在：{session_id}")
+        return sessions[0]
 
     def list_sessions(self) -> list[dict]:
-        self._ensure_ready()
-        return [self.get_session(session["id"]) for session in self.store.list_sessions()]
+        return self._read_sessions()
 
     def create_session(self, *, title: str = "新对话") -> dict:
         self._ensure_ready()
