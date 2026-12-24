@@ -381,13 +381,14 @@ class MailSyncService:
                     last_failed_at=updated_at,
                 )
 
+        # 优先重试最久未尝试的失败记录；同时间按 UID 稳定排序，避免较大 UID 长期饥饿。
         retry_candidates = sorted(
             (
                 failure
                 for uid, failure in existing_by_uid.items()
                 if uid not in successes and uid not in failed_uids
             ),
-            key=lambda failure: failure.uid,
+            key=lambda failure: (failure.last_failed_at, failure.uid),
         )[: self._rescan_max_messages]
         (
             retried_messages,

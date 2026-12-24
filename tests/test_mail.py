@@ -21,6 +21,7 @@ from career.mail.models import (
     MailFetchResult,
     MailFetchStatus,
     MailMessage,
+    MailSyncFailure,
     MailSyncResult,
 )
 from career.mail.parser import MAX_BODY_CHARS, parse_message
@@ -799,6 +800,87 @@ class MailSyncTests(unittest.TestCase):
         self.assertEqual((recovered.new_messages, recovered.cursor_advanced_to), (1, 5))
         self.assertEqual([item.uid for item in self.repository.list_messages()], [1, 2, 3, 4, 5])
         self.assertEqual(self.repository.list_failures(MAILBOX), [])
+
+    def test_retry_limit_prioritizes_oldest_failures_and_large_uid_gets_later_chance(self):
+        provider = FakeMailProvider(
+            [make_mail_message(uid) for uid in (5, 8, 10)]
+        )
+        provider.parse_failed_uids = {5}
+        current = [CLOCK]
+        service = MailSyncService(
+            provider,
+            self.repository,
+            rescan_max_messages=1,
+            clock=lambda: current[0],
+        )
+        self.repository.commit_sync(
+            [],
+            MailCursor(
+                mailbox=MAILBOX,
+                uid_validity=1,
+                last_uid=10,
+                updated_at=CLOCK,
+            ),
+            failure_updates=[
+                MailSyncFailure(
+                    mailbox=MAILBOX,
+                    uid=5,
+                    uid_validity=1,
+                    attempts=1,
+                    first_failed_at=CLOCK - timedelta(hours=4),
+                    last_failed_at=CLOCK - timedelta(hours=2),
+                ),
+                MailSyncFailure(
+                    mailbox=MAILBOX,
+                    uid=10,
+                    uid_validity=1,
+                    attempts=1,
+                    first_failed_at=CLOCK - timedelta(hours=4),
+                    last_failed_at=CLOCK - timedelta(hours=3),
+                ),
+                MailSyncFailure(
+                    mailbox=MAILBOX,
+                    uid=8,
+                    uid_validity=1,
+                    attempts=1,
+                    first_failed_at=CLOCK - timedelta(hours=4),
+                    last_failed_at=CLOCK - timedelta(hours=1),
+                ),
+            ],
+        )
+
+        first = service.sync_once(MAILBOX)
+        self.assertIs(first.status, MailFetchStatus.PARTIAL)
+        self.assertEqual(provider.retry_calls, [(MAILBOX, 1, [10])])
+        self.assertEqual((first.new_messages, first.parse_failed), (1, 2))
+        self.assertEqual(sorted(f.uid for f in self.repository.list_failures(MAILBOX)), [5, 8])
+
+        current[0] = CLOCK + timedelta(hours=1)
+        second = service.sync_once(MAILBOX)
+        self.assertIs(second.status, MailFetchStatus.PARTIAL)
+        self.assertEqual(provider.retry_calls[-1], (MAILBOX, 1, [5]))
+        self.assertEqual(second.new_messages, 0)
+        failure5 = next(f for f in self.repository.list_failures(MAILBOX) if f.uid == 5)
+        self.assertEqual((failure5.attempts, failure5.last_failed_at), (2, current[0]))
+        self.assertEqual(sorted(f.uid for f in self.repository.list_failures(MAILBOX)), [5, 8])
+
+        current[0] = CLOCK + timedelta(hours=2)
+        third = service.sync_once(MAILBOX)
+        self.assertIs(third.status, MailFetchStatus.PARTIAL)
+        self.assertEqual(provider.retry_calls[-1], (MAILBOX, 1, [8]))
+        self.assertEqual((third.new_messages, third.parse_failed), (1, 1))
+        self.assertEqual([f.uid for f in self.repository.list_failures(MAILBOX)], [5])
+
+        provider.parse_failed_uids.clear()
+        fourth = service.sync_once(MAILBOX)
+        self.assertIs(fourth.status, MailFetchStatus.OK)
+        self.assertEqual(provider.retry_calls[-1], (MAILBOX, 1, [5]))
+        self.assertEqual(fourth.new_messages, 1)
+        self.assertEqual(self.repository.list_failures(MAILBOX), [])
+        self.assertEqual(
+            [item.uid for item in self.repository.list_messages(MAILBOX)],
+            [5, 8, 10],
+        )
 
     def test_storage_failure_rolls_back_then_retry_recovers_message(self):
         class FlakyRepository(MailRepository):
