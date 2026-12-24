@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { computed, reactive, ref, watch } from "vue";
+import { RouterLink, useRouter } from "vue-router";
 import {
   AlertTriangle,
   CalendarDays,
@@ -37,6 +37,7 @@ import {
   FEEDBACK_SOURCE_LABELS,
   MAIL_EVENT_STATUS_LABELS,
   MAIL_EVENT_TYPE_LABELS,
+  MATERIAL_TYPE_LABELS,
   applicationRecordSourceLabel,
   approvalViewToBlock,
   companyInitial,
@@ -44,10 +45,14 @@ import {
   formatActionDate,
   formatDateTimeCn,
   jobSourceLabel,
-  materialExcerpt,
   materialTypeLabel,
 } from "@/lib/applications";
-import type { ApplicationStatus, ApplicationsController } from "@/types/applications";
+import type {
+  ApplicationMaterial,
+  ApplicationStatus,
+  ApplicationsController,
+  MaterialType,
+} from "@/types/applications";
 
 const props = defineProps<{
   open: boolean;
@@ -66,10 +71,30 @@ const transitionBusy = ref(false);
 const approvalBusy = ref(false);
 const handoffBusy = ref<"analysis" | "materials" | null>(null);
 const selectedMaterialId = ref("");
+const materialType = ref<MaterialType>("cover_letter");
+const consentToGenerate = ref(false);
+const materialEdits = reactive<Record<string, string>>({});
+const materialEditBases = reactive<Record<string, string>>({});
+const materialConfirmAcks = reactive<Record<string, boolean>>({});
 
 const detail = computed(() => props.controller.detail);
 const application = computed(() => detail.value?.application ?? null);
 const isMock = computed(() => props.controller.isMock);
+const activeResume = computed(() => props.controller.activeResume);
+const trustedJobReady = computed(() => detail.value?.assistant_handoff_available === true);
+const materialContextReady = computed(() => trustedJobReady.value && Boolean(activeResume.value));
+const materialContextReason = computed(() => {
+  if (!activeResume.value) {
+    return "尚未确认生效简历：请先前往「我的简历」完成上传、核验与人工确认，再回到这里生成材料。";
+  }
+  if (!trustedJobReady.value) {
+    return detail.value?.assistant_handoff_reason
+      || "该投递缺少当前服务端可信岗位，或岗位快照已变化，无法生成材料。请前往「岗位探索」复核并重新登记可信岗位。";
+  }
+  return "";
+});
+const materialTypeOptions: SelectOption[] = (Object.keys(MATERIAL_TYPE_LABELS) as MaterialType[])
+  .map((value) => ({ value, label: MATERIAL_TYPE_LABELS[value] }));
 const confirmedMaterials = computed(
   () => detail.value?.materials.filter((item) => item.confirmed !== null) ?? [],
 );
@@ -80,9 +105,24 @@ const confirmedMaterialOptions = computed<SelectOption[]>(() =>
     hint: item.confirmed ? formatActionDate(item.confirmed.confirmed_at) : "",
   })),
 );
+const confirmedSnapshotSignature = computed(() =>
+  confirmedMaterials.value
+    .map((item) => `${item.material_id}:${item.revision}:${item.confirmed?.confirmed_at ?? ""}`)
+    .join("|"),
+);
 const approvalBlocks = computed(
   () => detail.value?.approvals.map((view) => approvalViewToBlock(view)) ?? [],
 );
+
+function materialEditKey(material: ApplicationMaterial): string {
+  return `${material.revision}:${material.draft?.revision ?? "none"}:${material.draft?.content ?? ""}:${material.confirmed?.confirmed_at ?? "none"}`;
+}
+
+function resetMaterialDrafts(): void {
+  for (const key of Object.keys(materialEdits)) delete materialEdits[key];
+  for (const key of Object.keys(materialEditBases)) delete materialEditBases[key];
+  for (const key of Object.keys(materialConfirmAcks)) delete materialConfirmAcks[key];
+}
 
 watch(
   () => [props.open, props.applicationId] as const,
@@ -90,28 +130,97 @@ watch(
     if (isOpen && applicationId) {
       props.controller.clearFeedback();
       selectedMaterialId.value = "";
+      consentToGenerate.value = false;
+      resetMaterialDrafts();
       void props.controller.loadDetail(applicationId);
     } else if (!isOpen) {
       props.controller.clearDetail();
       selectedMaterialId.value = "";
+      consentToGenerate.value = false;
+      resetMaterialDrafts();
     }
   },
   { immediate: true },
 );
 
+watch(confirmedSnapshotSignature, () => {
+  selectedMaterialId.value = "";
+});
+
 watch(
-  confirmedMaterials,
+  () => detail.value?.materials,
   (materials) => {
-    if (!materials.length) {
-      selectedMaterialId.value = "";
-      return;
+    const activeIds = new Set<string>();
+    for (const material of materials ?? []) {
+      if (!material.draft) continue;
+      activeIds.add(material.material_id);
+      const base = materialEditKey(material);
+      if (materialEditBases[material.material_id] !== base || materialEdits[material.material_id] === undefined) {
+        materialEditBases[material.material_id] = base;
+        materialEdits[material.material_id] = material.draft.content;
+        materialConfirmAcks[material.material_id] = false;
+      }
     }
-    if (!materials.some((item) => item.material_id === selectedMaterialId.value)) {
-      selectedMaterialId.value = materials[0].material_id;
+    for (const key of Object.keys(materialEdits)) {
+      if (!activeIds.has(key)) delete materialEdits[key];
+    }
+    for (const key of Object.keys(materialEditBases)) {
+      if (!activeIds.has(key)) delete materialEditBases[key];
+    }
+    for (const key of Object.keys(materialConfirmAcks)) {
+      if (!activeIds.has(key)) delete materialConfirmAcks[key];
     }
   },
   { immediate: true },
 );
+
+function materialDirty(material: ApplicationMaterial): boolean {
+  if (!material.draft) return false;
+  return (materialEdits[material.material_id] ?? "").trim() !== material.draft.content.trim();
+}
+
+function draftMatchesConfirmed(material: ApplicationMaterial): boolean {
+  return Boolean(
+    material.draft
+    && material.confirmed
+    && material.confirmed.content === material.draft.content,
+  );
+}
+
+async function handleGenerateMaterial(): Promise<void> {
+  const applicationId = props.applicationId;
+  if (!applicationId || !materialContextReady.value || !consentToGenerate.value || props.controller.mutating) return;
+  const ok = await props.controller.generateMaterial(applicationId, materialType.value, true);
+  if (ok) consentToGenerate.value = false;
+}
+
+async function saveMaterialDraft(material: ApplicationMaterial): Promise<void> {
+  if (!material.draft || props.controller.mutating) return;
+  const content = materialEdits[material.material_id] ?? material.draft.content;
+  await props.controller.updateMaterialDraft(
+    material.material_id,
+    content,
+    material.revision,
+    material.confirmed?.confirmed_at ?? null,
+  );
+}
+
+async function confirmMaterial(material: ApplicationMaterial): Promise<void> {
+  if (!material.draft || props.controller.mutating || !materialConfirmAcks[material.material_id]) return;
+  const ok = await props.controller.confirmMaterial(
+    material.material_id,
+    material.revision,
+    material.confirmed?.confirmed_at ?? null,
+    true,
+  );
+  if (ok) materialConfirmAcks[material.material_id] = false;
+}
+
+async function reloadAfterConflict(): Promise<void> {
+  if (!props.applicationId || props.controller.detailLoading) return;
+  resetMaterialDrafts();
+  await reloadDetail();
+}
 
 const timeline = computed(() => {
   const current = application.value;
@@ -475,6 +584,235 @@ function handleSheetOpen(value: boolean): void {
               </div>
             </section>
 
+            <!-- 投递材料工作区 -->
+            <section class="detail-card" aria-labelledby="detail-material-workspace-title">
+              <div class="detail-card__head">
+                <div class="flex items-center gap-2">
+                  <span class="detail-icon detail-icon--teal"><FileText :size="15" /></span>
+                  <h3 id="detail-material-workspace-title" class="detail-card__title">投递材料工作区</h3>
+                </div>
+                <span class="detail-card__hint">{{ detail.materials.length }} 个材料工作区</span>
+              </div>
+              <p class="detail-copy">
+                材料只从服务端可信岗位与当前已确认简历生成；生成后需你修改、重新核验并人工确认。AI 助手聊天草稿仅作参考，不能当作已确认材料。
+              </p>
+
+              <div v-if="props.controller.activeResumeError" class="mt-2.5 rounded-[9px] border border-[#F3C7C7] bg-[#FFF1F1] px-3 py-2.5 text-[11.5px] leading-relaxed text-[#B43B47]" role="alert">
+                {{ props.controller.activeResumeError }}
+                <RouterLink to="/resume" class="ml-1 font-medium underline underline-offset-2">前往我的简历</RouterLink>
+              </div>
+              <div v-else-if="!materialContextReady" class="mt-2.5 rounded-[9px] border border-[#F3D9B1] bg-[#FFF9EE] px-3 py-2.5 text-[11.5px] leading-relaxed text-[#8A5A12]" role="status">
+                <p class="font-medium">缺少可信材料上下文，暂时不能生成材料</p>
+                <p class="mt-1">{{ materialContextReason }}</p>
+                <div class="mt-2 flex flex-wrap gap-2">
+                  <RouterLink v-if="!activeResume" to="/resume" class="rounded-full border border-[#E5C48E] bg-white px-2.5 py-1 text-[10.5px] font-medium hover:bg-[#FFFDF7]">前往我的简历</RouterLink>
+                  <RouterLink v-if="!trustedJobReady" to="/jobs" class="rounded-full border border-[#E5C48E] bg-white px-2.5 py-1 text-[10.5px] font-medium hover:bg-[#FFFDF7]">前往岗位探索复核可信岗位</RouterLink>
+                </div>
+              </div>
+              <div v-else class="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[9px] border border-[#BFE8D9] bg-[#F3FBF8] px-3 py-2 text-[11px] leading-relaxed text-[#0A765C]">
+                <ShieldCheck :size="13" />
+                <span>可信上下文已就绪：当前已确认简历 v{{ activeResume?.version_number }}（确认于 {{ formatDateTimeCn(activeResume?.confirmed_at) }}）与投递岗位快照一致。</span>
+              </div>
+
+              <div class="mt-3 rounded-[10px] border border-[#E6E8F5] bg-[#FAFAFE] px-3 py-3">
+                <div class="flex flex-col gap-2 sm:flex-row sm:items-end">
+                  <label class="min-w-0 flex-1">
+                    <span class="mb-1 block text-[10.5px] font-medium text-[#7B8097]">材料类型</span>
+                    <SelectControl
+                      v-model="materialType"
+                      :options="materialTypeOptions"
+                      aria-label="选择要生成的材料类型"
+                      class="!w-full"
+                      :disabled="props.controller.mutating"
+                    />
+                  </label>
+                  <Button
+                    size="sm"
+                    class="!h-9 !shrink-0 !bg-[#6366F1] !px-3.5 !text-[11.5px] hover:!bg-[#5558E3]"
+                    :disabled="!materialContextReady || !consentToGenerate || props.controller.mutating"
+                    @click="handleGenerateMaterial"
+                  >
+                    <LoaderCircle v-if="props.controller.materialBusy" :size="13" class="mr-1 animate-spin" />
+                    <Sparkles v-else :size="13" class="mr-1" />
+                    {{ props.controller.materialBusy ? '材料处理中…' : '生成材料草稿' }}
+                  </Button>
+                </div>
+                <label class="mt-2 flex items-start gap-2 text-[11px] leading-relaxed text-[#5F6480]">
+                  <input
+                    v-model="consentToGenerate"
+                    type="checkbox"
+                    class="mt-0.5 accent-[#6366F1]"
+                    :disabled="!materialContextReady || props.controller.mutating"
+                  />
+                  <span>
+                    {{ isMock
+                      ? 'Mock 合成演示：明确同意后仅在页面内存生成合成草稿，不调用外部模型。'
+                      : '我已知悉并同意：将当前已确认简历与可信岗位内容发送至外部模型，只为生成本地材料草稿；不会投递、发信或自动确认。' }}
+                  </span>
+                </label>
+                <p class="mt-1.5 text-[10.5px] leading-relaxed text-[#8A8EA4]">生成只产生未确认草稿；确认与审批必须由你在下方和审批区分别主动操作。</p>
+              </div>
+
+              <div
+                v-if="props.controller.materialConflict"
+                class="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[#F0D3A8] bg-[#FFF8EC] px-3 py-2.5 text-[11.5px] leading-relaxed text-[#8A5A12]"
+                role="alert"
+              >
+                <span class="min-w-0 flex-1">检测到材料版本或确认状态冲突：你的未保存文本已保留。请先重新加载最新版本，再核对是否需要重新保存。</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  class="!h-7 !shrink-0 !text-[11px]"
+                  :disabled="props.controller.detailLoading"
+                  @click="reloadAfterConflict"
+                >
+                  <RefreshCw :size="12" class="mr-1" />重新加载投递详情
+                </Button>
+              </div>
+
+              <div v-if="!detail.materials.length" class="detail-empty mt-2.5">
+                尚未关联材料。请在可信上下文就绪后主动勾选授权并生成第一份草稿；本页不会自动生成、自动确认或调用模型。
+              </div>
+              <div v-else class="mt-2.5 space-y-2.5">
+                <article
+                  v-for="material in detail.materials"
+                  :key="material.material_id"
+                  class="material-card"
+                  :aria-label="`${materialTypeLabel(material.material_type)} 材料工作区`"
+                >
+                  <div class="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p class="text-[12.5px] font-semibold text-[#30324C]">
+                        {{ materialTypeLabel(material.material_type) }}
+                        <span class="font-normal text-[#8A8EA4]">材料版本 v{{ material.revision }}</span>
+                      </p>
+                      <p class="mt-1 text-[10.5px] text-[#8A8EA4]">更新于 {{ formatDateTimeCn(material.updated_at) }}</p>
+                    </div>
+                    <div class="flex flex-wrap gap-1.5">
+                      <span v-if="material.confirmed" class="rounded-full border border-[#BFE8D9] bg-[#EDFBF4] px-2 py-0.5 text-[10px] font-medium text-[#0A765C]">已确认快照</span>
+                      <span v-if="material.draft" class="rounded-full border border-[#E3E5F0] bg-[#F6F7FA] px-2 py-0.5 text-[10px] font-medium text-[#72778F]">草稿 v{{ material.draft.revision }}</span>
+                      <span v-if="!material.confirmed && !material.draft" class="rounded-full border border-[#E3E5F0] bg-[#F6F7FA] px-2 py-0.5 text-[10px] text-[#72778F]">空记录</span>
+                    </div>
+                  </div>
+
+                  <div v-if="material.confirmed" class="material-snapshot">
+                    <p class="text-[10.5px] font-medium text-[#5E6380]">确认快照</p>
+                    <p class="mt-1 text-[10.5px] leading-relaxed text-[#7A7F96]">
+                      确认于 {{ formatDateTimeCn(material.confirmed.confirmed_at) }} · 简历快照确认于 {{ formatDateTimeCn(material.confirmed.resume_confirmed_at) }}
+                    </p>
+                    <p class="mt-2 whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-[#4F546B]">{{ material.confirmed.content }}</p>
+                    <div class="mt-2">
+                      <p class="text-[10.5px] font-medium text-[#5E6380]">确认时的事实依据 · {{ material.confirmed.facts.length }} 条</p>
+                      <ul v-if="material.confirmed.facts.length" class="mt-1 space-y-1">
+                        <li
+                          v-for="(fact, factIndex) in material.confirmed.facts"
+                          :key="`confirmed-fact-${material.material_id}-${factIndex}`"
+                          class="rounded-[7px] border border-[#E3F0EB] bg-white/70 px-2 py-1.5 text-[10.5px] leading-relaxed text-[#4F6460]"
+                        >
+                          <p class="font-medium text-[#34564E]">{{ fact.statement }}</p>
+                          <p v-if="fact.evidence" class="mt-0.5 break-all">原文依据：{{ fact.evidence }}</p>
+                          <p v-if="fact.user_supplied" class="mt-0.5">来源：用户补充确认</p>
+                        </li>
+                      </ul>
+                      <p v-else class="mt-1 text-[10.5px] text-[#8A8EA4]">该确认快照未记录事实断言。</p>
+                    </div>
+                    <p class="mt-2 break-all text-[10.5px] leading-relaxed text-[#8A8EA4]">岗位身份：{{ material.confirmed.job_identity }}</p>
+                  </div>
+
+                  <div v-if="material.draft" class="mt-2 rounded-[9px] border border-[#ECEEF6] bg-[#FAFAFD] px-3 py-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-1.5">
+                      <p class="text-[10.5px] font-medium text-[#666B82]">草稿 v{{ material.draft.revision }} · 材料版本 v{{ material.revision }}</p>
+                      <span class="text-[10px] text-[#8A8EA4]">草稿简历确认于 {{ formatDateTimeCn(material.draft.resume_confirmed_at) }}</span>
+                    </div>
+                    <div
+                      v-if="material.draft.unsupported_claims.length"
+                      class="mt-2 rounded-[8px] border border-[#F0D3A8] bg-[#FFF8EC] px-2.5 py-2 text-[10.5px] leading-relaxed text-[#8A5A12]"
+                      role="alert"
+                    >
+                      <p class="font-medium">未解决断言 · {{ material.draft.unsupported_claims.length }} 条（存在时不能确认）</p>
+                      <ul class="mt-1 list-disc space-y-0.5 pl-4">
+                        <li
+                          v-for="(claim, claimIndex) in material.draft.unsupported_claims"
+                          :key="`claim-${material.material_id}-${claimIndex}`"
+                          class="break-words"
+                        >{{ claim.statement }}</li>
+                      </ul>
+                      <p class="mt-1">请修改或删除以上断言，点击“保存修改并重新核验”后再确认。</p>
+                    </div>
+                    <div class="mt-2">
+                      <p class="text-[10.5px] font-medium text-[#5E6380]">当前事实依据 · {{ material.draft.facts.length }} 条</p>
+                      <ul v-if="material.draft.facts.length" class="mt-1 space-y-1">
+                        <li
+                          v-for="(fact, factIndex) in material.draft.facts"
+                          :key="`draft-fact-${material.material_id}-${factIndex}`"
+                          class="rounded-[7px] border border-[#E8EAF4] bg-white px-2 py-1.5 text-[10.5px] leading-relaxed text-[#5D6280]"
+                        >
+                          <p class="font-medium text-[#444863]">{{ fact.statement }}</p>
+                          <p v-if="fact.resume_field" class="mt-0.5">对应字段：{{ fact.resume_field }}</p>
+                          <p v-if="fact.evidence" class="mt-0.5 break-all">原文依据：{{ fact.evidence }}</p>
+                          <p v-if="fact.user_supplied" class="mt-0.5">来源：用户补充确认</p>
+                          <p v-if="fact.is_placeholder" class="mt-0.5">类型：待补充占位提示</p>
+                        </li>
+                      </ul>
+                      <p v-else class="mt-1 text-[10.5px] text-[#8A8EA4]">暂无事实依据记录；仍须你人工核对正文。</p>
+                    </div>
+                    <label class="mt-2 block">
+                      <span class="text-[10.5px] font-medium text-[#5E6380]">编辑材料正文（保存时由后端重新核验事实依据）</span>
+                      <textarea
+                        v-model="materialEdits[material.material_id]"
+                        rows="6"
+                        :aria-label="`编辑${materialTypeLabel(material.material_type)}正文`"
+                        class="mt-1 w-full resize-y rounded-[9px] border border-[#DFE2EE] bg-white px-3 py-2.5 text-[11.5px] leading-relaxed text-[#30324C] outline-none focus:border-[#AEB3F7] focus:ring-4 focus:ring-[#6366F1]/10"
+                        :disabled="props.controller.mutating"
+                      />
+                    </label>
+                    <div class="mt-2 flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        class="!h-8 !text-[11.5px]"
+                        :disabled="props.controller.mutating || !materialDirty(material) || !(materialEdits[material.material_id] ?? '').trim()"
+                        @click="saveMaterialDraft(material)"
+                      >
+                        <LoaderCircle v-if="props.controller.materialBusy" :size="12" class="mr-1 animate-spin" />
+                        <ShieldCheck v-else :size="12" class="mr-1" />
+                        保存修改并重新核验
+                      </Button>
+                      <span class="text-[10.5px] text-[#8A8EA4]">{{ materialDirty(material) ? '有未保存的修改' : '当前内容与草稿版本一致' }}</span>
+                    </div>
+
+                    <div v-if="!draftMatchesConfirmed(material)" class="mt-2.5 rounded-[8px] border border-[#DDE0F5] bg-white px-2.5 py-2">
+                      <label class="flex items-start gap-2 text-[11px] leading-relaxed text-[#4F546B]">
+                        <input
+                          v-model="materialConfirmAcks[material.material_id]"
+                          type="checkbox"
+                          class="mt-0.5 accent-[#6366F1]"
+                          :disabled="props.controller.mutating || material.draft.unsupported_claims.length > 0"
+                        />
+                        <span>我已逐项核对正文与事实依据，确认生成不可变快照；确认仅代表你本人认可，系统不独立验证经历真实性。</span>
+                      </label>
+                      <Button
+                        size="sm"
+                        class="mt-2 !h-8 !bg-[#0E9F7A] !px-3 !text-[11.5px] hover:!bg-[#0B8A6A]"
+                        :disabled="props.controller.mutating || !materialConfirmAcks[material.material_id] || material.draft.unsupported_claims.length > 0"
+                        @click="confirmMaterial(material)"
+                      >
+                        <LoaderCircle v-if="props.controller.materialBusy" :size="12" class="mr-1 animate-spin" />
+                        <ShieldCheck v-else :size="12" class="mr-1" />
+                        人工确认并生成快照
+                      </Button>
+                      <p v-if="material.draft.unsupported_claims.length" class="mt-1.5 text-[10.5px] leading-relaxed text-[#9A5B0B]">
+                        仍有未解决断言，修改并保存重新核验后才能人工确认。
+                      </p>
+                    </div>
+                    <p v-else class="mt-2 text-[10.5px] leading-relaxed text-[#0A765C]">
+                      当前草稿已有人工确认快照；可在上方审批区主动选择它用于模拟投递。保存新修改会使旧确认失效。
+                    </p>
+                  </div>
+                </article>
+              </div>
+            </section>
+
             <!-- 状态推进 -->
             <section class="detail-card" aria-labelledby="detail-transitions-title">
               <div class="detail-card__head">
@@ -518,10 +856,11 @@ function handleSheetOpen(value: boolean): void {
                 <template v-if="confirmedMaterials.length">
                   <div class="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
                     <label class="min-w-0 flex-1">
-                      <span class="mb-1 block text-[10.5px] font-medium text-[#7B8097]">选择已确认材料快照</span>
+                      <span class="mb-1 block text-[10.5px] font-medium text-[#7B8097]">选择已确认材料快照（默认不预选）</span>
                       <SelectControl
                         v-model="selectedMaterialId"
                         :options="confirmedMaterialOptions"
+                        placeholder="请选择已确认材料快照"
                         aria-label="选择用于模拟投递审批的已确认材料"
                         class="!w-full"
                         :disabled="props.controller.mutating"
@@ -538,22 +877,13 @@ function handleSheetOpen(value: boolean): void {
                     </Button>
                   </div>
                   <p class="mt-2 text-[10.5px] leading-relaxed text-[#8A8EA4]">
-                    审批任务会绑定当前选择的材料版本与确认快照；重复点击会复用同一有效任务。
+                    必须由你主动选择一份已确认材料后才能发起审批；切换投递或材料快照变化会清空选择。审批任务会绑定当前选择的材料版本与确认快照，重复点击会复用同一有效任务。
                   </p>
                 </template>
                 <div v-else class="mt-3 rounded-[9px] border border-[#F3D9B1] bg-[#FFF9EE] px-3 py-2.5">
                   <p class="text-[11.5px] leading-relaxed text-[#8A5A12]">
-                    尚无该投递下已确认的材料快照，不能发起模拟投递审批。请先在 AI 助手生成草稿并人工确认；本页不会自动生成或确认材料。
+                    尚无该投递下已确认的材料快照，不能发起模拟投递审批。请先在上方「投递材料工作区」生成草稿、修改核验并由你人工确认；本页不会自动生成、自动确认或调用 Agent 批准。
                   </p>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    class="mt-2 !h-8 !text-[11.5px]"
-                    :disabled="Boolean(handoffBusy) || props.controller.mutating || !detail.assistant_handoff_available"
-                    @click="handoff('materials')"
-                  >
-                    <Sparkles :size="13" class="mr-1" />去 AI 助手准备材料
-                  </Button>
                 </div>
               </div>
 
@@ -579,65 +909,6 @@ function handleSheetOpen(value: boolean): void {
               </div>
               <p v-if="application?.note" class="mt-2 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-[#4F546B]">{{ application.note }}</p>
               <p v-else class="detail-empty mt-2">未填写备注。</p>
-            </section>
-
-            <!-- 材料 -->
-            <section class="detail-card" aria-labelledby="detail-materials-title">
-              <div class="detail-card__head">
-                <div class="flex items-center gap-2">
-                  <span class="detail-icon detail-icon--teal"><FileText :size="15" /></span>
-                  <h3 id="detail-materials-title" class="detail-card__title">已关联材料与版本快照</h3>
-                </div>
-                <span class="detail-card__hint">{{ detail.materials.length }} 个材料工作区</span>
-              </div>
-              <p class="detail-copy">版本快照与生成/确认时的简历确认时间保持绑定；新简历版本不会覆盖历史快照。</p>
-              <div v-if="!detail.materials.length" class="detail-empty mt-2">
-                尚未关联材料。可前往 AI 助手生成草稿，并在材料工作区人工核验、确认后回到这里查看。
-              </div>
-              <div v-else class="mt-2.5 space-y-2.5">
-                <article v-for="material in detail.materials" :key="material.material_id" class="material-card">
-                  <div class="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <p class="text-[12.5px] font-semibold text-[#30324C]">{{ materialTypeLabel(material.material_type) }} <span class="font-normal text-[#8A8EA4]">v{{ material.revision }}</span></p>
-                      <p class="mt-1 text-[10.5px] text-[#8A8EA4]">更新于 {{ formatDateTimeCn(material.updated_at) }}</p>
-                    </div>
-                    <div class="flex flex-wrap gap-1.5">
-                      <span v-if="material.confirmed" class="rounded-full border border-[#BFE8D9] bg-[#EDFBF4] px-2 py-0.5 text-[10px] font-medium text-[#0A765C]">已确认快照</span>
-                      <span v-if="material.draft" class="rounded-full border border-[#E3E5F0] bg-[#F6F7FA] px-2 py-0.5 text-[10px] font-medium text-[#72778F]">草稿</span>
-                      <span v-if="!material.confirmed && !material.draft" class="rounded-full border border-[#E3E5F0] bg-[#F6F7FA] px-2 py-0.5 text-[10px] text-[#72778F]">空记录</span>
-                    </div>
-                  </div>
-
-                  <div v-if="material.confirmed" class="material-snapshot">
-                    <p class="text-[10.5px] font-medium text-[#5E6380]">确认快照</p>
-                    <p class="mt-1 text-[10.5px] leading-relaxed text-[#7A7F96]">
-                      确认于 {{ formatDateTimeCn(material.confirmed.confirmed_at) }}<br />
-                      简历快照确认于 {{ formatDateTimeCn(material.confirmed.resume_confirmed_at) }}
-                    </p>
-                    <p class="mt-2 whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-[#4F546B]">{{ materialExcerpt(material.confirmed.content, 360) }}</p>
-                    <details class="mt-2 text-[11px] text-[#666B82]">
-                      <summary class="cursor-pointer text-[#6366F1]">查看完整确认正文与事实依据</summary>
-                      <pre class="mt-2 whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-[#4F546B]">{{ material.confirmed.content }}</pre>
-                      <p class="mt-2 text-[10.5px] text-[#8A8EA4]">事实依据 {{ material.confirmed.facts.length }} 条</p>
-                      <p class="mt-1 break-all text-[10.5px] leading-relaxed text-[#8A8EA4]">岗位身份：{{ material.confirmed.job_identity }}</p>
-                    </details>
-                  </div>
-
-                  <div v-if="material.draft" class="mt-2 rounded-[8px] border border-[#ECEEF6] bg-[#FAFAFD] px-3 py-2.5">
-                    <p class="text-[10.5px] font-medium text-[#666B82]">草稿 v{{ material.draft.revision }}</p>
-                    <p class="mt-1 text-[10.5px] leading-relaxed text-[#8A8EA4]">
-                      草稿简历确认时间 {{ formatDateTimeCn(material.draft.resume_confirmed_at) }} · 无依据断言 {{ material.draft.unsupported_claims.length }} 条
-                    </p>
-                    <p v-if="!material.confirmed || material.confirmed.content !== material.draft.content" class="mt-1.5 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[#666B82]">
-                      {{ materialExcerpt(material.draft.content, 240) }}
-                    </p>
-                    <details class="mt-1.5 text-[11px] text-[#666B82]">
-                      <summary class="cursor-pointer text-[#6366F1]">查看完整草稿正文</summary>
-                      <pre class="mt-2 whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-[#666B82]">{{ material.draft.content }}</pre>
-                    </details>
-                  </div>
-                </article>
-              </div>
             </section>
 
             <!-- 状态时间线 -->
@@ -733,7 +1004,7 @@ function handleSheetOpen(value: boolean): void {
                 <div class="min-w-0">
                   <h3 id="detail-ai-title" class="detail-card__title">带着这条投递去问 AI 助手</h3>
                   <p v-if="detail.assistant_handoff_available" class="mt-1 text-[11px] leading-relaxed text-[#7A7F96]">
-                    将以与投递快照字段一致的服务端当前可信岗位建立精确目标，不改写投递记录中的历史快照；只预填用户意图，不会自动发送消息、自动调用模型、自动创建或批准审批。投递记录读取授权、数据授权与发送仍由你在 AI 助手独立确认。
+                    将以与投递快照字段一致的服务端当前可信岗位建立精确目标，不改写投递记录中的历史快照；只预填用户意图，不会自动发送消息、自动调用模型、自动创建或批准审批。投递记录读取授权、数据授权与发送仍由你在 AI 助手独立确认。助手聊天中的材料草稿仅作参考，不能当作已确认材料；材料确认与模拟投递审批只能在本详情页由你主动完成。
                   </p>
                   <p v-else class="mt-1 text-[11px] leading-relaxed text-[#8A5A12]">
                     AI 交接已停用：{{ detail.assistant_handoff_reason }}
