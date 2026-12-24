@@ -40,6 +40,7 @@ B4 邮件页对单封邮件的识别授权，也不与简历/材料/日程授权
 工具与模型无法修改。
 """
 
+import json
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -370,6 +371,29 @@ class ToolSessionState:
     def schedule_consent_for_external_model(self, value: bool) -> None:
         """布尔写入口；只有严格 ``True`` 才授权。"""
         self._schedule_consent_for_external_model = value is True
+
+    def authorization_context_token(self) -> str:
+        """当前对话授权上下文的稳定标记。
+
+        用于旧聊天历史隔离：授权撤销/变更、画像版本变化或岗位交接目标变化后，
+        标记随之改变，旧轮次不会再作为模型上下文发送给模型。
+        """
+        resume = self.confirmed_resume
+        target = self._handoff_target
+        payload = {
+            "resume": (
+                resume.confirmed_at.isoformat()
+                if isinstance(resume, ConfirmedResume)
+                else None
+            ),
+            "consent": self.consent_for_external_model,
+            "material": self.material_consent_for_external_model,
+            "schedule": self.schedule_consent_for_external_model,
+            "mail": self.mail_event_consent_for_external_model,
+            "application": self.application_consent_for_external_model,
+            "handoff": [target.identity, target.snapshot_hash] if target else None,
+        }
+        return json.dumps(payload, ensure_ascii=False, sort_keys=True)
 
 
 class ToolSessionStore:

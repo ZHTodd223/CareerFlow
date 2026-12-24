@@ -68,6 +68,9 @@ def _bootstrap() -> Path:
     if marker_data.get("database") != database or marker_data.get("synthetic") is not True:
         _fail("本地演示初始化标记与当前启动不匹配；请确认演示库名，或重新运行 init。")
 
+    run_dir = runtime_dir / "run"
+    run_dir.mkdir(parents=True, exist_ok=True)
+
     # 必须在导入 config.settings 之前完成以下隔离；否则 .env 的真实配置已经被加载。
     os.environ["CAREERFLOW_STORAGE_BACKEND"] = "mysql"
     os.environ["CAREERFLOW_MYSQL_DATABASE"] = database
@@ -78,6 +81,15 @@ def _bootstrap() -> Path:
     os.environ["MAIL_DB_PATH"] = str(mail_db)
     os.environ["MAIL_ACCOUNT_ID"] = "primary"
     os.environ["MAIL_MAILBOX"] = "INBOX"
+    # 助手、简历、可信岗位、设置文件与工作流检查点全部落在独立演示目录；
+    # 避免读取正式 .runtime 的用户数据，也防止持久化设置覆盖演示隔离配置。
+    os.environ["CAREERFLOW_ASSISTANT_DB"] = str(run_dir / "assistant.db")
+    os.environ["CAREERFLOW_RESUME_DB"] = str(run_dir / "resume.db")
+    os.environ["CAREERFLOW_TRUSTED_JOBS_FILE"] = str(run_dir / "trusted_jobs.json")
+    os.environ["CAREERFLOW_SETTINGS_FILE"] = str(run_dir / "settings.json")
+    os.environ["CAREERFLOW_WORKFLOW_CHECKPOINT_FILE"] = str(
+        run_dir / "workflows" / "checkpoint.db"
+    )
     # 不触碰真实 .runtime/chroma；演示关闭向量能力，CHAT_* 仍可用于合成简历的模型提取。
     # OFFERDAO_API_KEY 与 JOBRADAR_HOME 不再清空：申请人明确要求演示也启用两种岗位搜索来源。
     os.environ["EMBEDDING_API_KEY"] = ""
@@ -108,8 +120,6 @@ def _bootstrap() -> Path:
     except Exception as exc:
         _fail("目标 MySQL 演示库归属/初始化状态/版本校验失败，未启动：" + str(exc))
 
-    run_dir = runtime_dir / "run"
-    run_dir.mkdir(parents=True, exist_ok=True)
     os.chdir(run_dir)
     return runtime_dir
 
@@ -149,4 +159,5 @@ def main() -> None:
     runpy.run_path(str(ROOT / "app.py"), run_name="__main__")
 
 
-main()
+if __name__ == "__main__":
+    main()

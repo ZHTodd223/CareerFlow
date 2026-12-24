@@ -16,7 +16,7 @@ from threading import Lock, RLock
 from career.db.models import ApplicationStatus
 from career.workflows.approval import ApprovalWorkflow
 from career.workflows.binding import material_binding_error
-from career.workflows.checkpoint import DEFAULT_CHECKPOINT_PATH, sqlite_checkpointer
+from career.workflows.checkpoint import default_checkpoint_path, sqlite_checkpointer
 from career.workflows.errors import (
     ApprovalTaskNotFoundError,
     WorkflowCheckpointAnomalyError,
@@ -120,9 +120,11 @@ class _ReceiptAdapter:
 class ApplicationApprovalService:
     """正式审批任务与模拟提交的事务门面（由 I2 公共业务装配注入）。"""
 
-    def __init__(self, store, *, checkpoint_path=DEFAULT_CHECKPOINT_PATH, clock=None):
+    def __init__(self, store, *, checkpoint_path=None, clock=None):
         self._store = store
-        self._checkpoint_path = Path(checkpoint_path)
+        self._checkpoint_path = (
+            Path(checkpoint_path) if checkpoint_path is not None else default_checkpoint_path()
+        )
         self._clock = clock or _utc_now
 
     def workflow_stores(self) -> WorkflowStores:

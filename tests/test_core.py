@@ -68,6 +68,45 @@ class CoreTests(unittest.TestCase):
             agent.ask("test", "s")
         self.assertFalse(self.history.path.exists())
 
+    def test_history_without_authorization_metadata_is_not_resent_to_model(self):
+        """升级前无授权标记的旧轮次不再作为旧入口模型上下文发送。"""
+        self.history.save("local", "s", "旧问题", "旧回答")
+        approved = [m for m in self.history.history("local", "s", 5, authorization_token="{}")]
+        self.assertEqual(approved, [])
+
+    def test_revoked_authorization_drops_prior_turns_from_model_context(self):
+        """旧 Streamlit/CLI 授权撤销后，之前依赖授权的轮次不再发给模型。"""
+        from career.agent_tools.session_state import ToolSessionStore
+
+        seen = []
+
+        class FakeGraph:
+            def invoke(self, graph_input, config=None):
+                seen.append(list(graph_input["messages"]))
+                return {"messages": [AIMessage(content="回答")]}
+
+        store = ToolSessionStore()
+        state = store.for_session("s")
+        state.grant_schedule_consent()
+        agent = ReactAgent(
+            model=ScriptedModel(responses=[]),
+            tools=[],
+            conversation=self.history,
+            session_store=store,
+        )
+        agent.agent = FakeGraph()
+        agent.ask("授权时的问题", "s")
+        state.revoke_schedule_consent()
+        agent.ask("撤销后的问题", "s")
+        self.assertEqual([m["content"] for m in seen[0]], ["授权时的问题"])
+        self.assertEqual([m["content"] for m in seen[1]], ["撤销后的问题"])
+        # 同授权上下文内的新轮次仍可正常回放。
+        agent.ask("撤销后的下一问", "s")
+        self.assertEqual(
+            [m["content"] for m in seen[2]],
+            ["撤销后的问题", "回答", "撤销后的下一问"],
+        )
+
     def test_memory_scope_and_duplicate(self):
         """相同内容去重，同用户能召回，其他用户无法召回。"""
         db = open_store("prefs", DeterministicFakeEmbedding(size=16), self.root)

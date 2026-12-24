@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import functools
+from pathlib import Path
 import threading
 
 from pydantic import BaseModel, ConfigDict
@@ -89,7 +90,9 @@ class MailScheduleService:
         self._model = model
         self._last_result: MailSyncResult | None = None
         self._last_error = ""
-        self._owns_repositories = False
+        self._owns_mail_repository = False
+        self._owns_event_repository = False
+        self._closed = False
         self._lock = threading.RLock()
         self._injected = settings is not None or any(
             item is not None
@@ -111,10 +114,10 @@ class MailScheduleService:
             return
         if self._mail_repository is None:
             self._mail_repository = SqliteMailRepository(self._settings.database_path)
-            self._owns_repositories = True
+            self._owns_mail_repository = True
         if self._event_repository is None:
             self._event_repository = SqliteMailEventRepository(self._settings.database_path)
-            self._owns_repositories = True
+            self._owns_event_repository = True
         if self._mailbox is None:
             account = self._settings.account_config
             self._mailbox = MailboxKey(account_id=account.account_id, mailbox=self._settings.mail_mailbox)
@@ -143,13 +146,32 @@ class MailScheduleService:
         if self._event_repository is None and self._event_service is not None:
             self._event_repository = self._event_service._event_repository
 
+    @_serialized
+    def _ensure_event_repository(self) -> MailEventRepository | None:
+        """只读本地事件库，不要求配置 IMAP；库文件尚不存在时返回 None 表示确实无记录。
+
+        连接由创建它的本服务持有，并在 close() 时关闭。
+        """
+        if self._event_repository is not None:
+            return self._event_repository
+        if self._settings is None:
+            self._settings = MailSettings()
+        database_path = self._settings.database_path
+        if database_path != ":memory:" and not Path(database_path).is_file():
+            return None
+        self._event_repository = SqliteMailEventRepository(database_path)
+        self._owns_event_repository = True
+        return self._event_repository
+
     def configure_sync(self, sync_service, mailbox: MailboxKey, mail_repository: MailRepository, event_repository: MailEventRepository) -> None:
-        """测试/嵌入装配：显式注入真实组件的替身，不改变业务实现。"""
+        """测试/嵌入装配：显式注入真实组件的替身，由调用方拥有并关闭注入的仓储。"""
         self._injected = True
         self._sync_service = sync_service
         self._mailbox = mailbox
         self._mail_repository = mail_repository
         self._event_repository = event_repository
+        self._owns_mail_repository = False
+        self._owns_event_repository = False
 
     @property
     @_serialized
@@ -215,16 +237,14 @@ class MailScheduleService:
     @_serialized
     def list_events(self) -> list[JobMailEvent]:
         self._ensure()
-        if self._event_repository is None:
+        repository = self._event_repository or self._ensure_event_repository()
+        if repository is None:
             return []
-        return self._event_repository.list_events()
+        return repository.list_events()
 
     @_serialized
     def event(self, event_id: str) -> JobMailEvent | None:
-        self._ensure()
-        if self._event_repository is None:
-            return None
-        for event in self._event_repository.list_events():
+        for event in self.list_events():
             if event.event_id == event_id:
                 return event
         return None
@@ -285,8 +305,8 @@ class MailScheduleService:
         """
         if self._injected:
             return
-        old_mail_repository = self._mail_repository if self._owns_repositories else None
-        old_event_repository = self._event_repository if self._owns_repositories else None
+        old_mail_repository = self._mail_repository if self._owns_mail_repository else None
+        old_event_repository = self._event_repository if self._owns_event_repository else None
         self._settings = None
         self._sync_service = None
         self._mailbox = None
@@ -294,7 +314,9 @@ class MailScheduleService:
         self._event_repository = None
         self._recognition_service = None
         self._event_service = None
-        self._owns_repositories = False
+        self._owns_mail_repository = False
+        self._owns_event_repository = False
+        self._closed = False
         self._last_result = None
         self._last_error = ""
         for repository in (old_mail_repository, old_event_repository):
@@ -304,8 +326,13 @@ class MailScheduleService:
                     close()
                 except Exception:
                     pass
+
     @_serialized
     def close(self) -> None:
+        """由本服务统一关闭其使用的仓储（重复调用幂等，不重复关闭）。"""
+        if self._closed:
+            return
+        self._closed = True
         for repository in (self._mail_repository, self._event_repository):
             close = getattr(repository, "close", None)
             if callable(close):

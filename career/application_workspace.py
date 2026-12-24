@@ -125,6 +125,7 @@ class ApplicationManagementService:
         resume_provider: Callable[[], ConfirmedResume | None] | None = None,
         schedule_service: ScheduleService | None = None,
         mail_events: MailEventRepository | None = None,
+        mail_events_reader: Callable[[], list[JobMailEvent]] | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._applications = applications
@@ -135,6 +136,7 @@ class ApplicationManagementService:
         self._resume_provider = resume_provider
         self._schedule = schedule_service
         self._mail_events = mail_events
+        self._mail_events_reader = mail_events_reader
         self._clock = clock or _utc_now
 
     @property
@@ -195,6 +197,11 @@ class ApplicationManagementService:
         if self._mail_events is not None:
             try:
                 mail_events = self._mail_events.list_events()
+            except Exception as exc:
+                warnings.append(f"读取招聘事件失败：{_error_text(exc)}")
+        elif self._mail_events_reader is not None:
+            try:
+                mail_events = self._mail_events_reader()
             except Exception as exc:
                 warnings.append(f"读取招聘事件失败：{_error_text(exc)}")
         return _AuxiliaryContext(

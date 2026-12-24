@@ -15,7 +15,7 @@ from career.mail.events import JobMailEvent, MailEventStatus, MailEventType
 from career.planning.models import TargetSchedule
 from career.schedule.models import ScheduleKind, TimeRange
 from career.schedule.repository import ScheduleRepository
-from career.workflows.checkpoint import DEFAULT_CHECKPOINT_PATH, memory_checkpointer
+from career.workflows.checkpoint import default_checkpoint_path, memory_checkpointer
 from career.workflows.planning_ids import planning_task_id_for_event
 from career.workflows.planning_service import PlanningWorkflowService
 from career.workflows.planning_state import (
@@ -100,7 +100,7 @@ class SchedulePlanningWorkspaceService:
             self._workflow = PlanningWorkflowService(
                 store,
                 schedules,
-                checkpoint_path=checkpoint_path or DEFAULT_CHECKPOINT_PATH,
+                checkpoint_path=checkpoint_path or default_checkpoint_path(),
                 clock=clock,
             )
         else:

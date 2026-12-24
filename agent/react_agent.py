@@ -191,7 +191,13 @@ class ReactAgent:
         if not session.strip():
             raise ValueError("问题和会话 ID 不能为空")
 
-        messages = self.conversation.history(self.user, session, settings.max_history_turns)
+        authorization_token = self.session_store.for_session(session).authorization_context_token()
+        messages = self.conversation.history(
+            self.user,
+            session,
+            settings.max_history_turns,
+            authorization_token=authorization_token,
+        )
         messages.append({"role": "user", "content": question})
 
         # invoke 等待工具循环结束。递归限制约束图的执行步数，并非工具调用次数。
@@ -215,5 +221,11 @@ class ReactAgent:
         if not answer:
             raise RuntimeError("没有得到完整助手回答")
 
-        self.conversation.save(self.user, session, question, answer)
+        self.conversation.save(
+            self.user,
+            session,
+            question,
+            answer,
+            metadata={"authorization_token": authorization_token},
+        )
         return answer
