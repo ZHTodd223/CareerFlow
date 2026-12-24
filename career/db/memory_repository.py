@@ -376,6 +376,12 @@ class MemoryFavoriteRepository(FavoriteRepository):
             self._db.favorites[key] = value.model_copy(deep=True)
             return value.model_copy(deep=True)
 
+    def get(self, job_identity: str, *, user_id: str = "local") -> JobFavorite | None:
+        source, source_job_id = parse_job_identity(job_identity)
+        with self._db.lock:
+            existing = self._db.favorites.get((user_id, source, source_job_id))
+            return existing.model_copy(deep=True) if existing is not None else None
+
     def remove(self, job_identity: str, *, user_id: str = "local") -> bool:
         source, source_job_id = parse_job_identity(job_identity)
         with self._db.lock:

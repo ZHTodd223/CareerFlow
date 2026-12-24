@@ -64,6 +64,7 @@ export function useRealJobExploration(): JobExplorationController {
 
   async function toggleFavorite(item: JobItem): Promise<boolean> {
     error.value = "";
+    notice.value = "";
     const identity = jobIdentity(item);
     try {
       if (favorites.value.has(identity)) {
@@ -73,10 +74,11 @@ export function useRealJobExploration(): JobExplorationController {
         favorites.value = next;
         return false;
       }
-      await jobsApi.addFavorite(item);
+      const saved = await jobsApi.addFavorite(item);
       const next = new Set(favorites.value);
       next.add(identity);
       favorites.value = next;
+      notice.value = saved.source_message || "";
       return true;
     } catch (err: unknown) {
       error.value = `更新收藏失败：${messageOf(err)}`;

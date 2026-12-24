@@ -13,6 +13,7 @@ from career.jobs.exploration_errors import (
     JobExplorationInvalidRequestError,
     JobImportError,
     JobReferenceNotFoundError,
+    JobRegistryPersistenceError,
     JobSnapshotStaleError,
 )
 from career.db.errors import (
@@ -148,6 +149,7 @@ ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     JobExplorationInvalidRequestError: (400, "job_exploration_invalid_request"),
     JobImportError: (400, "job_import_invalid"),
     JobReferenceNotFoundError: (404, "job_reference_not_found"),
+    JobRegistryPersistenceError: (503, "job_registry_unavailable"),
     JobSnapshotStaleError: (409, "job_snapshot_stale"),
     AssistantSessionNotFoundError: (404, "assistant_session_not_found"),
     AssistantMessageNotFoundError: (404, "assistant_message_not_found"),

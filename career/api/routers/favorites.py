@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, Path, Query, Request
 
 from career.api.deps import get_favorite_service
 from career.api.errors import ERROR_RESPONSES
@@ -52,9 +52,16 @@ def list_favorites(
 )
 def remove_favorite(
     identity: JobIdentity,
+    request: Request,
     service: FavoriteService = Depends(get_favorite_service),
 ) -> FavoriteRemovedResponse:
+    exploration = getattr(request.app.state, "job_exploration_service", None)
+    removed = (
+        exploration.remove_favorite(identity)
+        if exploration is not None
+        else service.remove(identity)
+    )
     return FavoriteRemovedResponse(
         job_identity=identity,
-        removed=service.remove(identity),
+        removed=removed,
     )
