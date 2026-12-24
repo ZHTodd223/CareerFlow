@@ -5,12 +5,9 @@ import streamlit as st
 
 from agent.react_agent import ReactAgent
 from career.application_page import render_application_page
-from career.business_state import (
-    collect_session_jobs,
-    get_business_services,
-    get_schedule_repository,
-    get_schedule_service,
-)
+from career.business_state import get_business_services
+from career.business_state import collect_session_jobs
+from career.business_state import get_schedule_repository, get_schedule_service
 from career.job_import_page import render_job_import_page
 from career.job_search_page import render_job_search_page
 from career.mail_page import render_mail_page
