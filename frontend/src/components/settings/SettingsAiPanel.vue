@@ -74,7 +74,9 @@ const dialogNote = computed(() =>
 
 <template>
   <SettingsSectionHead
-    title="AI 模型"
+    category="AI 模型"
+    title="连接模型服务"
+    description="选择服务商或填写接口地址，设置 AI 助手使用的模型。"
     :configured="section?.configured ?? false"
     show-status
     :pending="section?.pending_restart ?? false"

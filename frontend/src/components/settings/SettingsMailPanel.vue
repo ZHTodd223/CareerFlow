@@ -35,7 +35,9 @@ function confirmAction(): void {
 
 <template>
   <SettingsSectionHead
-    title="招聘邮箱"
+    category="招聘邮箱"
+    title="同步招聘邮件"
+    description="选择要同步的邮箱和文件夹，集中查看笔试、面试和录用通知。"
     :configured="section?.configured ?? false"
     show-status
     :pending="section?.pending_restart ?? false"

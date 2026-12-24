@@ -69,7 +69,9 @@ function runRadarTest(): void {
 
 <template>
   <SettingsSectionHead
-    title="岗位数据源"
+    category="岗位数据源"
+    title="选择岗位信息来源"
+    description="用 OfferDao 在线搜索岗位，或从 Job Radar 本地快照中查找岗位。"
   />
 
   <section class="settings-card">

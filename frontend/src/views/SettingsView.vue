@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 
 import { onBeforeRouteLeave } from 'vue-router'
 import { BookOpen, CircleAlert, Globe, Mail, RefreshCw, Server, Sparkles, TriangleAlert, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { formatDateTimeCn } from '@/lib/applications'
 import SettingsAiPanel from '@/components/settings/SettingsAiPanel.vue'
 import SettingsUnsavedDialog from '@/components/settings/SettingsUnsavedDialog.vue'
 import { useSettingsWorkspace } from '@/composables/useSettingsWorkspace'
@@ -39,6 +40,7 @@ const dismissedRevision = ref<number>()
 const pendingLabels = computed(() =>
   (overview.value?.pending_restart ?? []).map((group) => sectionLabels[group]).join('、'),
 )
+const saving = computed(() => Object.values(state.busy).includes('save'))
 const anyBusy = computed(() => Object.values(state.busy).some((value) => value !== null))
 
 function resetSection(section: SettingsSectionKey): void {
@@ -111,10 +113,33 @@ onBeforeRouteLeave(async () => {
 
 <template>
   <div class="settings-page">
-    <div v-if="controller.isMock" class="settings-banner settings-banner--mock" role="status">
-      <TriangleAlert :size="14" />
-      <span>演示模式 · 修改仅在本次会话中生效</span>
-    </div>
+    <header class="settings-intro">
+      <div>
+        <p class="settings-kicker">系统设置 · Settings</p>
+        <h2 class="settings-intro-title">管理你的求职工作空间</h2>
+        <p class="settings-intro-sub">连接 AI 服务、招聘邮箱和岗位数据源，管理知识库与本地存储。</p>
+      </div>
+      <div class="settings-intro-side">
+        <span v-if="controller.isMock" class="settings-status is-mock">演示模式</span>
+        <template v-else-if="overview?.store_ok">
+          <span v-if="saving" class="settings-status is-info">保存中…</span>
+          <span v-else-if="controller.anyDirty.value" class="settings-status is-warn">有未保存的修改</span>
+          <span v-else class="settings-status is-ok">{{ overview.saved_at ? '设置已保存' : '使用当前配置' }}</span>
+          <span v-if="overview.saved_at" class="settings-intro-meta">上次保存 {{ formatDateTimeCn(overview.saved_at) }}</span>
+        </template>
+        <Button
+          variant="ghost"
+          size="sm"
+          :disabled="state.loading || anyBusy"
+          data-testid="settings-reload"
+          @click="void reloadSettings()"
+        >
+          <RefreshCw :size="13" :class="{ 'sched-spin': state.loading }" />
+          {{ state.loading ? '读取中…' : '刷新' }}
+        </Button>
+      </div>
+    </header>
+
     <div v-if="pendingLabels && dismissedRevision !== overview?.revision" class="settings-banner settings-banner--warn" role="status" data-testid="settings-pending-banner">
       <TriangleAlert :size="14" />
       <span>重启后端后生效 · {{ pendingLabels }}</span>
@@ -137,19 +162,7 @@ onBeforeRouteLeave(async () => {
 
     <div v-else class="settings-layout">
       <aside class="settings-nav" aria-label="设置分类">
-        <div class="settings-nav-tools">
-          <p class="settings-nav-title">设置分类</p>
-          <Button
-            variant="ghost"
-            size="sm"
-            :disabled="state.loading || anyBusy"
-            data-testid="settings-reload"
-            @click="void reloadSettings()"
-          >
-            <RefreshCw :size="13" :class="{ 'sched-spin': state.loading }" />
-            {{ state.loading ? '读取中…' : '刷新' }}
-          </Button>
-        </div>
+        <p class="settings-nav-title">设置分类</p>
         <div class="settings-nav-list" role="tablist" aria-label="系统设置分组">
           <button
             v-for="item in sections"

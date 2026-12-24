@@ -234,20 +234,20 @@ defineExpose({ scrollToMorning })
 
     <div v-if="viewMode === 'week'" class="week-scroll-x" data-testid="schedule-week-view">
       <div class="week-inner">
-        <div class="week-head">
-          <div class="week-corner" :title="zoneLabel">GMT</div>
-          <div
-            v-for="day in days"
-            :key="`head-${day}`"
-            class="week-day-head"
-            :class="{ 'is-today': isToday(day) }"
-          >
-            <span class="week-day-name">周{{ WEEKDAY_SHORT[weekdayOfKey(day) - 1] }}</span>
-            <span class="week-day-num">{{ Number(day.slice(5, 7)) }}/{{ Number(day.slice(8, 10)) }}</span>
-          </div>
-        </div>
-
         <div ref="scrollEl" class="week-scroll" data-testid="schedule-week-grid">
+          <div class="week-head">
+            <div class="week-corner" :title="zoneLabel">GMT</div>
+            <div
+              v-for="day in days"
+              :key="`head-${day}`"
+              class="week-day-head"
+              :class="{ 'is-today': isToday(day) }"
+            >
+              <span class="week-day-name">周{{ WEEKDAY_SHORT[weekdayOfKey(day) - 1] }}</span>
+              <span class="week-day-num">{{ Number(day.slice(5, 7)) }}/{{ Number(day.slice(8, 10)) }}</span>
+            </div>
+          </div>
+
           <div class="week-body" :style="{ height: `${24 * HOUR_HEIGHT}px` }">
             <div class="time-gutter" aria-hidden="true">
               <span
@@ -523,10 +523,15 @@ defineExpose({ scrollToMorning })
 
 .week-scroll-x { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .week-inner { min-width: 680px; }
-.week-head {
+.week-head, .week-body {
   display: grid;
   grid-template-columns: 54px repeat(7, minmax(0, 1fr));
-  height: 44px;
+}
+.week-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  height: var(--week-header-height);
   align-items: center;
   border-bottom: 1px solid #eef0f6;
   background: #ffffff;
@@ -553,8 +558,16 @@ defineExpose({ scrollToMorning })
   color: #ffffff;
   font-weight: 600;
 }
-.week-scroll { max-height: clamp(420px, 58vh, 650px); overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: #dfe2ee transparent; }
-.week-body { display: grid; grid-template-columns: 54px repeat(7, minmax(0, 1fr)); position: relative; }
+.week-scroll {
+  --week-header-height: 44px;
+  max-height: calc(clamp(420px, 58vh, 650px) + var(--week-header-height));
+  scroll-padding-top: var(--week-header-height);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #dfe2ee transparent;
+}
+.week-body { position: relative; }
 .time-gutter { position: relative; height: 100%; }
 .hour-label {
   position: absolute;
@@ -676,6 +689,6 @@ defineExpose({ scrollToMorning })
   .month-cell { min-height: 70px; padding: 4px 3px; }
   .month-chip-time { display: none; }
   .month-today-label { display: none; }
-  .week-scroll { max-height: clamp(380px, 56vh, 520px); }
+  .week-scroll { max-height: calc(clamp(380px, 56vh, 520px) + var(--week-header-height)); }
 }
 </style>
