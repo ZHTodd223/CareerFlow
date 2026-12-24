@@ -77,7 +77,7 @@ export function useRealApplications(): ApplicationsController {
     detailError.value = "";
     if (detail.value?.application.application_id !== applicationId) {
       detail.value = null;
-      detailStale.value = false;
+      detailStale.value = true;
     }
     try {
       const [result] = await Promise.all([
@@ -109,13 +109,13 @@ export function useRealApplications(): ApplicationsController {
 
   function ensureDetailFresh(): boolean {
     if (!detailStale.value) return true;
-    error.value = "当前投递详情已过期，请先点击「重新加载投递详情」成功刷新后，再继续生成、人工确认或发起审批。";
+    error.value = "当前投递详情已过期，请先点击「重新加载投递详情」成功刷新后，再继续生成、保存、人工确认、审批或状态推进。";
     return false;
   }
 
   function markRefreshFailure(successDescription: string): void {
     detailStale.value = true;
-    error.value = `${successDescription}，但刷新投递详情失败：${detailError.value || "未知错误"} 当前详情已过期，请先点击「重新加载投递详情」；刷新成功前禁止继续生成、人工确认或发起审批，避免重复执行或基于过期详情操作。`;
+    error.value = `${successDescription}，但刷新投递详情失败：${detailError.value || "未知错误"} 当前详情已过期，请先点击「重新加载投递详情」；刷新成功前禁止继续生成、保存、人工确认、审批或状态推进，避免重复执行或基于过期详情操作。`;
   }
 
   async function completeMaterialWrite(
@@ -156,7 +156,7 @@ export function useRealApplications(): ApplicationsController {
   }
 
   function materialConflictError(err: ApplicationsApiError): string {
-    return `材料版本或确认状态已变化（${err.message}）你的未保存文本仍保留在输入框中；请先点击“重新加载投递详情”核对最新版本后再保存。`;
+    return `材料版本或确认状态已变化（${err.message}）当前投递详情已过期，你的未保存文本仍独立保留；请先点击“重新加载投递详情”核对最新版本后再继续操作。`;
   }
 
   async function createApplication(payload: CreateApplicationPayload): Promise<ApplicationRecord | null> {
@@ -182,6 +182,7 @@ export function useRealApplications(): ApplicationsController {
     reason: string,
   ): Promise<boolean> {
     if (mutating.value) return false;
+    if (!ensureDetailFresh()) return false;
     mutating.value = true;
     error.value = "";
     notice.value = "";
@@ -272,6 +273,7 @@ export function useRealApplications(): ApplicationsController {
       } catch (err: unknown) {
         if (isMaterialConflict(err)) {
           materialConflict.value = true;
+          detailStale.value = true;
           error.value = materialConflictError(err as ApplicationsApiError);
         } else {
           error.value = `保存材料修改失败：${messageOf(err)}`;
@@ -317,6 +319,7 @@ export function useRealApplications(): ApplicationsController {
       } catch (err: unknown) {
         if (isMaterialConflict(err)) {
           materialConflict.value = true;
+          detailStale.value = true;
           error.value = materialConflictError(err as ApplicationsApiError);
         } else {
           error.value = `人工确认材料失败：${messageOf(err)}`;

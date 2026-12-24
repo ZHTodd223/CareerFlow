@@ -162,6 +162,7 @@ export function useMockApplications(): ApplicationsController {
     const seq = ++detailRequestSeq;
     detailLoading.value = true;
     detailError.value = "";
+    detailStale.value = true;
     await Promise.resolve();
     if (seq !== detailRequestSeq) return null;
     const found = details[applicationId];

@@ -429,6 +429,25 @@ try {
   check((await sheetB.getByText(/材料版本或确认状态已变化/).count()) > 0, '409 冲突展示版本/确认状态变化原因')
   check((await workspaceB.getByRole('button', { name: /重新加载投递详情/ }).isVisible()), '409 冲突提供重新加载引导')
   check((await sheetB.getByText(/已保存修改并重新核验/).count()) === 0, '409 冲突不显示保存成功')
+  const generateSelectB = workspaceB.getByRole('combobox', { name: '选择要生成的材料类型' })
+  const consentB = workspaceB.locator('label').filter({ hasText: '我已知悉并同意' }).locator('input[type=checkbox]')
+  const generateButtonB = workspaceB.getByRole('button', { name: /生成材料草稿/ })
+  const saveButtonB = materialCardB.getByRole('button', { name: '保存修改并重新核验' })
+  const confirmAckB = materialCardB.locator('label').filter({ hasText: '我已逐项核对正文与事实依据' }).locator('input[type=checkbox]')
+  const confirmButtonB = materialCardB.getByRole('button', { name: '人工确认并生成快照' })
+  const transitionButtonB = () => sheetB.getByRole('button', { name: '撤回 / 取消投递' })
+  const assertConflictBlockedB = async (phase) => {
+    check(await generateSelectB.isDisabled(), `409 ${phase}禁止继续选择生成材料类型`)
+    check(await consentB.isDisabled(), `409 ${phase}禁止勾选模型授权`)
+    check(await generateButtonB.isDisabled(), `409 ${phase}禁止继续生成材料`)
+    check(await editorB.isDisabled(), `409 ${phase}禁止继续编辑材料正文`)
+    check(await saveButtonB.isDisabled(), `409 ${phase}禁止继续保存材料`)
+    check(await confirmAckB.isDisabled(), `409 ${phase}禁止勾选人工确认`)
+    check(await confirmButtonB.isDisabled(), `409 ${phase}禁止人工确认`)
+    check(await transitionButtonB().isDisabled(), `409 ${phase}禁止状态推进`)
+    check(await sheetB.getByText('投递详情已过期，审批选择与处理已暂停').isVisible(), `409 ${phase}暂停审批操作`)
+  }
+  await assertConflictBlockedB('尚未重载前')
   const conflictPanelB = materialCardB.locator('[aria-label="冲突文本保留区"]')
   await conflictPanelB.waitFor({ state: 'visible' })
   await conflictPanelB.locator('summary').click()
@@ -441,6 +460,7 @@ try {
   check((await editorB.inputValue()) === pageBContent, '409 后重新加载失败仍保留未保存文本')
   check((await materialCardB.locator('[aria-label="冲突文本保留区"]').count()) === 1, '重新加载失败仍保留独立冲突文本区')
   check(await materialCardB.getByRole('button', { name: '恢复冲突文本到编辑框' }).isDisabled(), '重载失败前禁止直接恢复覆盖')
+  await assertConflictBlockedB('重载失败后仍')
   await shot(pageB, '10-conflict-reload-failed-preserved.png')
 
   await workspaceB.getByRole('button', { name: /重新加载投递详情/ }).first().click()
@@ -459,6 +479,12 @@ try {
   check((await reloadedPanelB.textContent()).includes(pageBContent), '重新加载成功后仍独立保留冲突文本')
   const backendAfterConflictReload = await fetchDetailForCompany('青禾验收合成科技')
   check(backendAfterConflictReload.detail.materials[0].draft.content === pageAContent, '重新加载不会自动覆盖服务端新版本')
+  check(await generateSelectB.isEnabled(), '409 重载成功后恢复生成材料选择')
+  check(await consentB.isEnabled(), '409 重载成功后恢复模型授权勾选')
+  check(!(await editorB.isDisabled()), '409 重载成功后恢复编辑材料正文')
+  check(await confirmAckB.isEnabled(), '409 重载成功后恢复人工确认勾选')
+  check(await transitionButtonB().isEnabled(), '409 重载成功后恢复状态推进')
+  check((await sheetB.getByText('投递详情已过期，审批选择与处理已暂停').count()) === 0, '409 重载成功后解除审批暂停提示')
   await shot(pageB, '11-conflict-reloaded-preserved-draft.png')
 
   await materialCardB.getByRole('button', { name: '恢复冲突文本到编辑框' }).click()
@@ -741,6 +767,134 @@ try {
   check(Date.parse(oldCoverAfter.confirmed.resume_confirmed_at) === Date.parse(v1ResumeAt), '切换简历后历史确认快照仍绑定 V1')
   check(Boolean(newGreetingDraft), '重新生成的草稿绑定当前已确认简历 V2')
   check(throwawayAfter.detail.materials.length === 3, '重新生成新增工作区且保留历史快照')
+
+  // ---------------------------------------------------------------------------
+  // 11. 人工确认 409：未重载/重载失败禁止全部写操作，重载成功后恢复且保留冲突文本
+  // ---------------------------------------------------------------------------
+  const pageC = await context.newPage()
+  pageC.on('console', (message) => {
+    if (message.type() === 'error') consoleErrors.push(`[pageC] ${message.text()}`)
+  })
+  pageC.on('pageerror', (error) => consoleErrors.push(`[pageC] ${error.stack || error.message}`))
+  await pageC.goto(`${webUrl}/applications`, { waitUntil: 'networkidle' })
+  await pageC.getByRole('row', { name: /查看 青禾引导合成科技.*的投递详情/ }).first().click()
+  const sheetC = pageC.getByRole('dialog').filter({ hasText: '投递详情' })
+  const workspaceC = sheetC.getByRole('region', { name: '投递材料工作区' })
+  await workspaceC.getByText(/可信上下文已就绪/).waitFor({ state: 'visible' })
+  const newGreetingCardC = workspaceC.locator('article.material-card')
+    .filter({ hasText: '打招呼话术' })
+    .filter({ hasNotText: '草稿基于旧版已确认简历，需重新生成' })
+    .first()
+  await newGreetingCardC.waitFor({ state: 'visible' })
+  const editorC = newGreetingCardC.locator('textarea')
+  const generateSelectC = workspaceC.getByRole('combobox', { name: '选择要生成的材料类型' })
+  const consentC = workspaceC.locator('label').filter({ hasText: '我已知悉并同意' }).locator('input[type=checkbox]')
+  const generateButtonC = workspaceC.getByRole('button', { name: /生成材料草稿/ })
+  const saveButtonC = newGreetingCardC.getByRole('button', { name: '保存修改并重新核验' })
+  const confirmAckC = newGreetingCardC.locator('label').filter({ hasText: '我已逐项核对正文与事实依据' }).locator('input[type=checkbox]')
+  const confirmButtonC = newGreetingCardC.getByRole('button', { name: '人工确认并生成快照' })
+  const approvalSelectC = sheetC.getByRole('combobox', { name: '选择用于模拟投递审批的已确认材料' })
+  const createApprovalButtonC = sheetC.getByRole('button', { name: '发起模拟投递审批' })
+  const transitionButtonC = sheetC.getByRole('button', { name: '撤回 / 取消投递' })
+  const conflictPanelC = newGreetingCardC.locator('[aria-label="冲突文本保留区"]')
+  const restoreConflictButtonC = newGreetingCardC.getByRole('button', { name: '恢复冲突文本到编辑框' })
+  const assertConflictBlockedC = async (phase) => {
+    check(await generateSelectC.isDisabled(), `确认冲突 ${phase}禁止继续选择生成材料类型`)
+    check(await consentC.isDisabled(), `确认冲突 ${phase}禁止勾选模型授权`)
+    check(await generateButtonC.isDisabled(), `确认冲突 ${phase}禁止继续生成材料`)
+    check(await editorC.isDisabled(), `确认冲突 ${phase}禁止继续编辑材料正文`)
+    check(await saveButtonC.isDisabled(), `确认冲突 ${phase}禁止继续保存材料`)
+    check(await confirmAckC.isDisabled(), `确认冲突 ${phase}禁止勾选人工确认`)
+    check(await confirmButtonC.isDisabled(), `确认冲突 ${phase}禁止人工确认`)
+    check(await approvalSelectC.isDisabled(), `确认冲突 ${phase}禁止继续选择审批材料`)
+    check(await createApprovalButtonC.isDisabled(), `确认冲突 ${phase}禁止发起审批`)
+    check(await transitionButtonC.isDisabled(), `确认冲突 ${phase}禁止状态推进`)
+    check(await sheetC.getByText('投递详情已过期，审批选择与处理已暂停').isVisible(), `确认冲突 ${phase}暂停审批操作`)
+    check(await conflictPanelC.isVisible(), `确认冲突 ${phase}保留独立冲突文本区`)
+  }
+
+  check((await editorC.inputValue()) === regeneratedValue, '确认冲突前窗口保持旧版本草稿')
+  await selectOption(pageC, '选择用于模拟投递审批的已确认材料', '求职信')
+  check(await createApprovalButtonC.isEnabled(), '确认冲突前审批按钮可正常使用')
+  check(await transitionButtonC.isEnabled(), '确认冲突前状态推进可正常使用')
+  await confirmAckC.check()
+  check(await confirmButtonC.isEnabled(), '确认冲突前人工确认按钮可正常使用')
+
+  await regeneratedGreetingCard.getByRole('button', { name: '保存修改并重新核验' }).click()
+  await sheetAfterSwitch.getByText(/已保存修改并重新核验/).waitFor({ state: 'visible' })
+  const savedGreetingDetail = await fetchDetailForCompany('青禾引导合成科技')
+  const savedGreeting = savedGreetingDetail.detail.materials.find((item) => item.material_id === newGreetingDraft.material_id)
+  check(Boolean(savedGreeting?.draft), '确认冲突前置：服务端已更新草稿版本')
+  const savedGreetingContent = savedGreeting.draft.content
+
+  await confirmButtonC.click()
+  await workspaceC.getByText('检测到材料版本或确认状态冲突').waitFor({ state: 'visible' })
+  check((await editorC.inputValue()) === regeneratedValue, '确认 409 后旧窗口正文未丢失')
+  check((await conflictPanelC.textContent()).includes(regeneratedValue), '确认 409 后独立保留冲突文本')
+  check(await restoreConflictButtonC.isDisabled(), '确认 409 后未重载前禁止恢复覆盖')
+  await assertConflictBlockedC('尚未重载前')
+  await conflictPanelC.scrollIntoViewIfNeeded()
+  await shot(pageC, '26-confirm-conflict-operations-blocked.png')
+
+  let failNextDetailGetForC = false
+  await pageC.route('**/api/applications/*/detail', async (route) => {
+    if (failNextDetailGetForC) {
+      failNextDetailGetForC = false
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: { code: 'acceptance_refresh_failure_c', message: '合成验收：确认冲突窗口刷新详情临时失败' } }),
+      })
+      return
+    }
+    await route.continue()
+  })
+  failNextDetailGetForC = true
+  await workspaceC.getByRole('button', { name: /重新加载投递详情/ }).first().click()
+  await workspaceC.getByText(/重新加载投递详情失败/).waitFor({ state: 'visible' })
+  check((await editorC.inputValue()) === regeneratedValue, '确认 409 后重载失败仍保留旧窗口正文')
+  check(await restoreConflictButtonC.isDisabled(), '确认 409 后重载失败仍禁止恢复覆盖')
+  await assertConflictBlockedC('重载失败后仍')
+  await shot(pageC, '27-confirm-conflict-reload-failed-still-blocked.png')
+
+  await sheetC.getByRole('button', { name: '重试' }).first().click()
+  await pageC.waitForFunction(
+    (expected) => {
+      const cards = [...document.querySelectorAll('article.material-card')]
+      const card = cards.find((item) => item.innerText.includes('打招呼话术') && !item.innerText.includes('草稿基于旧版已确认简历'))
+      const textarea = card?.querySelector('textarea')
+      return textarea
+        && textarea.value === expected
+        && !document.body.innerText.includes('检测到材料版本或确认状态冲突')
+        && !document.body.innerText.includes('重新加载投递详情失败')
+    },
+    savedGreetingContent,
+  )
+  check((await editorC.inputValue()) === savedGreetingContent, '确认 409 重载成功后展示服务端最新正文')
+  check((await conflictPanelC.textContent()).includes(regeneratedValue), '确认 409 重载成功后仍独立保留冲突文本')
+  const backendAfterConfirmConflict = await fetchDetailForCompany('青禾引导合成科技')
+  const materialAfterConfirmConflict = backendAfterConfirmConflict.detail.materials.find(
+    (item) => item.material_id === newGreetingDraft.material_id,
+  )
+  check(
+    materialAfterConfirmConflict.draft.content === savedGreetingContent && materialAfterConfirmConflict.confirmed === null,
+    '确认冲突重载与恢复不会自动覆盖服务端正文或自动确认',
+  )
+  check(await generateSelectC.isEnabled(), '确认 409 重载成功后恢复生成材料选择')
+  check(await consentC.isEnabled(), '确认 409 重载成功后恢复模型授权勾选')
+  check(!(await editorC.isDisabled()), '确认 409 重载成功后恢复编辑材料正文')
+  check(await confirmAckC.isEnabled(), '确认 409 重载成功后恢复人工确认勾选')
+  check(await approvalSelectC.isEnabled(), '确认 409 重载成功后恢复审批材料选择')
+  check(await transitionButtonC.isEnabled(), '确认 409 重载成功后恢复状态推进')
+  await confirmAckC.check()
+  check(await confirmButtonC.isEnabled(), '确认 409 重载成功后恢复人工确认')
+  await selectOption(pageC, '选择用于模拟投递审批的已确认材料', '求职信')
+  check(await createApprovalButtonC.isEnabled(), '确认 409 重载成功后恢复发起审批')
+  check(await restoreConflictButtonC.isEnabled(), '确认 409 重载成功后允许手动恢复冲突文本')
+  await restoreConflictButtonC.click()
+  check((await editorC.inputValue()) === regeneratedValue, '确认 409 重载成功后可手动恢复冲突文本')
+  check(await saveButtonC.isEnabled(), '确认 409 重载成功后恢复保存操作')
+  await shot(pageC, '28-confirm-conflict-reloaded-restored.png')
 } catch (error) {
   failure = error
   console.error('ACCEPTANCE_FAILED', error.stack || String(error))

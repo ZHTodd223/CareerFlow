@@ -362,6 +362,25 @@ function recordConflictServerRevisions(detailValue: ApplicationDetail | null): v
   }
 }
 
+function applyDetailReloadSuccess(detailValue: ApplicationDetail, hadConflict: boolean): void {
+  props.controller.clearFeedback();
+  conflictReloadError.value = "";
+  if (!hadConflict) {
+    recordConflictServerRevisions(detailValue);
+    return;
+  }
+  selectedMaterialId.value = "";
+  recordConflictServerRevisions(detailValue);
+  for (const [materialId, conflict] of Object.entries(conflictDrafts)) {
+    const material = detailValue.materials.find((item) => item.material_id === materialId);
+    if (!material?.draft) continue;
+    materialEditBases[materialId] = materialEditKey(material);
+    materialEdits[materialId] = material.draft.content;
+    materialConfirmAcks[materialId] = false;
+    conflict.serverRevision = material.revision;
+  }
+}
+
 async function reloadAfterConflict(): Promise<void> {
   const applicationId = props.applicationId;
   if (!applicationId || props.controller.detailLoading) return;
@@ -371,23 +390,20 @@ async function reloadAfterConflict(): Promise<void> {
     conflictReloadError.value = props.controller.detailError || "读取投递详情失败";
     return;
   }
-  props.controller.clearFeedback();
-  selectedMaterialId.value = "";
-  recordConflictServerRevisions(result);
-  for (const [materialId, conflict] of Object.entries(conflictDrafts)) {
-    const material = result.materials.find((item) => item.material_id === materialId);
-    if (!material?.draft) continue;
-    materialEditBases[materialId] = materialEditKey(material);
-    materialEdits[materialId] = material.draft.content;
-    materialConfirmAcks[materialId] = false;
-    conflict.serverRevision = material.revision;
-  }
+  applyDetailReloadSuccess(result, true);
 }
 
 function restoreConflictDraft(materialId: string): void {
   const conflict = conflictDrafts[materialId];
   const material = detail.value?.materials.find((item) => item.material_id === materialId);
-  if (!conflict || !material?.draft || conflict.serverRevision === null || draftResumeStale(material)) return;
+  if (
+    !conflict
+    || !material?.draft
+    || conflict.serverRevision === null
+    || draftResumeStale(material)
+    || props.controller.mutating
+    || props.controller.detailStale
+  ) return;
   materialEdits[materialId] = conflict.content;
   materialConfirmAcks[materialId] = false;
   if (selectedMaterialId.value === materialId) selectedMaterialId.value = "";
@@ -456,7 +472,7 @@ function transitionLabel(status: ApplicationStatus): string {
 }
 
 function askTransition(status: ApplicationStatus): void {
-  if (props.controller.mutating) return;
+  if (props.controller.mutating || props.controller.detailStale) return;
   transitionReason.value = "";
   transitionTarget.value = status;
 }
@@ -470,7 +486,13 @@ function closeTransitionDialog(): void {
 async function confirmTransition(): Promise<void> {
   const target = transitionTarget.value;
   const applicationId = props.applicationId;
-  if (!target || !applicationId || transitionBusy.value || props.controller.mutating) return;
+  if (
+    !target
+    || !applicationId
+    || transitionBusy.value
+    || props.controller.mutating
+    || props.controller.detailStale
+  ) return;
   transitionBusy.value = true;
   const ok = await props.controller.transitionStatus(applicationId, target, transitionReason.value.trim());
   transitionBusy.value = false;
@@ -483,12 +505,8 @@ async function confirmTransition(): Promise<void> {
 
 async function reloadDetail(): Promise<void> {
   if (!props.applicationId || props.controller.detailLoading) return;
-  conflictReloadError.value = "";
   const result = await props.controller.loadDetail(props.applicationId);
-  if (result) {
-    props.controller.clearFeedback();
-    recordConflictServerRevisions(result);
-  }
+  if (result) applyDetailReloadSuccess(result, props.controller.materialConflict);
 }
 
 async function createApproval(): Promise<void> {
@@ -809,7 +827,7 @@ function handleSheetOpen(value: boolean): void {
                 <div class="min-w-0 flex-1">
                   <p class="font-medium">投递详情已过期，材料与审批操作已暂停</p>
                   <p class="mt-1">{{ props.controller.detailError || props.controller.error || '当前详情可能不是服务端最新版本。' }}</p>
-                  <p class="mt-1">请先重新加载投递详情并在刷新成功后继续；刷新成功前禁止生成、人工确认或审批，避免重复生成或基于旧版本操作。</p>
+                  <p class="mt-1">请先重新加载投递详情并在刷新成功后继续；刷新成功前禁止生成、保存、人工确认、审批或状态推进，避免重复生成或基于旧版本操作。</p>
                 </div>
                 <Button
                   variant="outline"
@@ -866,7 +884,7 @@ function handleSheetOpen(value: boolean): void {
                 class="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[#F0D3A8] bg-[#FFF8EC] px-3 py-2.5 text-[11.5px] leading-relaxed text-[#8A5A12]"
                 role="alert"
               >
-                <span class="min-w-0 flex-1">检测到材料版本或确认状态冲突：你的文本已独立保留，可先重新加载最新版本核对，再手动决定是否恢复；不会自动覆盖服务端版本。</span>
+                <span class="min-w-0 flex-1">检测到材料版本或确认状态冲突：当前投递详情已过期，生成、保存、人工确认、审批与状态推进已暂停；你的文本已独立保留，可先重新加载最新版本核对，再手动决定是否恢复；不会自动覆盖服务端版本。</span>
                 <Button
                   variant="outline"
                   size="sm"
@@ -1115,7 +1133,7 @@ function handleSheetOpen(value: boolean): void {
                   size="sm"
                   class="!h-8 !text-[11.5px]"
                   :class="status === 'rejected' || status === 'cancelled' ? '!border-[#F0D3D8] !text-[#A14351] hover:!bg-[#FFF7F8]' : ''"
-                  :disabled="props.controller.mutating"
+                  :disabled="props.controller.mutating || props.controller.detailStale"
                   @click="askTransition(status)"
                 >
                   {{ transitionLabel(status) }}
@@ -1367,7 +1385,7 @@ function handleSheetOpen(value: boolean): void {
         </div>
         <div class="mt-4 flex justify-end gap-2">
           <Button variant="outline" size="sm" :disabled="transitionBusy" @click="closeTransitionDialog">取消</Button>
-          <Button size="sm" :disabled="transitionBusy || props.controller.mutating" @click="confirmTransition">
+          <Button size="sm" :disabled="transitionBusy || props.controller.mutating || props.controller.detailStale" @click="confirmTransition">
             <LoaderCircle v-if="transitionBusy" :size="13" class="mr-1 animate-spin" />确认变更
           </Button>
         </div>
