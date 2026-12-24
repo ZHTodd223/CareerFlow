@@ -4,6 +4,7 @@ import { ArrowUp, Plus, ShieldAlert, Square } from 'lucide-vue-next'
 import { DATA_SCOPE_ORDER } from '@/data/assistant'
 
 const props = defineProps<{
+  sendDisabled?: boolean
   isGenerating: boolean
   isAwaitingAuthorization: boolean
   authorizedCount: number
@@ -21,7 +22,7 @@ const maxHeight = 156
 const scopeCount = DATA_SCOPE_ORDER.length
 
 const canSend = computed(() =>
-  model.value.trim().length > 0 && !props.isGenerating && !props.isAwaitingAuthorization,
+  model.value.trim().length > 0 && !props.sendDisabled && !props.isGenerating && !props.isAwaitingAuthorization,
 )
 
 function resizeTextarea() {

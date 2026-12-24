@@ -636,6 +636,7 @@ export function useMockAssistantSession() {
     activeAuthorizedCount,
     isInitializing: computed(() => false),
     isOpeningConversation: computed(() => false),
+    canRetryOpen: computed(() => false),
     loadError: computed(() => null),
     actionError: computed(() => null),
     retryInitialization: () => {},

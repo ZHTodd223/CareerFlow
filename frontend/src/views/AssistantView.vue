@@ -25,6 +25,7 @@ const {
   activeAuthorizedCount,
   isInitializing,
   isOpeningConversation,
+  canRetryOpen,
   loadError,
   actionError,
   retryInitialization,
@@ -199,7 +200,9 @@ function handleContextRevoke(scope: DataScope) {
 
 watch(
   () => state.activeConversationId,
-  async () => {
+  async (_, previousId) => {
+    // 删除当前会话也可能自动选中下一条。首次打开或重试成功时保留交接草稿。
+    if (previousId) draft.value = ''
     autoFollow.value = true
     await nextTick()
     scrollToBottom(false)
@@ -284,18 +287,22 @@ onMounted(async () => {
               <span>重试</span>
             </button>
           </div>
-          <div v-else-if="actionError" class="assistant-banner is-warning" role="alert">
+          <div v-else-if="actionError || canRetryOpen" class="assistant-banner is-warning" role="alert">
             <CircleAlert :size="15" :stroke-width="1.9" aria-hidden="true" />
             <div class="min-w-0 flex-1">
               <p class="assistant-banner__title">请求未完成</p>
-              <p class="assistant-banner__text">{{ actionError }}</p>
+              <p class="assistant-banner__text">{{ actionError || '目标会话尚未打开，请重试。' }}</p>
             </div>
+            <button v-if="canRetryOpen" type="button" class="assistant-banner__action" @click="retryInitialization">
+              <RotateCcw :size="12" :stroke-width="1.9" aria-hidden="true" />
+              <span>重试</span>
+            </button>
           </div>
           <div v-if="(isInitializing || isOpeningConversation) && !activeConversation" class="assistant-loading" role="status">
             <LoaderCircle :size="18" :stroke-width="1.9" class="animate-spin" aria-hidden="true" />
             <span>{{ isOpeningConversation ? '正在打开目标会话…' : '正在加载历史会话…' }}</span>
           </div>
-          <div v-else-if="!activeConversation && !loadError && !actionError" class="assistant-loading" role="status">
+          <div v-else-if="!activeConversation && !loadError && !actionError && !canRetryOpen" class="assistant-loading" role="status">
             <span>暂无可用会话，请点击“新建对话”。</span>
           </div>
           <div v-else-if="activeConversation && activeConversation.messages.length === 0" class="chat-welcome-wrap">
@@ -332,6 +339,7 @@ onMounted(async () => {
       <ChatComposer
         ref="composerRef"
         v-model="draft"
+        :send-disabled="!activeConversation || isOpeningConversation || canRetryOpen"
         :is-generating="isGenerating"
         :is-awaiting-authorization="isAwaitingAuthorization"
         :authorized-count="activeAuthorizedCount"

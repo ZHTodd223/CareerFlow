@@ -1,14 +1,13 @@
-"""MySQL 连接配置与最小事务边界。
-
-不引入连接池框架：一次 Repository 操作打开一条连接，结束即提交或回滚并关闭。
-PyMySQL 连接不是线程共享对象，这种形态避免在 Streamlit/测试线程间复用连接。
-"""
+"""MySQL 连接配置与事务边界。每笔事务独占连接，仅复用已成功提交的连接。"""
 from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import os
+from queue import Empty, Full, LifoQueue
+from threading import Lock
 from typing import Iterator, Mapping
+from weakref import WeakValueDictionary, finalize
 
 import pymysql
 
@@ -38,13 +37,64 @@ class MySQLConfig:
         )
 
 
+def _close(connection: pymysql.connections.Connection) -> None:
+    try:
+        connection.close()
+    except Exception:
+        pass
+
+
+def _drain(idle: LifoQueue[pymysql.connections.Connection]) -> None:
+    while True:
+        try:
+            _close(idle.get_nowait())
+        except Empty:
+            return
+
+
+class _Pool:
+    def __init__(self) -> None:
+        # 只限制空闲数。并发或嵌套事务不等待其他事务归还连接。
+        self.idle: LifoQueue[pymysql.connections.Connection] = LifoQueue(maxsize=4)
+        finalize(self, _drain, self.idle)
+
+    def take(self) -> pymysql.connections.Connection | None:
+        try:
+            connection = self.idle.get_nowait()
+        except Empty:
+            return None
+        try:
+            connection.ping(reconnect=False)
+        except (pymysql.Error, OSError):
+            _close(connection)
+            return None
+        return connection
+
+    def release(self, connection: pymysql.connections.Connection) -> None:
+        try:
+            self.idle.put_nowait(connection)
+        except Full:
+            _close(connection)
+
+
+# 相同配置的仓储共享空闲连接。最后一个仓储释放后，连接池也随之释放。
+_pools: WeakValueDictionary[MySQLConfig, _Pool] = WeakValueDictionary()
+_pool_lock = Lock()
+
+
 class MySQLDatabase:
     """按配置打开 PyMySQL 连接；Repository 负责构造参数化 SQL。"""
 
     def __init__(self, config: MySQLConfig) -> None:
         self.config = config
+        with _pool_lock:
+            pool = _pools.get(config)
+            if pool is None:
+                pool = _pools[config] = _Pool()
+            self._pool = pool
 
     def connect(self) -> pymysql.connections.Connection:
+        """直接调用时仍返回独立的新连接，由调用方关闭。"""
         cfg = self.config
         try:
             return pymysql.connect(
@@ -68,12 +118,14 @@ class MySQLDatabase:
 
     @contextmanager
     def transaction(self) -> Iterator[pymysql.cursors.DictCursor]:
-        """进入事务并交出游标；正常提交，异常回滚，最后一定关闭连接。"""
-        connection = self.connect()
+        """只在开始事务前检查连接，执行或提交失败时绝不重放写操作。"""
+        connection = self._pool.take() or self.connect()
+        committed = False
         try:
             with connection.cursor() as cursor:
                 yield cursor
             connection.commit()
+            committed = True
         except (
             pymysql.err.OperationalError,
             pymysql.err.InterfaceError,
@@ -87,10 +139,10 @@ class MySQLDatabase:
             self._rollback_quietly(connection)
             raise
         finally:
-            try:
-                connection.close()
-            except Exception:
-                pass
+            if committed:
+                self._pool.release(connection)
+            else:
+                _close(connection)
 
     @staticmethod
     def _rollback_quietly(connection: pymysql.connections.Connection) -> None:

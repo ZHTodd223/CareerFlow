@@ -522,6 +522,36 @@ try {
   await shot('06-assistant-handoff-failure.png')
   await page.unroute('**/api/assistant/sessions/*')
 
+  // 目标详情失败后，第一次重试列表仍离线。恢复时故意把无关的 A 排在首位。
+  const sendButton = page.getByRole('button', { name: '发送消息', exact: true })
+  const retryOpen = page.locator('.assistant-banner__action')
+  check(await sendButton.isDisabled(), '目标会话打开失败时禁止发送')
+  const sessionsUrl = '**/api/assistant/sessions'
+  const sessions = await api('/api/assistant/sessions')
+  const targetB = sessions.find((item) => item.title === expectedAppBAnalysis)
+  check(Boolean(targetB?.id), '服务端存在投递 B 的分析会话')
+  let offline = true
+  await page.route(sessionsUrl, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    if (offline) return route.fulfill({ status: 503, json: { detail: { message: '合成验收：列表暂时离线' } } })
+    return route.fulfill({ json: [renamed, ...sessions.filter((item) => item.id !== renamed.id)] })
+  })
+  await retryOpen.click()
+  await page.getByText('无法加载会话').waitFor({ state: 'visible' })
+  check(await sendButton.isDisabled(), '重试期间列表离线，仍不可把 B 的提示词发给其他会话')
+  offline = false
+  await retryOpen.click()
+  await page.locator('.chat-topbar__title').filter({ hasText: expectedAppBAnalysis }).waitFor({ state: 'visible' })
+  check(await sendButton.isEnabled(), '重试恢复后打开目标 B 并允许发送')
+  await page.unroute(sessionsUrl)
+  // 拦截合成消息，只校验请求目标和正文，不调用模型。
+  const messageUrl = '**/api/assistant/sessions/*/messages'
+  await page.route(messageUrl, (route) => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }))
+  const [sent] = await Promise.all([page.waitForRequest(messageUrl), sendButton.click()])
+  check(new URL(sent.url()).pathname === `/api/assistant/sessions/${targetB.id}/messages`
+    && sent.postDataJSON().prompt.includes('青禾乙科技'), '恢复后 B 的提示词只发往 B 的会话 ID')
+  await page.unroute(messageUrl)
+
   // =========================================================================
   // 6. Bug5：日程删除版本冲突（409）与前端提示/重载/再删除
   // =========================================================================

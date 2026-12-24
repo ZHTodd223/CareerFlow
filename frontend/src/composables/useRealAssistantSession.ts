@@ -19,6 +19,7 @@ const runBySession = reactive<Record<string, string | undefined>>({})
 const controllers = new Map<string, AbortController>()
 const isInitializing = ref(false)
 const isOpeningConversation = ref(false)
+const pendingOpen = ref<{ sessionId: string; failurePrefix: string } | null>(null)
 const loadError = ref<string | null>(null)
 const actionError = ref<string | null>(null)
 const approvalCandidates = ref<ApprovalCandidate[]>([])
@@ -163,11 +164,11 @@ function initialize(): Promise<void> {
     try {
       const sessions = await assistantApi.listSessions()
       state.conversations.splice(0, state.conversations.length, ...sessions)
-      if (!state.conversations.length) {
+      if (!pendingOpen.value && !state.conversations.length) {
         const created = await assistantApi.createSession()
         state.conversations.unshift(created)
       }
-      if (token === navigationToken && !state.conversations.some((item) => item.id === state.activeConversationId)) {
+      if (!pendingOpen.value && token === navigationToken && !findConversation(state.activeConversationId)) {
         state.activeConversationId = state.conversations[0]?.id ?? ''
       }
     } catch (error) {
@@ -212,6 +213,10 @@ const activeAuthorizedCount = computed(() => {
 
 function invalidateNavigation(): number {
   navigationToken += 1
+  if (pendingOpen.value) {
+    pendingOpen.value = null
+    actionError.value = null
+  }
   isOpeningConversation.value = false
   return navigationToken
 }
@@ -263,15 +268,18 @@ async function openConversation(sessionId: string, failurePrefix = '无法打开
   const token = invalidateNavigation()
   actionError.value = null
   // 目标会话尚未确认前不展示其他会话内容，避免旧岗位/历史会话短暂冒用。
-  if (state.activeConversationId !== sessionId) state.activeConversationId = ''
+  state.activeConversationId = ''
+  pendingOpen.value = { sessionId, failurePrefix }
   isOpeningConversation.value = true
   try {
     await initialize()
-    if (token !== navigationToken) return false
+    if (token !== navigationToken || loadError.value) return false
     const session = await assistantApi.getSession(sessionId)
     if (token !== navigationToken) return false
+    if (session.id !== sessionId) throw new Error('返回的会话与目标不一致，请重试。')
     replaceConversation(session, true)
     state.activeConversationId = session.id
+    pendingOpen.value = null
     return true
   } catch (error) {
     if (token !== navigationToken) return false
@@ -280,6 +288,13 @@ async function openConversation(sessionId: string, failurePrefix = '无法打开
   } finally {
     if (token === navigationToken) isOpeningConversation.value = false
   }
+}
+
+function retryInitialization(): void {
+  if (isOpeningConversation.value) return
+  const target = pendingOpen.value
+  if (target) void openConversation(target.sessionId, target.failurePrefix)
+  else void initialize()
 }
 
 async function renameConversation(id: string, title: string): Promise<boolean> {
@@ -310,7 +325,7 @@ async function deleteConversation(id: string): Promise<boolean> {
     actionError.value = errorText(error)
     return false
   }
-  invalidateNavigation()
+  if (!pendingOpen.value || pendingOpen.value.sessionId === id) invalidateNavigation()
   const index = state.conversations.findIndex((item) => item.id === id)
   if (index >= 0) state.conversations.splice(index, 1)
   if (state.activeConversationId === id) {
@@ -390,7 +405,7 @@ function beginRun(
 function sendPrompt(text: string): boolean {
   const conversation = activeConversation.value
   const cleaned = text.replace(/\r\n/g, '\n').trim()
-  if (!conversation || !cleaned || isGenerating.value || isAwaitingAuthorization.value) return false
+  if (pendingOpen.value || !conversation || !cleaned || isGenerating.value || isAwaitingAuthorization.value) return false
   actionError.value = null
   const sessionId = conversation.id
   const requestId = createAssistantRequestId()
@@ -567,7 +582,8 @@ export function useRealAssistantSession() {
     isOpeningConversation,
     loadError,
     actionError,
-    retryInitialization: () => void initialize(),
+    retryInitialization,
+    canRetryOpen: computed(() => Boolean(pendingOpen.value) && !isOpeningConversation.value),
     approvalCandidates,
     approvalLoading,
     approvalError,
