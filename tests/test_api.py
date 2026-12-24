@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from tests._test_env import TEST_TMP_ROOT
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import tempfile
@@ -28,6 +29,7 @@ from career.db import (
 from career.db.approval_repository import MemoryApprovalStore
 from career.db.models import Application, ApplicationStatus
 from career.db.service import ApplicationService, MaterialRecordService
+from career.jobs.exploration_models import job_snapshot_hash
 from career.jobs.models import Job, RecruitType
 from career.materials import MaterialService
 from career.materials.models import GeneratedMaterialBlock, MaterialGenerationOutput
@@ -153,12 +155,17 @@ class ApiTestBase(TestCase):
         return response.json()
 
     def material_payload(self, application_id: str, **overrides) -> dict:
-        # 客户端只提供 session_id/业务标识/类型/授权，不提供简历或岗位对象。
+        # 客户端只提供 session_id/业务标识/类型/授权及所见版本标识，不提供简历或岗位对象。
+        state = self.session_state()
+        trusted_jobs = state.jobs()
+        trusted_job = trusted_jobs[0] if trusted_jobs else make_job()
         payload = {
             "session_id": self.session_id,
             "application_id": application_id,
             "material_type": "cover_letter",
             "consented": True,
+            "expected_resume_confirmed_at": NOW.isoformat(),
+            "expected_job_snapshot_hash": job_snapshot_hash(trusted_job),
         }
         payload.update(overrides)
         return payload
@@ -362,10 +369,10 @@ class ApplicationApiTests(ApiTestBase):
             self.client.get(f"/api/applications/{first['application_id']}").json()["status"],
             "draft",
         )
-        # 其他合法推进保持原行为；先在服务层准备一条已通过正式审批的 submitted 记录。
-        self.services.applications.transition(
+        # 其他合法推进保持原行为；先用仓储写入模拟审批事务已提交的 submitted 前置记录。
+        MemoryApplicationRepository(self.database).update_status(
             first["application_id"], ApplicationStatus.SUBMITTED,
-            reason="测试前置：等价于正式审批完成",
+            reason="测试前置：等价于正式审批完成", occurred_at=NOW,
         )
         submitted = self.client.get(f"/api/applications/{first['application_id']}")
         self.assertEqual(submitted.status_code, 200)
@@ -468,6 +475,133 @@ class MaterialApiTests(ApiTestBase):
             "/api/materials/generate",
             json=self.material_payload(application_id, **overrides),
         )
+
+    def test_generate_rejects_changed_seen_resume_or_job_snapshot_before_model_call(self):
+        application = self.create_application()
+        application_id = application["application_id"]
+        old_resume = make_resume()
+        old_job = make_job("api-job-1")
+        self.trust_session(resume=old_resume, job=old_job)
+        new_resume = make_resume().model_copy(
+            update={"confirmed_at": NOW + timedelta(hours=2)}
+        )
+
+        # 1) 用户看过 v1 后服务端已确认 v2：旧版本授权返回 409，模型零调用。
+        self.trust_resume(new_resume)
+        stale_resume = self.generate(
+            application_id,
+            expected_resume_confirmed_at=old_resume.confirmed_at.isoformat(),
+            expected_job_snapshot_hash=job_snapshot_hash(old_job),
+        )
+        self.assert_error(stale_resume, 409, "material_context_conflict")
+        self.assertEqual(self.model.calls, 0)
+        self.assertEqual(
+            self.client.get(f"/api/applications/{application_id}/detail").json()["materials"],
+            [],
+        )
+
+        # 2) 同一 identity 的岗位标题/公司快照已变化：旧快照标识返回 409，模型零调用。
+        changed_job = old_job.model_copy(
+            update={"title": "同名岗位已改标题", "company": "另一家合成公司"}
+        )
+        self.assertEqual(changed_job.identity, old_job.identity)
+        self.trust_job(changed_job)
+        stale_job = self.generate(
+            application_id,
+            expected_resume_confirmed_at=new_resume.confirmed_at.isoformat(),
+            expected_job_snapshot_hash=job_snapshot_hash(old_job),
+        )
+        self.assert_error(stale_job, 409, "material_context_conflict")
+        self.assertEqual(self.model.calls, 0)
+
+        # 3) 即使请求带上新岗位哈希，会话可信岗位与投递记录快照不一致仍返回 409。
+        mismatched_snapshot = self.generate(
+            application_id,
+            expected_resume_confirmed_at=new_resume.confirmed_at.isoformat(),
+            expected_job_snapshot_hash=job_snapshot_hash(changed_job),
+        )
+        self.assert_error(mismatched_snapshot, 409, "material_context_conflict")
+        self.assertEqual(self.model.calls, 0)
+
+        # 4) 重新对接与投递快照一致的可信岗位后，携带所见版本可正常生成。
+        self.trust_job(old_job)
+        generated = self.generate(
+            application_id,
+            expected_resume_confirmed_at=new_resume.confirmed_at.isoformat(),
+            expected_job_snapshot_hash=job_snapshot_hash(old_job),
+        )
+        self.assertEqual(generated.status_code, 201, generated.text)
+        self.assertEqual(self.model.calls, 1)
+
+    def test_resume_confirmed_at_timezone_boundary_never_skips_version_check(self):
+        application = self.create_application()
+        application_id = application["application_id"]
+        job = make_job("api-job-1")
+        job_hash = job_snapshot_hash(job)
+
+        naive_resume = make_resume().model_copy(
+            update={"confirmed_at": NOW.replace(tzinfo=None)}
+        )
+        self.trust_session(resume=naive_resume, job=job)
+        # 直接验证依赖层不会因缺少时区跳过版本一致性校验。
+        from career.api.deps import get_trusted_material_context
+        from career.api.schemas import MaterialGenerateRequest
+        from career.materials.service import MaterialInputError
+
+        dependency_payload = MaterialGenerateRequest(
+            **self.material_payload(
+                application_id,
+                expected_resume_confirmed_at=NOW.isoformat(),
+                expected_job_snapshot_hash=job_hash,
+            )
+        )
+        with self.assertRaises(MaterialInputError):
+            get_trusted_material_context(
+                dependency_payload,
+                applications=self.services.applications,
+                provider=self.trusted_provider,
+            )
+        rejected = self.generate(
+            application_id,
+            expected_resume_confirmed_at=NOW.isoformat(),
+            expected_job_snapshot_hash=job_hash,
+        )
+        self.assert_error(rejected, 400, "material_input_invalid")
+        self.assertEqual(self.model.calls, 0)
+
+        # 非法时间必须被拒绝，不能因为缺少时区就跳过版本一致性校验后继续生成。
+        naive_mismatch = self.generate(
+            application_id,
+            expected_resume_confirmed_at=(NOW + timedelta(hours=1)).isoformat(),
+            expected_job_snapshot_hash=job_hash,
+        )
+        self.assert_error(naive_mismatch, 400, "material_input_invalid")
+        self.assertEqual(self.model.calls, 0)
+
+        # 带时区的同一时刻按时刻比较（不同偏移表示同一版本）可正常生成。
+        same_instant_beijing = (NOW + timedelta(hours=8)).replace(
+            tzinfo=timezone(timedelta(hours=8))
+        )
+        aware_resume = make_resume().model_copy(
+            update={"confirmed_at": same_instant_beijing}
+        )
+        self.trust_session(resume=aware_resume, job=job)
+        accepted = self.generate(
+            application_id,
+            expected_resume_confirmed_at="2026-12-18T13:00:00+08:00",
+            expected_job_snapshot_hash=job_hash,
+        )
+        self.assertEqual(accepted.status_code, 201, accepted.text)
+        self.assertEqual(self.model.calls, 1)
+
+        # 带时区但时刻不同仍必须判定版本冲突。
+        stale = self.generate(
+            application_id,
+            expected_resume_confirmed_at=(NOW + timedelta(hours=1)).isoformat(),
+            expected_job_snapshot_hash=job_hash,
+        )
+        self.assert_error(stale, 409, "material_context_conflict")
+        self.assertEqual(self.model.calls, 1)
 
     def test_generate_get_and_confirm_happy_path(self):
         application = self.create_application()
@@ -945,7 +1079,7 @@ class ApiRepresentativeClosureTests(ApiTestBase):
             f"/api/applications/{application_id}/status", json={"status": "submitted"}
         )
         self.assert_error(blocked, 409, "application_approval_required")
-        runtime = Path(__file__).resolve().parents[1] / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         folder = tempfile.TemporaryDirectory(dir=runtime)
         self.addCleanup(folder.cleanup)

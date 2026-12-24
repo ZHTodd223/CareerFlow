@@ -34,6 +34,7 @@ from career.db import (
 from career.db.models import ApplicationStatus
 from career.db.service import ApplicationService
 from career.jobs.models import Job, RecruitType
+from tests._test_env import mark_submitted_for_test
 from tests.test_materials_page import (
     button,
     make_job as make_page_job,
@@ -125,11 +126,18 @@ class ApplicationToolTests(TestCase):
         applied_a = self.service.create(
             job_a, note="私密备注-不应返回", resume_confirmed_at=NOW
         )
-        self.service.transition(
-            applied_a.application_id, ApplicationStatus.SUBMITTED, reason="本地模拟提交"
+        mark_submitted_for_test(
+            self.service,
+            applied_a.application_id,
+            reason="本地模拟提交",
+            occurred_at=NOW + timedelta(seconds=30),
         )
         applied_b = self.service.create(job_b, note="备注乙")
-        self.service.transition(applied_b.application_id, ApplicationStatus.SUBMITTED)
+        mark_submitted_for_test(
+            self.service,
+            applied_b.application_id,
+            occurred_at=NOW + timedelta(minutes=1, seconds=30),
+        )
         applied_b = self.service.transition(
             applied_b.application_id, ApplicationStatus.INTERVIEWING
         )

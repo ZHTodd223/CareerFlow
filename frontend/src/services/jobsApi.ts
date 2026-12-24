@@ -134,16 +134,16 @@ export const jobsApi = {
       body: JSON.stringify(payload),
     });
   },
-  async extractImport(recordId: string, consented: boolean): Promise<ManualImportRecord> {
+  async extractImport(recordId: string, consented: boolean, expectedRevision: number): Promise<ManualImportRecord> {
     return requestJson<ManualImportRecord>("/api/jobs/import/extract", {
       method: "POST",
-      body: JSON.stringify({ record_id: recordId, consented }),
+      body: JSON.stringify({ record_id: recordId, consented, expected_revision: expectedRevision }),
     });
   },
-  async saveLocalDraft(recordId: string, draft: ManualDraftPayload): Promise<ManualImportRecord> {
+  async saveLocalDraft(recordId: string, draft: ManualDraftPayload, expectedRevision: number): Promise<ManualImportRecord> {
     return requestJson<ManualImportRecord>("/api/jobs/import/local-draft", {
       method: "POST",
-      body: JSON.stringify({ record_id: recordId, draft }),
+      body: JSON.stringify({ record_id: recordId, draft, expected_revision: expectedRevision }),
     });
   },
   async confirmImport(payload: {
@@ -154,6 +154,7 @@ export const jobsApi = {
     origin: string;
     source_url: string | null;
     acknowledged: boolean;
+    expected_revision: number;
   }): Promise<ManualImportRecord> {
     return requestJson<ManualImportRecord>("/api/jobs/import/confirm", {
       method: "POST",

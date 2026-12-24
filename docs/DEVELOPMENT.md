@@ -26,7 +26,7 @@
 | `CAREERFLOW_WORKFLOW_CHECKPOINT_FILE` | 审批/规划检查点 SQLite | `.runtime/workflows/checkpoint.db` |
 | `CAREERFLOW_SETTINGS_FILE` | 设置中心持久化文件 | `.runtime/settings.json` |
 | `CAREERFLOW_HOST_TOKEN` | 受信任宿主访问 `/trusted-resume`、`/trusted-jobs` 的令牌；未配置即 403 | 空 |
-| `CAREERFLOW_MAIL_DB` 等 | 邮件同步 SQLite 路径（见 `career/mail/settings.py`） | `.runtime/` 下 |
+| `MAIL_DB_PATH` 等 | 邮件同步 SQLite 路径；其余邮件变量名以 `career/mail/settings.py` 为准（`MAIL_IMAP_HOST/PORT/USERNAME/PASSWORD`、`MAIL_ACCOUNT_ID`、`MAIL_MAILBOX` 等） | `.runtime/mail.db` |
 | `VITE_*_MODE` | 前端各页 `real` / `mock`；未设置继承 `VITE_ASSISTANT_MODE` | `real` |
 
 > 不要提交 `.env`、真实简历、真实邮件、真实岗位原始响应、API Key 或 `.runtime/`。
@@ -93,26 +93,31 @@ foreach ($file in 'schema.sql','approval_schema.sql','planning_schema.sql','feed
 ### 4.1 离线后端全量
 
 ```bash
-CAREERFLOW_STORAGE_BACKEND=memory .venv/Scripts/python.exe -m unittest discover -s tests -q
+.venv/Scripts/python.exe -m unittest discover -s tests -q
 # 或：uv run python -m unittest discover -s tests -q
 ```
 
-真实模型、真实邮箱、MySQL 外部开关用例默认跳过；不得删除或弱化既有测试；新增代码使用合成数据与 Fake 替身。
+测试入口 `tests/_test_env.py`（由 `tests/__init__.py` 与首个测试模块触发）会在导入任何应用模块前强制隔离：业务仓储固定 `memory`、设置/助手/简历/可信岗位/检查点/邮件库全部指向工作区 `.test-runtime/` 隔离目录、清空本机 `.env` 中的模型/邮箱/外部服务密钥，因此离线全量不需要真实密钥、不会读写默认 `.env` 与 `.runtime` 运行库，也不写入 C 盘临时目录；测试退出时自动清理隔离目录。真实模型、真实邮箱、MySQL 外部开关用例默认跳过；不得删除或弱化既有测试；新增代码使用合成数据与 Fake 替身。
+
+> Windows 下运行 `test_settings_*` 的权限文件用例时，请使用系统原生 `C:\Windows\System32` 优先的 PATH 并避免 `PYTHONUTF8=1`（避免 Git Bash 的 `whoami` 输出编码差异导致权限探测失败）。
 
 ### 4.2 MySQL 集成测试
 
-只允许以 `_test` 结尾的隔离库，禁止操作正式业务库；测试前准备对应账号与权限，按需先建库或由测试套件建表。
+只允许以 `_test` 结尾的隔离库，禁止操作正式业务库；必须显式设置 `RUN_MYSQL_TESTS=1`（未设置时相关用例会全部跳过，不计入通过）。测试前准备对应账号与权限并创建空库，测试套件会按需建表/清空该隔离库。
 
 ```bash
+export RUN_MYSQL_TESTS=1
 export CAREERFLOW_MYSQL_HOST=127.0.0.1
 export CAREERFLOW_MYSQL_USER=root
 export CAREERFLOW_MYSQL_PASSWORD=
-export CAREERFLOW_MYSQL_DATABASE=careerflow_c2_test
+export CAREERFLOW_MYSQL_DATABASE=careerflow_audit_test
 .venv/Scripts/python.exe -m unittest \
   tests.test_db_mysql tests.test_application_management_mysql tests.test_job_exploration_mysql \
   tests.test_course_import_mysql tests.test_p6c7_review_mysql tests.test_p6c8_dashboard_mysql \
-  tests.test_settings_mysql -q
+  tests.test_settings_mysql -v
 ```
+
+运行后应检查输出为实际执行（例如 `Ran N tests ... OK`），而不是 `skipped`；MySQL 集成包含 memory 与 MySQL 两套日程同版本并发更新、冲突返回 409 的验证。
 
 ### 4.3 前端检查
 
@@ -129,19 +134,27 @@ npm run build:mock
 
 `scripts/acceptance/a2_web_mainline_acceptance.mjs` 自动启动隔离后端（`scripts/acceptance/web_acceptance_server.py`）与 Vite 真实模式前端，在隔离运行目录用受控替身走通：
 
-简历人工确认 → 手动导入可信岗位 → 投递草稿 → 真实接口失败分支 → 材料授权生成 → 编辑重核验 → 双窗口 409 冲突保留文本/重载成功与失败 → 断言分支 → 人工确认 → 显式选材 → 审批拒绝无回执 → 批准一次 `channel=simulated` 回执 → 刷新/重启幂等 → 简历版本切换与历史快照保护。
+简历人工确认 → 手动导入可信岗位 → 投递草稿 → 真实接口失败分支 → 材料授权生成 → 编辑重核验 → 双窗口 409 冲突保留文本/重载成功与失败 → 断言分支 → 人工确认 → 显式选材 → 审批拒绝无回执 → 批准一次 `channel=simulated` 回执 → 详情刷新幂等（仅刷新详情，不是服务/进程重启）→ 简历版本切换与历史快照保护。
 
-```bash
-# memory 模式（推荐默认）
+依赖与启动命令（Windows PowerShell 示例）：
+
+- 脚本固定使用项目虚拟环境 `.venv/Scripts/python.exe` 启动后端与前端构建命令；缺失时请先完成虚拟环境依赖安装。
+- 脚本需要 `playwright-core` 与本地 Edge/Chrome：默认查找 `.runtime/p6c1/browser-tools/node_modules/playwright-core` 与 `frontend/node_modules/playwright-core`，也可用 `PLAYWRIGHT_MODULE_PATH` 指向实际 `playwright-core/index.js`；浏览器可用 `BROWSER_EXECUTABLE_PATH` 指定，否则查找系统 Edge/Chrome。
+- 后端由脚本以 `scripts/acceptance/web_acceptance_server.py --runtime-dir <dir> --port <port> --backend <memory|mysql>` 启动，前端以 `npm run dev -- --port <port> --strictPort` 启动；运行时目录与截图通过 `--runtime-dir` / `--screenshots` 指定（默认 `.runtime/a2-web-acceptance-*`，建议验收时显式指向隔离目录以免触碰正式运行数据）。
+
+```powershell
+# memory 模式
 node scripts/acceptance/a2_web_mainline_acceptance.mjs --backend memory
 
-# 隔离 MySQL 模式（数据库名必须以 _test 结尾，会先重置该测试库）
-CAREERFLOW_MYSQL_HOST=127.0.0.1 CAREERFLOW_MYSQL_USER=root CAREERFLOW_MYSQL_PASSWORD= \
-CAREERFLOW_MYSQL_DATABASE=careerflow_a2_web_test \
+# 隔离 MySQL 模式（数据库名必须以 _test 结尾，--reset-mysql 会先重建该测试库）
+$env:CAREERFLOW_MYSQL_HOST='127.0.0.1'
+$env:CAREERFLOW_MYSQL_USER='root'
+$env:CAREERFLOW_MYSQL_PASSWORD=''
+$env:CAREERFLOW_MYSQL_DATABASE='careerflow_audit_web_test'
 node scripts/acceptance/a2_web_mainline_acceptance.mjs --backend mysql --reset-mysql
 ```
 
-脚本不调用付费模型/真实外部服务；运行时目录与截图默认写入 `.runtime/`（已忽略），可用 `--runtime-dir` / `--screenshots` 指定。验收时还需检查七个核心页面（工作台、助手、简历、岗位探索、投递管理、智能日程、求职复盘）的关键链路与错误/截断提示，详见 [ACCEPTANCE.md](ACCEPTANCE.md)。
+脚本不调用付费模型/真实外部服务；`web_acceptance_server.py` 显式隔离设置/助手/简历/可信岗位/检查点/邮件库并将模型/邮箱/外部 Key 置空。验收时还需检查七个核心页面（工作台、助手、简历、岗位探索、投递管理、智能日程、求职复盘）的关键链路与错误/截断提示，详见 [ACCEPTANCE.md](ACCEPTANCE.md)。真正的跨进程恢复由 `tests/test_planning_sqlite_checkpoint.py`、`tests/test_l5c_planning.py`（子进程 worker）验证；MySQL 服务重建/检查点滞后由 `test_l4c_approval.py`、`test_course_import_mysql.py` 等验证，浏览器脚本只验证页面与详情刷新幂等。
 
 ## 5. 协作与代码规范
 

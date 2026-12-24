@@ -11,6 +11,7 @@ from career.api.schemas import ErrorResponse
 from career.api.trusted_inputs import TrustedHostRequiredError
 from career.jobs.exploration_errors import (
     JobExplorationInvalidRequestError,
+    JobImportConflictError,
     JobImportError,
     JobReferenceNotFoundError,
     JobRegistryPersistenceError,
@@ -74,7 +75,11 @@ from career.workflows.errors import (
     WorkflowNotStartedError,
 )
 from career.workflows.planning_errors import PlanningWorkflowError
-from career.mail.schedule_service import MailMessageNotFoundError, MailNotConfiguredError
+from career.mail.schedule_service import (
+    MailMessageNotFoundError,
+    MailNotConfiguredError,
+    MailSourceScopeConflictError,
+)
 from career.mail_recognition_service import MailRecognitionConsentRequired
 from career.mail.events import MailEventError, MailEventExtractionError, MailEventStorageError
 from career.mail.repository import MailStorageError
@@ -122,6 +127,10 @@ class TrustedMaterialContextMissingError(Exception):
     """当前会话没有服务端可信的已确认简历或可信岗位。"""
 
 
+class TrustedMaterialContextConflictError(Exception):
+    """用户所见简历版本/岗位快照与服务端当前可信上下文不一致。"""
+
+
 # 基类 RepositoryError 只兜底业务冲突（如岗位与投递不匹配）；子类优先命中。
 ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     ApplicationDuplicateError: (409, "application_duplicate"),
@@ -145,9 +154,11 @@ ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     RepositoryUnavailableError: (503, "repository_unavailable"),
     RepositoryError: (409, "repository_conflict"),
     TrustedMaterialContextMissingError: (409, "trusted_material_context_missing"),
+    TrustedMaterialContextConflictError: (409, "material_context_conflict"),
     TrustedHostRequiredError: (403, "trusted_host_required"),
     JobExplorationInvalidRequestError: (400, "job_exploration_invalid_request"),
     JobImportError: (400, "job_import_invalid"),
+    JobImportConflictError: (409, "job_import_conflict"),
     JobReferenceNotFoundError: (404, "job_reference_not_found"),
     JobRegistryPersistenceError: (503, "job_registry_unavailable"),
     JobSnapshotStaleError: (409, "job_snapshot_stale"),
@@ -196,6 +207,7 @@ ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     ScheduleValidationError: (422, "schedule_validation_failed"),
     ScheduleConflictError: (409, "schedule_conflict"),
     MailNotConfiguredError: (409, "mail_not_configured"),
+    MailSourceScopeConflictError: (409, "mail_source_scope_conflict"),
     MailMessageNotFoundError: (404, "mail_message_not_found"),
     MailRecognitionConsentRequired: (403, "mail_consent_required"),
     MailStorageError: (503, "mail_storage_unavailable"),

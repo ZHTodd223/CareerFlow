@@ -294,6 +294,11 @@ class ManualJobService:
         """一次结构化调用；未明确同意直接拒绝，失败保留原文且不写空草稿。"""
         if not isinstance(record, ImportRecord) or not record.cleaned_text.strip():
             raise _notice(ManualJobNotice.EMPTY_TEXT, "请先粘贴并预览有效的 JD 文本。")
+        if record.confirmed is not None:
+            raise _notice(
+                ManualJobNotice.CONFIRMED,
+                "该记录已确认导入，不能再次提取覆盖；请重新粘贴 JD 创建新的导入记录。",
+            )
         if consented is not True:
             raise _notice(ManualJobNotice.NOT_AUTHORIZED, "尚未同意把文本发送给外部模型，未调用模型。")
         # 调用前若被篡改的超长原文不再使用；不调用外部模型。
@@ -336,7 +341,7 @@ class ManualJobService:
                 draft.evidence.pop(field, None)
         return record.model_copy(deep=True, update={
             "draft": draft, "issues": issues, "extracted": True,
-            "confirmed": None, "revision": record.revision + 1, "version": record.version + 1,
+            "revision": record.revision + 1, "version": record.version + 1,
         })
 
     @staticmethod

@@ -84,11 +84,20 @@ export function useMockJobExploration(): JobExplorationController {
       extracted: false,
       confirmed_item: null,
       used_model: false,
+      revision: 0,
     };
     return lastImport;
   }
 
-  async function extractImport(_recordId: string, consented: boolean): Promise<ManualImportRecord | null> {
+  async function extractImport(
+    _recordId: string,
+    consented: boolean,
+    expectedRevision: number,
+  ): Promise<ManualImportRecord | null> {
+    if (!lastImport || lastImport.revision !== expectedRevision) {
+      error.value = "导入记录已被其他操作更新，请刷新后重试。";
+      return null;
+    }
     if (!consented) {
       error.value = "尚未同意把文本发送给模型，未调用模型。";
       return null;
@@ -101,9 +110,17 @@ export function useMockJobExploration(): JobExplorationController {
   async function saveLocalDraft(
     _recordId: string,
     draft: ManualDraftPayload,
+    expectedRevision: number,
   ): Promise<ManualImportRecord | null> {
     if (!lastImport) return null;
-    lastImport = { ...lastImport, draft, extracted: true, issues: [], used_model: false };
+    if (lastImport.revision !== expectedRevision) {
+      error.value = "导入记录已被其他操作更新，请刷新后重试。";
+      return null;
+    }
+    lastImport = {
+      ...lastImport, draft, extracted: true, issues: [], used_model: false,
+      revision: lastImport.revision + 1,
+    };
     return lastImport;
   }
 
@@ -115,6 +132,7 @@ export function useMockJobExploration(): JobExplorationController {
     origin: string;
     source_url: string | null;
     acknowledged: boolean;
+    expected_revision: number;
   }): Promise<ManualImportRecord | null> {
     if (!payload.acknowledged || !lastImport) {
       error.value = "请勾选人工核验确认后再导入。";
@@ -163,7 +181,11 @@ export function useMockJobExploration(): JobExplorationController {
       risk_flags: ["Mock 合成手动岗位"],
     };
     imported.value = [job, ...imported.value];
-    lastImport = { ...lastImport, confirmed_item: job };
+    lastImport = {
+      ...lastImport,
+      confirmed_item: job,
+      revision: lastImport.revision + 1,
+    };
     return lastImport;
   }
 

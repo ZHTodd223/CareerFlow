@@ -4,9 +4,11 @@ Repository 只负责保存和取回 ``ScheduleItem``，不做冲突或空闲计�
 内存实现用深拷贝隔离调用方与库内对象，避免外部原地修改绕过更新语义。
 """
 from abc import ABC, abstractmethod
+from datetime import datetime
 import threading
 
 from career.schedule.models import (
+    ScheduleConcurrencyError,
     ScheduleConflictError,
     ScheduleItem,
 )
@@ -20,8 +22,14 @@ class ScheduleRepository(ABC):
         """新增日程；同一 item_id 已存在时抛出 ScheduleConflictError，拒绝覆盖。"""
 
     @abstractmethod
-    def update(self, item: ScheduleItem) -> ScheduleItem:
-        """按 item_id 整体替换已有日程；不存在时抛出 KeyError。"""
+    def update(
+        self, item: ScheduleItem, *, expected_updated_at: datetime | None = None
+    ) -> ScheduleItem:
+        """按 item_id 整体替换已有日程；不存在时抛出 KeyError。
+
+        传入 ``expected_updated_at`` 时，在仓储写锁/事务行锁内比较已存版本，
+        不一致抛出 ``ScheduleConcurrencyError``，避免同版本并发静默覆盖。
+        """
 
     @abstractmethod
     def delete(self, item_id: str) -> bool:
@@ -54,10 +62,18 @@ class MemoryScheduleRepository(ScheduleRepository):
             self._items[item.item_id] = self._copy(item)
             return self._copy(item)
 
-    def update(self, item: ScheduleItem) -> ScheduleItem:
+    def update(
+        self, item: ScheduleItem, *, expected_updated_at: datetime | None = None
+    ) -> ScheduleItem:
         with self._lock:
-            if item.item_id not in self._items:
+            existing = self._items.get(item.item_id)
+            if existing is None:
                 raise KeyError(f"日程不存在：{item.item_id}")
+            if (
+                expected_updated_at is not None
+                and existing.updated_at != expected_updated_at
+            ):
+                raise ScheduleConcurrencyError("日程已被其他操作更新，请刷新后重试。")
             self._items[item.item_id] = self._copy(item)
             return self._copy(item)
 

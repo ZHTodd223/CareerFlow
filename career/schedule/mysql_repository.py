@@ -18,6 +18,7 @@ from career.db.session import MySQLDatabase
 from career.schedule.conflict import detect_conflicts, validate_schedule_items
 from career.schedule.mail_models import MailScheduleConflictError, ScheduleMailSource
 from career.schedule.models import (
+    ScheduleConcurrencyError,
     ScheduleConflictError,
     ScheduleError,
     ScheduleFlexibility,
@@ -132,15 +133,27 @@ class MySQLScheduleRepository(ScheduleRepository):
                 raise ScheduleConflictError(f"日程已存在：{item.item_id}") from exc
         return item.model_copy(deep=True)
 
-    def update(self, item: ScheduleItem) -> ScheduleItem:
+    def update(
+        self, item: ScheduleItem, *, expected_updated_at: datetime | None = None
+    ) -> ScheduleItem:
         if not isinstance(item, ScheduleItem):
             raise TypeError("item 必须是 ScheduleItem")
         item = ScheduleItem.model_validate(item.model_dump())
         with self._db.transaction() as cursor:
             acquire_schedule_write_lock(cursor)
-            cursor.execute("SELECT item_id FROM schedules WHERE item_id = %s FOR UPDATE", (item.item_id,))
-            if cursor.fetchone() is None:
+            cursor.execute(
+                "SELECT updated_at FROM schedules WHERE item_id = %s FOR UPDATE",
+                (item.item_id,),
+            )
+            row = cursor.fetchone()
+            if row is None:
                 raise KeyError(f"日程不存在：{item.item_id}")
+            existing_updated_at = _utc_time(row["updated_at"])
+            if (
+                expected_updated_at is not None
+                and existing_updated_at != expected_updated_at
+            ):
+                raise ScheduleConcurrencyError("日程已被其他操作更新，请刷新后重试。")
             cursor.execute(
                 "UPDATE schedules SET title = %s, kind = %s, flexibility = %s, start_at = %s, end_at = %s, start_tz = %s, end_tz = %s, location = %s, note = %s, linked_application_id = %s, created_at = %s, updated_at = %s WHERE item_id = %s",
                 (item.title, item.kind.value, item.flexibility.value, _db_time(item.time_range.start), _db_time(item.time_range.end), _encode_timezone(item.time_range.start), _encode_timezone(item.time_range.end), item.location, item.note, item.linked_application_id, _db_time(item.created_at), _db_time(item.updated_at), item.item_id),

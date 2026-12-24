@@ -107,7 +107,11 @@ async function nextStep() {
 async function saveLocalDraft() {
   if (!record.value) return;
   busy.value = true;
-  const next = await props.controller.saveLocalDraft(record.value.record_id, toDraftPayload());
+  const next = await props.controller.saveLocalDraft(
+    record.value.record_id,
+    toDraftPayload(),
+    record.value.revision,
+  );
   busy.value = false;
   applyRecord(next);
 }
@@ -115,7 +119,11 @@ async function saveLocalDraft() {
 async function extractWithConsent() {
   if (!record.value || !consentToModel.value) return;
   busy.value = true;
-  const next = await props.controller.extractImport(record.value.record_id, true);
+  const next = await props.controller.extractImport(
+    record.value.record_id,
+    true,
+    record.value.revision,
+  );
   busy.value = false;
   applyRecord(next);
 }
@@ -131,6 +139,7 @@ async function confirm() {
     origin: origin.value.trim(),
     source_url: sourceUrl.value.trim() || null,
     acknowledged: true,
+    expected_revision: record.value.revision,
   });
   busy.value = false;
   applyRecord(next);

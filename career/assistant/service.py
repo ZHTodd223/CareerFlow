@@ -228,14 +228,27 @@ class AssistantService:
 
     # ---- 授权状态 ------------------------------------------------------
 
-    @staticmethod
-    def _state_has_consent(state, scope: str) -> bool:
+    def _current_mail_scope(self) -> str:
+        """当前生效邮箱配置的来源作用域；配置不可用时返回空串。"""
+        from career.mail.settings import MailSettings, mail_source_scope
+
+        try:
+            settings = (
+                self.mail_event_settings_loader()
+                if self.mail_event_settings_loader is not None
+                else MailSettings()
+            )
+            return mail_source_scope(settings)
+        except Exception:
+            return ""
+
+    def _state_has_consent(self, state, scope: str) -> bool:
         if scope == RESUME_SCOPE:
             return state.consent_for_external_model is True
         if scope == APPLICATIONS_SCOPE:
             return state.application_consent_for_external_model is True
         if scope == MAIL_EVENTS_SCOPE:
-            return state.mail_event_consent_for_external_model is True
+            return state.mail_event_consent_matches(self._current_mail_scope())
         if scope == SCHEDULE_SCOPE:
             return state.schedule_consent_for_external_model is True
         if scope == MATERIAL_SCOPE:
@@ -322,15 +335,17 @@ class AssistantService:
             self._resume_context_hydrated = True
             return changed
 
-    @staticmethod
-    def _grant_state(state, scope: str) -> bool:
+    def _grant_state(self, state, scope: str) -> bool:
         if scope == RESUME_SCOPE:
             return state.grant_consent()
         if scope == APPLICATIONS_SCOPE:
             state.grant_application_consent()
             return True
         if scope == MAIL_EVENTS_SCOPE:
-            state.grant_mail_event_consent()
+            current_scope = self._current_mail_scope()
+            if not current_scope:
+                raise AssistantInvalidRequestError("当前邮箱配置不可用，无法授权邮件事件工具。")
+            state.grant_mail_event_consent(current_scope)
             return True
         if scope == SCHEDULE_SCOPE:
             state.grant_schedule_consent()
@@ -971,7 +986,55 @@ class AssistantService:
             row = rows.get(scope)
             if row is None or row["status"] != "authorized" or int(row["revision"]) != int(revision):
                 return True
+        if MAIL_EVENTS_SCOPE in active.auth_snapshot:
+            state = self.session_store.for_session(active.session_id)
+            if not self._state_has_consent(state, MAIL_EVENTS_SCOPE):
+                return True
         return False
+
+    def invalidate_mail_source(self) -> int:
+        """邮箱配置切换后使旧逐封绑定、邮件工具授权与在途任务后续操作失效。
+
+        作用域（账户 + 文件夹 + 来源版本）不再匹配的会话：撤销内存授权、把授权行
+        复位并递增 revision（旧模型历史不再进入上下文）、递增上下文版本；在途任务
+        会在下一个模型/工具边界通过 RunGuard 停止。返回失效的会话数量。
+        """
+        self._ensure_ready()
+        current_scope = self._current_mail_scope()
+        invalidated = 0
+        with self._auth_lock:
+            for session in self.store.list_sessions():
+                session_id = session["id"]
+                state = self.session_store.for_session(session_id)
+                if current_scope and state.mail_event_consent_matches(current_scope):
+                    continue
+                rows = self.store.get_authorization_rows(session_id)
+                row = rows.get(MAIL_EVENTS_SCOPE)
+                had_scope = (
+                    state.mail_event_consent_for_external_model
+                    or state.mail_event_consent_scope is not None
+                )
+                had_row = row is not None and row["status"] != "none"
+                if not had_scope and not had_row:
+                    continue
+                if had_scope:
+                    state.revoke_mail_event_consent()
+                if had_row:
+                    self.store.set_authorization(
+                        session_id,
+                        MAIL_EVENTS_SCOPE,
+                        status="none",
+                        bump=True,
+                        requested_at=None,
+                        decided_at=None,
+                        resume_confirmed_at=None,
+                    )
+                self.store.delete_pending_authorization(session_id, MAIL_EVENTS_SCOPE)
+                self._context_versions[session_id] = (
+                    self._context_versions.get(session_id, 0) + 1
+                )
+                invalidated += 1
+        return invalidated
 
     def _job_lookup(self, session_id: str):
         state = self.session_store.for_session(session_id)

@@ -11,6 +11,7 @@ import unittest
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from tests._test_env import require_mysql_test_database
 from career.business_services import FavoriteService
 from career.db.mysql_repository import MySQLFavoriteRepository
 from career.db.session import MySQLConfig, MySQLDatabase
@@ -51,8 +52,7 @@ class JobExplorationMySQLTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.config = MySQLConfig.from_env()
-        if not cls.config.database.endswith("_test"):
-            raise RuntimeError("真实 MySQL 测试库名必须以 _test 结尾，拒绝接触开发数据库")
+        require_mysql_test_database(cls.config)
         cls.database = MySQLDatabase(cls.config)
         with cls.database.transaction() as cursor:
             cursor.execute("SELECT @@foreign_key_checks AS foreign_key_checks, @@port AS port")

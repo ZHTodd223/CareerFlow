@@ -59,6 +59,7 @@ from career.schedule.models import ScheduleFlexibility, ScheduleItem, ScheduleKi
 from career.schedule.repository import MemoryScheduleRepository
 from career.schedule.service import ScheduleService
 from career.schemas import ConfirmedResume, EvidenceFact, JobPreferences, ResumeProfile
+from tests._test_env import TEST_TMP_ROOT, mark_submitted_for_test
 
 NOW = datetime(2026, 12, 21, 2, 0, tzinfo=timezone.utc)
 BEIJING_OFFSET = timedelta(hours=8)
@@ -118,9 +119,9 @@ def seeded_services(*, resume_confirmed_at: datetime | None = None):
         note="合成备注：投递前已核对 JD",
         resume_confirmed_at=resume_confirmed_at or NOW,
     )
-    services.applications.transition(
+    mark_submitted_for_test(
+        services,
         application.application_id,
-        ApplicationStatus.SUBMITTED,
         reason="通过模拟投递审批提交",
     )
     services.applications.transition(
@@ -376,9 +377,9 @@ class MultiApplicationEvidenceTests(unittest.TestCase):
             (first, "招聘方邮件：岗位已招满"),
             (second, "面试反馈：更看重统计背景"),
         ):
-            services.applications.transition(
+            mark_submitted_for_test(
+                services,
                 application.application_id,
-                ApplicationStatus.SUBMITTED,
                 reason=reason,
             )
             services.applications.transition(
@@ -646,9 +647,9 @@ class SystemReasonTests(unittest.TestCase):
         services = build_business_services()
         application = services.applications.create(make_job("p6b-system-only"))
         # 完全复刻页面按钮与审批服务写入的原因。
-        services.applications.transition(
+        mark_submitted_for_test(
+            services,
             application.application_id,
-            ApplicationStatus.SUBMITTED,
             reason="本地模拟投递审批通过（task_id=p6b-task-1）",
         )
         services.applications.transition(
@@ -759,7 +760,7 @@ class SearchPrefillTests(unittest.TestCase):
             )
 
     def test_job_search_page_prefills_once_and_never_auto_searches(self) -> None:
-        runtime = Path(__file__).resolve().parents[1] / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         folder = tempfile.TemporaryDirectory(dir=runtime)
         self.addCleanup(folder.cleanup)
@@ -846,7 +847,7 @@ class FeedbackPageTests(unittest.TestCase):
     """验收 1（页面侧）：终态投递可在页面上补充反馈，且状态不变。"""
 
     def test_application_page_records_feedback_without_advancing_status(self) -> None:
-        runtime = Path(__file__).resolve().parents[1] / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         folder = tempfile.TemporaryDirectory(dir=runtime)
         self.addCleanup(folder.cleanup)
@@ -872,9 +873,9 @@ class FeedbackPageTests(unittest.TestCase):
         )
         self.assertEqual(list(at.exception), [])
         application = services.applications.list_by_user()[0]
-        services.applications.transition(
+        mark_submitted_for_test(
+            services,
             application.application_id,
-            ApplicationStatus.SUBMITTED,
             reason="通过模拟投递审批提交",
         )
         services.applications.transition(
@@ -929,7 +930,7 @@ class ReviewPageTests(unittest.TestCase):
     """验收 2/3（页面侧）：未授权按钮不可用；结果分区展示事实与假设。"""
 
     def test_review_page_requires_consent_and_renders_separated_sections(self) -> None:
-        runtime = Path(__file__).resolve().parents[1] / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         folder = tempfile.TemporaryDirectory(dir=runtime)
         self.addCleanup(folder.cleanup)
@@ -955,9 +956,9 @@ class ReviewPageTests(unittest.TestCase):
         library = at.session_state["manual_job_store"]
         job = next(item for item in library.jobs if item.identity == job_ids[0])
         application = services.applications.create(job)
-        services.applications.transition(
+        mark_submitted_for_test(
+            services,
             application.application_id,
-            ApplicationStatus.SUBMITTED,
             reason="通过模拟投递审批提交",
         )
         services.applications.transition(

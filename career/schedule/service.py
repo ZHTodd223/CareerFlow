@@ -51,7 +51,9 @@ class ScheduleService:
         validate_schedule_items([*self._repository.list_all(), item])
         return self._repository.create(item)
 
-    def update(self, item: ScheduleItem) -> ScheduleItem:
+    def update(
+        self, item: ScheduleItem, *, expected_updated_at: datetime | None = None
+    ) -> ScheduleItem:
         """校验替换后的整体状态再写入；校验或仓储失败不改变旧记录。"""
         stored = self._repository.list_all()
         resulting: list[ScheduleItem] = []
@@ -67,7 +69,7 @@ class ScheduleService:
             validate_schedule_items([item])
         else:
             validate_schedule_items(resulting)
-        return self._repository.update(item)
+        return self._repository.update(item, expected_updated_at=expected_updated_at)
 
     def delete(self, item_id: str) -> bool:
         """删除日程；返回是否删除了已有记录。"""

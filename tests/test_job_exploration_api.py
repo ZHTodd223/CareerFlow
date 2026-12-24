@@ -224,13 +224,17 @@ class JobExplorationServiceTests(unittest.TestCase):
                     recruit_types=[RecruitType.INTERN], description="岗位：Java 实习生",
                     requirements="要求 Java、MySQL",
                 ),
+                expected_revision=prepared.revision,
             ))
             model.assert_not_called()
         self.assertTrue(draft.extracted)
         with self.assertRaises(Exception):
-            service.extract_import(ManualImportExtractRequest(record_id=prepared.record_id, consented=False))
+            service.extract_import(ManualImportExtractRequest(
+                record_id=prepared.record_id, consented=False, expected_revision=draft.revision,
+            ))
         confirmed = service.confirm_import(ManualImportConfirmRequest(
             record_id=prepared.record_id, draft=draft.draft, acknowledged=True,
+            expected_revision=draft.revision,
         ))
         self.assertIsNotNone(confirmed.confirmed_item)
         self.assertEqual(confirmed.confirmed_item.job.source, "manual")

@@ -4,6 +4,7 @@
 禁止登记旧方案并重规划、最终登记一次且日程页/已授权 Agent 读取同一最新仓储、
 未确认/错误关联/旧版本回复不推进。使用现有工作流/测试替身，不调用真实模型/邮箱。
 """
+from tests._test_env import TEST_TMP_ROOT
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -148,7 +149,7 @@ def invoke_tool(tool, *, session_id: str, **arguments):
 
 class MailPlanningIntegrationTests(unittest.TestCase):
     def setUp(self):
-        self.runtime_dir = Path(__file__).resolve().parent.parent / ".runtime"
+        self.runtime_dir = TEST_TMP_ROOT
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
         folder = tempfile.TemporaryDirectory(dir=self.runtime_dir)
         self.addCleanup(folder.cleanup)

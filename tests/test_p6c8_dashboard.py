@@ -41,11 +41,12 @@ from career.schedule.service import ScheduleService
 from career.schedule.workspace_service import ScheduleWorkspaceService
 from career.schemas import ConfirmedResume, EvidenceFact, JobPreferences, ResumeProfile
 from career.workflows.state import ApprovalDecision
+from tests._test_env import TEST_TMP_ROOT, mark_submitted_for_test
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 NOW = datetime(2026, 12, 23, 9, 0, tzinfo=BEIJING)
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME = ROOT / ".runtime"
+RUNTIME = TEST_TMP_ROOT
 
 
 class Clock:
@@ -297,8 +298,8 @@ class DashboardOverviewTests(unittest.TestCase):
         )
         self.assertEqual(review["statistics"]["application_count"], 1)
 
-        # 同一真实状态机推进：草稿 → 已投递 → 面试中。
-        self.h.services.applications.transition(application_id, ApplicationStatus.SUBMITTED)
+        # 同一真实状态机推进：草稿 → 已投递（测试前置经仓储等价审批事务写入）→ 面试中。
+        mark_submitted_for_test(self.h.services, application_id)
         second = self.h.overview()
         self.assertEqual(self.metrics(second)["applications"]["value"], 1)
         self.assertEqual(self.metrics(second)["interviewing"]["value"], 0)

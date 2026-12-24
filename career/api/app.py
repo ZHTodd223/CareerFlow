@@ -223,6 +223,9 @@ def create_app(
             reload_mail = getattr(mail, "reload_from_settings", None)
             if callable(reload_mail):
                 reload_mail()
+            invalidate_mail = getattr(assistant_service, "invalidate_mail_source", None)
+            if callable(invalidate_mail):
+                invalidate_mail()
 
         settings_service = SettingsService(
             on_agent_configuration_changed=_invalidate_agent_configuration,

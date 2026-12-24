@@ -17,6 +17,7 @@ from career.schedule.models import (
     ConflictCheckResult,
     ConflictResult,
     FreeSlot,
+    ScheduleConcurrencyError,
     ScheduleFlexibility,
     ScheduleItem,
     ScheduleKind,
@@ -46,10 +47,6 @@ class CourseManagedScheduleError(ValueError):
 
 class ScheduleKindNotAllowedError(ValueError):
     """此入口不允许直接写入课程类日程。"""
-
-
-class ScheduleConcurrencyError(ValueError):
-    """编辑所基于的日程版本已过期。"""
 
 
 class MailEventCategory(StrEnum):
@@ -260,14 +257,19 @@ class ScheduleWorkspaceService:
             raise CourseManagedScheduleError("课程日程请通过课程表管理入口修改。")
         start = changes.get("start", existing.time_range.start)
         end = changes.get("end", existing.time_range.end)
+        now = self.now()
+        # 成功更新后的版本标识必须可靠变化：时钟未前进时至少前进 1 微秒。
+        new_updated_at = (
+            now if now > existing.updated_at else existing.updated_at + timedelta(microseconds=1)
+        )
         updated = existing.model_copy(
             update={
                 **{key: value for key, value in changes.items() if key not in {"start", "end"}},
                 "time_range": TimeRange(start=start, end=end),
-                "updated_at": self.now(),
+                "updated_at": new_updated_at,
             }
         )
-        saved = self.schedule.update(updated)
+        saved = self.schedule.update(updated, expected_updated_at=expected_updated_at)
         conflicts = self._conflicts_for_item(
             self.schedule.check_conflicts(saved.time_range).conflicts, saved.item_id
         )

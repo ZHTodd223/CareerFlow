@@ -36,6 +36,7 @@ from career.schemas import (
     ResumeProfile,
     Skill,
 )
+from tests._test_env import TEST_TMP_ROOT, mark_submitted_for_test
 
 NOW = datetime(2026, 12, 21, 2, 0, tzinfo=timezone.utc)
 
@@ -124,7 +125,7 @@ class FakeReviewModel:
 
 class P6C7ReviewApiTests(unittest.TestCase):
     def setUp(self) -> None:
-        runtime = Path.cwd() / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(exist_ok=True)
         self.tmp = tempfile.TemporaryDirectory(prefix="p6c7-", dir=runtime)
         self.addCleanup(self.tmp.cleanup)
@@ -198,11 +199,19 @@ class P6C7ReviewApiTests(unittest.TestCase):
         for to_status, reason in transitions or []:
             elapsed += 1
             self.now = created + timedelta(minutes=elapsed)
-            application = self.services.applications.transition(
-                application.application_id,
-                ApplicationStatus(to_status),
-                reason=reason,
-            )
+            if to_status == ApplicationStatus.SUBMITTED.value:
+                application = mark_submitted_for_test(
+                    self.services,
+                    application.application_id,
+                    reason=reason,
+                    occurred_at=self.now,
+                )
+            else:
+                application = self.services.applications.transition(
+                    application.application_id,
+                    ApplicationStatus(to_status),
+                    reason=reason,
+                )
         self.now = NOW
         return self.services.applications.get(application.application_id)
 

@@ -77,6 +77,7 @@ def empty_payload() -> dict[str, Any]:
         "updated_at": None,
         "values": {},
         "mail_identities": {},
+        "mail_generation": "",
     }
 
 
@@ -116,12 +117,16 @@ def _validated_payload(raw: object) -> dict[str, Any]:
     updated_at = raw.get("updated_at")
     if updated_at is not None and not isinstance(updated_at, str):
         raise ValueError("invalid timestamp")
+    mail_generation = raw.get("mail_generation", "")
+    if not isinstance(mail_generation, str):
+        raise ValueError("invalid mail generation")
     return {
         "version": STORE_VERSION,
         "revision": revision,
         "updated_at": updated_at,
         "values": cleaned,
         "mail_identities": dict(identities),
+        "mail_generation": mail_generation,
     }
 
 
@@ -176,8 +181,13 @@ def persisted_settings_values() -> dict[str, Any]:
 
 
 def persisted_mail_values() -> dict[str, Any]:
-    values = load_payload_for_source().get("values", {})
-    return _flatten_section(values, "mail", MAIL_SETTINGS_FIELDS)
+    payload = load_payload_for_source()
+    values = payload.get("values", {})
+    flattened = _flatten_section(values, "mail", MAIL_SETTINGS_FIELDS)
+    generation = payload.get("mail_generation", "")
+    if generation:
+        flattened["mail_source_generation"] = generation
+    return flattened
 
 
 def write_payload(path: Path, payload: dict[str, Any]) -> None:

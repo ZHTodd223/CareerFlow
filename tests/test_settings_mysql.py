@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from tests._test_env import TEST_TMP_ROOT, require_mysql_test_database
 from pathlib import Path
 import os
 import re
@@ -46,8 +47,7 @@ class SettingsMysqlIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         base = Settings()
-        if not base.careerflow_mysql_database.endswith("_test"):
-            raise RuntimeError("真实 MySQL 测试库名必须以 _test 结尾，拒绝操作其他数据库")
+        require_mysql_test_database(base.careerflow_mysql_database)
         cls.host = base.careerflow_mysql_host
         cls.port = base.careerflow_mysql_port
         cls.user = base.careerflow_mysql_user
@@ -82,8 +82,8 @@ class SettingsMysqlIntegrationTests(unittest.TestCase):
             connection.close()
 
     def setUp(self) -> None:
-        (ROOT / ".runtime").mkdir(exist_ok=True)
-        self.tmp = tempfile.TemporaryDirectory(prefix="p6c9-mysql-", dir=ROOT / ".runtime")
+        TEST_TMP_ROOT.mkdir(parents=True, exist_ok=True)
+        self.tmp = tempfile.TemporaryDirectory(prefix="p6c9-mysql-", dir=TEST_TMP_ROOT)
         self.addCleanup(self.tmp.cleanup)
         self.store_path = Path(self.tmp.name) / "settings.json"
         env = __import__("unittest.mock", fromlist=["patch"]).patch.dict(
