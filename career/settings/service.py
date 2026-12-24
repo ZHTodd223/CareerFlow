@@ -13,7 +13,6 @@ import os
 from pathlib import Path
 import threading
 from typing import Any, Callable
-from urllib.parse import urlsplit
 
 from pydantic import SecretStr
 
@@ -43,6 +42,7 @@ from career.settings.schemas import (
     OfferDaoSave,
 )
 from career.settings.store import (
+    SettingsFileError,
     empty_payload,
     load_payload,
     settings_file_lock,
@@ -91,26 +91,12 @@ def _ai_fingerprint(base_url: str, model_name: str) -> str:
 
 
 def _validate_base_url(value: str) -> str:
-    url = (value or "").strip()
-    if not url:
-        raise SettingsValidationError("请填写 API Base URL。")
-    if len(url) > 2048 or any(ord(char) < 0x20 or char == " " for char in url):
-        raise SettingsValidationError("API Base URL 格式不合法。")
+    from career.settings.address import BaseUrlError, normalize_base_url
+
     try:
-        parsed = urlsplit(url)
-        _ = parsed.port
-    except ValueError:
-        raise SettingsValidationError("API Base URL 格式不合法。") from None
-    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
-        raise SettingsValidationError("API Base URL 只支持 http 或 https 地址。")
-    if parsed.username is not None or parsed.password is not None:
-        raise SettingsValidationError("API Base URL 不能包含用户名或密码。")
-    if parsed.query or parsed.fragment:
-        raise SettingsValidationError("API Base URL 不能包含查询参数或片段。")
-    host = parsed.hostname.lower()
-    if host == "metadata.google.internal" or host.startswith("169.254."):
-        raise SettingsValidationError("该地址属于本地元数据服务，禁止作为模型服务地址。")
-    return url.rstrip("/")
+        return normalize_base_url(value)
+    except BaseUrlError as exc:
+        raise SettingsValidationError(str(exc)) from None
 
 
 def _validate_embedding_complete(values: dict[str, Any]) -> None:
@@ -148,6 +134,13 @@ class SettingsService:
 
             mail_settings_factory = MailSettings
         self._store_path = Path(path) if path is not None else settings_file_path()
+        if self._store_path.is_file():
+            try:
+                from career.settings.permissions import secure_local_file
+
+                secure_local_file(self._store_path)
+            except OSError as exc:
+                log.warning("settings file permission hardening failed: %s", type(exc).__name__)
         self._settings = runtime_settings
         self._mail_factory = mail_settings_factory
         self._on_agent_changed = on_agent_configuration_changed
@@ -163,7 +156,7 @@ class SettingsService:
     def _load_strict(self) -> dict[str, Any]:
         try:
             return load_payload(self._store_path)
-        except (ValueError, OSError):
+        except (SettingsFileError, ValueError, OSError):
             raise SettingsStoreError("本地设置文件无法读取或已损坏；原文件保留。请修复或移走该文件后再保存。") from None
 
     def _runtime_values(self) -> dict[str, dict[str, Any]]:
@@ -461,8 +454,19 @@ class SettingsService:
                 "runtime": {"long_term_memory_enabled": bool(runtime["memory"].get("long_term_memory_enabled", True))},
                 "pending_restart": "memory" in pending_groups,
             }
-            sections["database"]["required_tables"] = list(probes.required_mysql_tables())
-            sections["database"]["note"] = "切换或修改数据库配置不会自动迁移旧业务记录；保存后需重启后端生效。"
+            try:
+                required_tables = list(probes.required_mysql_tables())
+                schema_contract_error = ""
+            except probes.SchemaContractError:
+                required_tables = []
+                schema_contract_error = "无法读取数据库结构约定文件，必要表结构检查不可用；请修复 DDL 文件后重试。"
+            sections["database"]["required_tables"] = required_tables
+            sections["database"]["schema_contract_error"] = schema_contract_error
+            sections["database"]["write_permission_verified"] = False
+            sections["database"]["note"] = (
+                "切换或修改数据库配置不会自动迁移旧业务记录；保存后需重启后端生效。"
+                "保存前只读检查连接、字段、主键/索引/外键约定；业务写入权限未验证。"
+            )
             return {
                 "revision": int(payload.get("revision", 0)),
                 "saved_at": payload.get("updated_at"),

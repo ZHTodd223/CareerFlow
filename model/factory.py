@@ -1,8 +1,10 @@
 """按需创建模型，导入模块时不连接外部服务。"""
 import os
 
+import httpx
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 
+from career.settings.address import normalize_base_url
 from config import settings
 
 
@@ -29,6 +31,12 @@ def _normalize_no_proxy():
         os.environ[name] = ",".join(hosts)
 
 
+def build_http_client(timeout: float) -> httpx.Client:
+    """候选检测与正式模型调用共用的 HTTP 策略：不跟随重定向，代理环境一致。"""
+    _normalize_no_proxy()
+    return httpx.Client(timeout=httpx.Timeout(timeout), follow_redirects=False)
+
+
 def build_chat_model(
     *,
     api_key: str,
@@ -43,6 +51,7 @@ def build_chat_model(
 
     设置中心测试候选连接时复用这里，而不是另写一套 OpenAI 兼容协议。
     """
+    base_url = normalize_base_url(base_url)
     kwargs = {
         "model": model_name,
         "api_key": api_key,
@@ -70,15 +79,21 @@ def get_chat_model(*, timeout: float = 30, max_retries: int = 1):
     if not settings.chat_base_url:
         raise ValueError("请在 .env 中补全三项 CHAT 配置")
 
-    _normalize_no_proxy()
-    return build_chat_model(
-        api_key=api_key,
-        base_url=settings.chat_base_url,
-        model_name=settings.chat_model_name,
-        temperature=settings.chat_temperature,
-        timeout=timeout,
-        max_retries=max_retries,
-    )
+    base_url = normalize_base_url(settings.chat_base_url)
+    client = build_http_client(timeout)
+    try:
+        return build_chat_model(
+            api_key=api_key,
+            base_url=base_url,
+            model_name=settings.chat_model_name,
+            temperature=settings.chat_temperature,
+            timeout=timeout,
+            max_retries=max_retries,
+            http_client=client,
+        )
+    except Exception:
+        client.close()
+        raise
 
 
 def build_embedding_model(
@@ -92,6 +107,7 @@ def build_embedding_model(
     http_client=None,
 ):
     """用明确的候选字段构造 OpenAIEmbeddings；不读取 .env，也不发起请求。"""
+    base_url = normalize_base_url(base_url)
     kwargs = {
         "model": model_name,
         "api_key": api_key,
@@ -118,11 +134,17 @@ def get_embedding_model():
     if not settings.vectors_enabled:
         raise ValueError("建库需要配置 EMBEDDING")
 
-    _normalize_no_proxy()
+    base_url = normalize_base_url(settings.embedding_base_url)
     api_key = settings.embedding_api_key.get_secret_value()
-    return build_embedding_model(
-        api_key=api_key,
-        base_url=settings.embedding_base_url,
-        model_name=settings.embedding_model_name,
-        check_embedding_ctx_length=settings.embedding_check_ctx_length,
-    )
+    client = build_http_client(30)
+    try:
+        return build_embedding_model(
+            api_key=api_key,
+            base_url=base_url,
+            model_name=settings.embedding_model_name,
+            check_embedding_ctx_length=settings.embedding_check_ctx_length,
+            http_client=client,
+        )
+    except Exception:
+        client.close()
+        raise

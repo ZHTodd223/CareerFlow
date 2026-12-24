@@ -243,6 +243,7 @@ export function createMockSettingsTransport(): SettingsTransport {
         configured: Boolean(saved.database.host && saved.database.database && saved.database.user),
         saved: publicDatabase(saved.database), runtime: publicDatabase(runtime.database),
         pending_restart: pending.includes('database'), required_tables: requiredTables,
+        schema_contract_error: '', write_permission_verified: false,
         note: '切换或修改数据库配置不会自动迁移旧业务记录；保存后需重启后端生效。',
       },
     }

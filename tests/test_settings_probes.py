@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import imaplib
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -70,59 +71,127 @@ class ImapProbeTests(unittest.TestCase):
 
 class MysqlProbeTests(unittest.TestCase):
     class FakeCursor:
-        def __init__(self, tables):
-            self.tables = tables
+        def __init__(self, data):
+            self.data = data
             self.statements = []
-            self.last = ""
+            self.result = []
         def __enter__(self): return self
         def __exit__(self, *args): return False
         def execute(self, sql):
             self.statements.append(sql)
-            self.last = sql
+            upper = sql.upper()
+            if 'INFORMATION_SCHEMA.TABLES' in upper:
+                self.result = self.data['tables']
+            elif 'INFORMATION_SCHEMA.COLUMNS' in upper:
+                self.result = self.data['columns']
+            elif 'INFORMATION_SCHEMA.STATISTICS' in upper:
+                self.result = self.data['indexes']
+            elif 'KEY_COLUMN_USAGE' in upper:
+                self.result = self.data['fks']
+            else:
+                self.result = []
         def fetchone(self): return (1,)
-        def fetchall(self):
-            if self.last.strip().upper() == "SHOW TABLES":
-                return [(name,) for name in self.tables]
-            return []
+        def fetchall(self): return list(self.result)
+
     class FakeConnection:
-        def __init__(self, tables): self.cursor_obj = MysqlProbeTests.FakeCursor(tables); self.closed = False
+        def __init__(self, data): self.cursor_obj = MysqlProbeTests.FakeCursor(data); self.closed = False
         def cursor(self): return self.cursor_obj
         def close(self): self.closed = True
 
-    def test_schema_check_only_reads_and_reports_missing_tables(self):
-        required = list(probes.required_mysql_tables())
-        self.assertIn("applications", required)
-        self.assertIn("application_feedback", required)
-        self.assertIn("schedules", required)
-        self.assertIn("course_tables", required)
-        connection = self.FakeConnection(required[:-1])
-        with patch("pymysql.connect", return_value=connection):
-            result = probes.probe_mysql("127.0.0.1", 3306, "root", "synthetic-secret", "db", check_schema=True)
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["details"]["missing_tables"], [required[-1]])
-        statements = [sql.strip().upper() for sql in connection.cursor_obj.statements]
-        self.assertEqual(statements, ["SELECT 1", "SHOW TABLES"])
-        self.assertTrue(connection.closed)
-        self.assertNotIn("synthetic-secret", str(result))
+    @staticmethod
+    def inspection_data(*, skip_table=None):
+        from career.settings.schema_contract import load_schema_contract
+        contract = load_schema_contract()
+        tables = [(name,) for name in sorted(contract) if name != skip_table]
+        columns = []
+        indexes = []
+        foreign_keys = []
+        for table_name, table in contract.items():
+            if table_name == skip_table:
+                continue
+            for column in table.columns.values():
+                columns.append((table_name, column.name, column.column_type, 'YES' if column.nullable else 'NO'))
+            for seq, column in enumerate(table.primary_key, start=1):
+                indexes.append((table_name, 'PRIMARY', 0, seq, column))
+            for index_name, (unique, index_columns) in table.indexes.items():
+                for seq, column in enumerate(index_columns, start=1):
+                    indexes.append((table_name, index_name, 0 if unique else 1, seq, column))
+            for fk_name, (fk_columns, ref_table, ref_columns) in table.foreign_keys.items():
+                for seq, (column, ref_column) in enumerate(zip(fk_columns, ref_columns), start=1):
+                    foreign_keys.append((table_name, fk_name, column, seq, ref_table, ref_column))
+        return {'tables': tables, 'columns': columns, 'indexes': indexes, 'fks': foreign_keys}
 
-    def test_schema_check_succeeds_when_all_tables_exist(self):
+    def test_schema_check_reads_metadata_and_reports_missing_tables(self):
         required = list(probes.required_mysql_tables())
-        connection = self.FakeConnection(required)
-        with patch("pymysql.connect", return_value=connection):
-            result = probes.probe_mysql("127.0.0.1", 3306, "root", "pw", "db", check_schema=True)
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["details"]["missing_tables"], [])
+        self.assertIn('applications', required)
+        self.assertIn('application_feedback', required)
+        self.assertIn('schedules', required)
+        self.assertIn('course_tables', required)
+        missing = required[-1]
+        connection = self.FakeConnection(self.inspection_data(skip_table=missing))
+        with patch('pymysql.connect', return_value=connection):
+            result = probes.probe_mysql('127.0.0.1', 3306, 'root', 'synthetic-secret', 'db', check_schema=True)
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['details']['missing_tables'], [missing])
+        self.assertFalse(result['details']['write_permission_verified'])
+        statements = [sql.strip().upper() for sql in connection.cursor_obj.statements]
+        self.assertTrue(any('INFORMATION_SCHEMA.COLUMNS' in sql for sql in statements))
+        self.assertTrue(any('INFORMATION_SCHEMA.STATISTICS' in sql for sql in statements))
+        self.assertTrue(any('KEY_COLUMN_USAGE' in sql for sql in statements))
+        self.assertFalse(any(sql == 'SHOW TABLES' for sql in statements))
+        self.assertFalse(any(sql.startswith(('INSERT', 'UPDATE', 'DELETE', 'ALTER', 'DROP', 'CREATE')) for sql in statements))
+        self.assertTrue(connection.closed)
+        self.assertNotIn('synthetic-secret', str(result))
+
+    def test_schema_check_succeeds_and_marks_write_permission_unverified(self):
+        connection = self.FakeConnection(self.inspection_data())
+        with patch('pymysql.connect', return_value=connection):
+            result = probes.probe_mysql('127.0.0.1', 3306, 'root', 'pw', 'db', check_schema=True)
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(result['details']['missing_tables'], [])
+        self.assertTrue(result['details']['schema_contract_verified'])
+        self.assertFalse(result['details']['write_permission_verified'])
+        self.assertIn('业务写入权限未验证', result['message'])
+        self.assertGreater(result['details']['required_column_count'], 100)
+
+    def test_schema_check_rejects_wrong_column_type_index_and_foreign_key(self):
+        data = self.inspection_data()
+        data['columns'] = [
+            (table, column, 'bigint' if (table, column) == ('applications', 'application_id') else column_type, nullable)
+            for table, column, column_type, nullable in data['columns']
+        ]
+        data['indexes'] = [row for row in data['indexes'] if not (row[0] == 'applications' and row[1] == 'uk_application_job')]
+        data['fks'] = [row for row in data['fks'] if not (row[0] == 'application_status_events' and row[1] == 'fk_event_application')]
+        connection = self.FakeConnection(data)
+        with patch('pymysql.connect', return_value=connection):
+            result = probes.probe_mysql('127.0.0.1', 3306, 'root', 'pw', 'db', check_schema=True)
+        self.assertFalse(result['ok'])
+        self.assertTrue(result['details']['column_type_mismatches'])
+        self.assertIn('applications.uk_application_job', result['details']['index_mismatches'])
+        self.assertIn('application_status_events.fk_event_application', result['details']['foreign_key_mismatches'])
+        self.assertIn('表结构校验未通过', result['message'])
+
+    def test_missing_ddl_file_is_never_silently_treated_as_empty_contract(self):
+        from career.settings import schema_contract
+        with patch.object(schema_contract, 'SCHEMA_FILES', (Path('missing-schema-file.sql'),)):
+            with self.assertRaises(schema_contract.SchemaContractError):
+                schema_contract.load_schema_contract()
+            with patch('pymysql.connect') as connect:
+                result = probes.probe_mysql('127.0.0.1', 3306, 'root', 'pw', 'db', check_schema=True)
+        self.assertFalse(result['ok'])
+        self.assertIn('结构约定文件', result['message'])
+        self.assertFalse(result['details']['schema_contract_available'])
+        self.assertFalse(connect.called)
 
     def test_mysql_errors_are_sanitized(self):
-        error = pymysql.err.OperationalError(1045, "Access denied for user root using password synthetic-secret")
-        with patch("pymysql.connect", side_effect=error):
-            result = probes.probe_mysql("127.0.0.1", 3306, "root", "synthetic-secret", "db")
-        self.assertFalse(result["ok"])
-        self.assertIn("认证失败", result["message"])
-        self.assertNotIn("synthetic-secret", str(result))
-        self.assertNotIn("Access denied", str(result))
-
-
+        error = pymysql.err.OperationalError(1045, 'Access denied for user root using password synthetic-secret')
+        with patch('pymysql.connect', side_effect=error):
+            result = probes.probe_mysql('127.0.0.1', 3306, 'root', 'synthetic-secret', 'db')
+        self.assertFalse(result['ok'])
+        self.assertIn('认证失败', result['message'])
+        self.assertNotIn('synthetic-secret', str(result))
+        self.assertNotIn('Access denied', str(result))
+        self.assertFalse(result['details']['write_permission_verified'])
 class ChatAndModelProbeTests(unittest.TestCase):
     def test_chat_error_mapping_never_includes_exception_text(self):
         class Unauthorized(Exception):

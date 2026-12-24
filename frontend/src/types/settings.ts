@@ -143,6 +143,8 @@ export interface DatabaseSection {
   runtime: DatabaseSettingsPublic
   pending_restart: boolean
   required_tables: string[]
+  schema_contract_error: string
+  write_permission_verified: boolean
   note: string
 }
 

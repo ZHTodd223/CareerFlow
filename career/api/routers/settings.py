@@ -1,6 +1,7 @@
 """系统设置 API：受保护的本地配置中心。
 
 访问保护：只接受来自本机回环地址的请求；Host/Origin 必须是回环主机；
+拒绝带 Forwarded / X-Forwarded-* / Via / X-Real-IP 的反向代理流量；
 所有设置请求必须携带自定义请求头 X-CareerFlow-Settings: 1（跨站页面无法静默发送）。
 """
 from __future__ import annotations
@@ -77,6 +78,11 @@ def require_settings_access(
         if not origin_ok:
             _deny()
     if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
+        _deny()
+    header_names = {name.lower() for name in request.headers.keys()}
+    forwarded_markers = {"forwarded", "via", "x-real-ip"}
+    if any(name.startswith("x-forwarded-") for name in header_names) or forwarded_markers.intersection(header_names):
+        # 反向代理转发头意味着请求可能来自本机之外；本地设置接口拒绝此类代理流量。
         _deny()
     if (x_settings or "").strip() != "1":
         raise HTTPException(

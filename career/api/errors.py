@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
@@ -235,6 +237,22 @@ def _make_handler(status_code: int, code: str):
     return handler
 
 
+async def _request_validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """设置接口的参数错误不回显输入值（可能是密码/API Key），只返回安全错误码。"""
+    if request.url.path == "/api/settings" or request.url.path.startswith("/api/settings/"):
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": {
+                    "code": "settings_invalid",
+                    "message": "设置请求字段不合法，请检查输入后重试。",
+                }
+            },
+        )
+    return await request_validation_exception_handler(request, exc)
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     for error_type, (status_code, code) in ERROR_MAPPINGS.items():
         app.add_exception_handler(error_type, _make_handler(status_code, code))
+    app.add_exception_handler(RequestValidationError, _request_validation_handler)

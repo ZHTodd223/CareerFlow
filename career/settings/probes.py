@@ -5,11 +5,16 @@
 """
 from __future__ import annotations
 
-import re
-from pathlib import Path
 from typing import Any
 
 import httpx
+
+from career.settings.schema_contract import (
+    SchemaContractError,
+    load_schema_contract,
+    required_mysql_tables,
+    validate_mysql_schema,
+)
 
 CHAT_TIMEOUT_SECONDS = 15.0
 EMBEDDING_TIMEOUT_SECONDS = 15.0
@@ -18,28 +23,6 @@ IMAP_TIMEOUT_SECONDS = 15.0
 OFFERDAO_TIMEOUT_SECONDS = 10.0
 MYSQL_TIMEOUT_SECONDS = 5
 EMBEDDING_TEST_TEXT = "OfferPilot embedding connectivity check."
-
-_SCHEMA_FILES = (
-    "schema.sql",
-    "approval_schema.sql",
-    "planning_schema.sql",
-    "feedback_schema.sql",
-    "course_schema.sql",
-)
-
-
-def required_mysql_tables() -> tuple[str, ...]:
-    """从项目真实 DDL 文件读取所需表名，不在代码里另维护一份。"""
-    names: set[str] = set()
-    db_dir = Path(__file__).resolve().parents[1] / "db"
-    for filename in _SCHEMA_FILES:
-        try:
-            text = (db_dir / filename).read_text(encoding="utf-8")
-        except OSError:
-            continue
-        for match in re.findall(r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+`?([A-Za-z0-9_]+)`?", text, re.IGNORECASE):
-            names.add(match)
-    return tuple(sorted(names))
 
 
 def _status_of(exc: BaseException) -> int | None:
@@ -94,13 +77,9 @@ def probe_chat(base_url: str, api_key: str, model_name: str, temperature: float)
     """发送一次最小文本补全请求；不保存、不记录响应正文。"""
     from langchain_core.messages import HumanMessage
 
-    from model.factory import build_chat_model
+    from model.factory import build_chat_model, build_http_client
 
-    client = httpx.Client(
-        timeout=httpx.Timeout(CHAT_TIMEOUT_SECONDS),
-        follow_redirects=False,
-        trust_env=False,
-    )
+    client = build_http_client(CHAT_TIMEOUT_SECONDS)
     try:
         model = build_chat_model(
             api_key=api_key,
@@ -138,13 +117,9 @@ def probe_chat(base_url: str, api_key: str, model_name: str, temperature: float)
 
 def probe_embedding(base_url: str, api_key: str, model_name: str) -> dict[str, Any]:
     """用固定无敏感信息文本调用一次 Embedding；不使用真实简历、邮件或记忆。"""
-    from model.factory import build_embedding_model
+    from model.factory import build_embedding_model, build_http_client
 
-    client = httpx.Client(
-        timeout=httpx.Timeout(EMBEDDING_TIMEOUT_SECONDS),
-        follow_redirects=False,
-        trust_env=False,
-    )
+    client = build_http_client(EMBEDDING_TIMEOUT_SECONDS)
     try:
         embedding = build_embedding_model(
             api_key=api_key,
@@ -204,13 +179,11 @@ def _model_ids(payload: object) -> list[str]:
 
 def probe_models(base_url: str, api_key: str) -> dict[str, Any]:
     """仅服务商明确提供 /models 时使用；不支持时提示手动填写模型名称。"""
+    from model.factory import build_http_client
+
     url = base_url.rstrip("/") + "/models"
     try:
-        with httpx.Client(
-            timeout=httpx.Timeout(MODELS_TIMEOUT_SECONDS),
-            follow_redirects=False,
-            trust_env=False,
-        ) as client:
+        with build_http_client(MODELS_TIMEOUT_SECONDS) as client:
             response = client.get(
                 url,
                 headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
@@ -314,6 +287,30 @@ def _mysql_error_message(exc: BaseException) -> str:
     return f"MySQL 连接检测失败（{type(exc).__name__}）。"
 
 
+def _row_value(row: Any, index: int, key: str) -> Any:
+    if isinstance(row, dict):
+        return row.get(key)
+    return row[index]
+
+
+def _schema_base_details(required_count: int, required_column_count: int) -> dict[str, Any]:
+    return {
+        "missing_tables": [],
+        "missing_columns": [],
+        "column_type_mismatches": [],
+        "nullability_mismatches": [],
+        "index_mismatches": [],
+        "foreign_key_mismatches": [],
+        "required_count": required_count,
+        "required_column_count": required_column_count,
+        "existing_count": 0,
+        "connected": False,
+        "schema_contract_verified": False,
+        "write_permission_verified": False,
+        "write_permission": "unverified",
+    }
+
+
 def probe_mysql(
     host: str,
     port: int,
@@ -323,11 +320,31 @@ def probe_mysql(
     *,
     check_schema: bool = False,
 ) -> dict[str, Any]:
-    """只读连接检测（SELECT 1）与必要表结构检查（SHOW TABLES）；不执行 DDL。"""
+    """只读连接检测（SELECT 1）与 DDL 约定的表/字段/索引/外键校验；不执行 DDL。
+
+    只读元数据验证不能证明业务写入权限，结果中明确标记 write_permission_verified=False。
+    """
     import pymysql
 
-    required = list(required_mysql_tables())
+    contract = None
+    required_count = 0
+    required_column_count = 0
+    if check_schema:
+        try:
+            contract = load_schema_contract()
+            required_count = len(contract)
+            required_column_count = sum(len(table.columns) for table in contract.values())
+        except SchemaContractError:
+            details = _schema_base_details(0, 0)
+            details.update({"schema_contract_available": False, "check_schema": True})
+            return {
+                "ok": False,
+                "message": "无法读取数据库结构约定文件，不能验证必要表结构；未保存也未判定目标可用。",
+                "details": details,
+            }
     connection = None
+    failed_details = _schema_base_details(required_count, required_column_count)
+    failed_details["check_schema"] = check_schema
     try:
         connection = pymysql.connect(
             host=host,
@@ -344,58 +361,93 @@ def probe_mysql(
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1")
             cursor.fetchone()
-            if check_schema:
-                cursor.execute("SHOW TABLES")
-                rows = cursor.fetchall()
-                existing = {str(row[0]) for row in rows} if rows else set()
-                missing = [name for name in required if name not in existing]
-                if missing:
-                    return {
-                        "ok": False,
-                        "message": "连接成功，但目标数据库缺少必要表结构：",
-                        "details": {
-                            "missing_tables": missing,
-                            "required_count": len(required),
-                            "existing_count": len(existing),
-                            "connected": True,
-                        },
-                    }
+            if not check_schema:
+                details = dict(failed_details)
+                details.update({"connected": True, "check_schema": False})
                 return {
                     "ok": True,
-                    "message": f"数据库连接成功，{len(required)} 张必要表全部存在。",
-                    "details": {
-                        "missing_tables": [],
-                        "required_count": len(required),
-                        "existing_count": len(existing),
-                        "connected": True,
-                    },
+                    "message": "数据库连接成功；业务写入权限未验证。",
+                    "details": details,
                 }
-        return {
-            "ok": True,
-            "message": "数据库连接成功。",
-            "details": {"missing_tables": [], "required_count": len(required), "connected": True},
-        }
+            cursor.execute(
+                "SELECT TABLE_NAME FROM information_schema.TABLES "
+                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'"
+            )
+            existing = {
+                str(_row_value(row, 0, "TABLE_NAME")).lower()
+                for row in (cursor.fetchall() or [])
+                if _row_value(row, 0, "TABLE_NAME")
+            }
+            cursor.execute(
+                "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE "
+                "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()"
+            )
+            column_rows = list(cursor.fetchall() or [])
+            cursor.execute(
+                "SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME "
+                "FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() "
+                "ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX"
+            )
+            index_rows = list(cursor.fetchall() or [])
+            cursor.execute(
+                "SELECT TABLE_NAME, CONSTRAINT_NAME, COLUMN_NAME, ORDINAL_POSITION, "
+                "REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME "
+                "FROM information_schema.KEY_COLUMN_USAGE "
+                "WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL "
+                "ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION"
+            )
+            foreign_key_rows = list(cursor.fetchall() or [])
+            issues = validate_mysql_schema(
+                contract, existing, column_rows, index_rows, foreign_key_rows,
+            )
+            details = _schema_base_details(required_count, required_column_count)
+            details.update({
+                "missing_tables": issues["missing_tables"],
+                "missing_columns": issues["missing_columns"],
+                "column_type_mismatches": issues["column_type_mismatches"],
+                "nullability_mismatches": issues["nullability_mismatches"],
+                "index_mismatches": issues["index_mismatches"],
+                "foreign_key_mismatches": issues["foreign_key_mismatches"],
+                "existing_count": len(existing),
+                "connected": True,
+                "check_schema": True,
+                "schema_contract_available": True,
+                "schema_contract_verified": not any(issues.values()),
+                "write_permission_verified": False,
+                "write_permission": "unverified",
+            })
+            if any(issues.values()):
+                parts: list[str] = []
+                labels = (
+                    ("missing_tables", "缺少表"),
+                    ("missing_columns", "缺少字段"),
+                    ("column_type_mismatches", "字段类型不一致"),
+                    ("nullability_mismatches", "字段可空性不一致"),
+                    ("index_mismatches", "主键/索引不一致"),
+                    ("foreign_key_mismatches", "外键不一致"),
+                )
+                for key, label in labels:
+                    if issues[key]:
+                        parts.append(f"{label} {len(issues[key])} 项")
+                message = "数据库连接成功，但表结构校验未通过：" + "、".join(parts) + "；业务写入权限未验证。"
+                if issues["missing_tables"]:
+                    message += " 缺少表：" + "、".join(issues["missing_tables"][:5]) + "。"
+                return {"ok": False, "message": message, "details": details}
+            return {
+                "ok": True,
+                "message": (
+                    f"数据库连接成功；只读结构校验通过（{required_count} 张表、{required_column_count} 个字段、"
+                    "主键/索引/外键一致）；业务写入权限未验证。"
+                ),
+                "details": details,
+            }
     except pymysql.MySQLError as exc:
-        return {
-            "ok": False,
-            "message": _mysql_error_message(exc),
-            "details": {
-                "missing_tables": [],
-                "required_count": len(required),
-                "connected": False,
-                "check_schema": check_schema,
-            },
-        }
+        return {"ok": False, "message": _mysql_error_message(exc), "details": failed_details}
     except Exception as exc:
         return {
             "ok": False,
             "message": f"MySQL 连接检测失败（{type(exc).__name__}）。",
-            "details": {
-                "missing_tables": [],
-                "required_count": len(required),
-                "connected": False,
-                "check_schema": check_schema,
-            },
+            "details": failed_details,
         }
     finally:
         if connection is not None:
@@ -403,7 +455,6 @@ def probe_mysql(
                 connection.close()
             except Exception:
                 pass
-
 
 __all__ = [
     "EMBEDDING_TEST_TEXT",

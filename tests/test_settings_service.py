@@ -42,7 +42,13 @@ from career.settings.schemas import (
     OfferDaoSave,
 )
 from career.settings.service import SettingsService
-from career.settings.store import load_payload, write_payload, empty_payload
+from career.settings.store import (
+    SettingsFileError,
+    empty_payload,
+    load_payload,
+    load_payload_for_source,
+    write_payload,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 UTC = __import__("datetime").timezone.utc
@@ -404,6 +410,22 @@ class RuntimeEffectTests(SettingsServiceTestBase):
         self.assertIn("停用", save.invoke({"content": "x"}))
         self.assertIn("停用", recall.invoke({"query": "x"}))
 
+    def test_hot_apply_callback_failure_is_pending_restart_not_reported_applied(self):
+        settings = self.make_settings(long_term_memory_enabled=True)
+        def fail_callback() -> None:
+            raise RuntimeError("synthetic apply failure")
+        service = self.make_service(settings, on_agent_configuration_changed=fail_callback)
+        result = service.save_memory(MemorySave(long_term_memory_enabled=False, expected_revision=0))
+        self.assertTrue(result["result"]["restart_required"])
+        self.assertFalse(result["result"]["applied"])
+        self.assertIn("memory", result["overview"]["pending_restart"])
+        self.assertIn("刷新失败", result["result"]["message"])
+        self.assertFalse(settings.long_term_memory_enabled)
+        restarted = Settings(_env_file=None)
+        restarted_overview = self.make_service(restarted).overview()
+        self.assertEqual(restarted_overview["pending_restart"], [])
+        self.assertFalse(restarted_overview["memory"]["runtime"]["long_term_memory_enabled"])
+
     def test_memory_save_mutates_runtime_and_calls_agent_invalidation(self):
         settings = self.make_settings(long_term_memory_enabled=True)
         calls = []
@@ -705,6 +727,115 @@ class ProbeValidationTests(SettingsServiceTestBase):
         self.assertTrue(result["ok"])
         self.assertEqual(probe.call_args.args[0], "offerdao-secret")
         self.assertEqual(service.overview()["revision"], 0)
+
+
+class SettingsFileIntegrityTests(SettingsServiceTestBase):
+    def test_corrupt_or_empty_file_is_reported_and_never_overwritten(self):
+        for content in ("{not json", ""):
+            self.store_path.unlink(missing_ok=True)
+            prior_settings = self.make_settings()
+            self.store_path.write_text(content, encoding="utf-8")
+            with self.assertRaises(SettingsFileError):
+                load_payload_for_source()
+            with self.assertRaises(SettingsFileError):
+                Settings(_env_file=None)
+            service = self.make_service(prior_settings)
+            overview = service.overview()
+            self.assertFalse(overview["store_ok"])
+            self.assertIn("损坏", overview["store_message"])
+            with self.assertRaises(SettingsStoreError):
+                service.save_memory(MemorySave(long_term_memory_enabled=False, expected_revision=0))
+            self.assertEqual(self.store_path.read_text(encoding="utf-8"), content)
+
+    def test_unreadable_file_is_not_treated_as_missing(self):
+        self.store_path.write_text("{}", encoding="utf-8")
+        with patch.object(Path, "read_text", side_effect=PermissionError("synthetic denied")):
+            with self.assertRaises(SettingsFileError):
+                load_payload_for_source()
+
+    def test_permission_hardening_failure_keeps_old_file_and_cleans_temp(self):
+        write_payload(self.store_path, empty_payload())
+        before = self.store_path.read_bytes()
+        changed = empty_payload()
+        changed["revision"] = 99
+        with patch("career.settings.store.secure_local_file", side_effect=OSError("synthetic denied")):
+            with self.assertRaises(OSError):
+                write_payload(self.store_path, changed)
+        self.assertEqual(self.store_path.read_bytes(), before)
+        self.assertEqual([path.name for path in self.root.iterdir() if path.name.endswith(".tmp")], [])
+
+    def test_written_settings_and_lock_files_are_owner_only(self):
+        from career.settings.store import settings_file_lock
+        with settings_file_lock(self.store_path):
+            write_payload(self.store_path, empty_payload())
+        lock_path = self.store_path.with_name("." + self.store_path.name + ".lock")
+        if os.name == "nt":
+            import subprocess
+            for path in (self.store_path, lock_path):
+                output = subprocess.run(["icacls", str(path)], capture_output=True, text=True, check=True).stdout
+                self.assertNotIn("BUILTIN\\Users", output)
+                self.assertNotIn("Everyone", output)
+                self.assertNotIn("Authenticated Users", output)
+                self.assertIn("(F)", output)
+        else:
+            import stat
+            self.assertEqual(stat.S_IMODE(self.store_path.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(lock_path.stat().st_mode), 0o600)
+
+    def test_gitignore_covers_runtime_settings_and_derivatives(self):
+        ignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn(".runtime/", ignore)
+
+
+class SchemaContractOverviewTests(SettingsServiceTestBase):
+    def test_schema_contract_error_is_exposed_in_overview_and_probe(self):
+        from career.settings import schema_contract
+        with patch.object(schema_contract, "SCHEMA_FILES", (self.root / "missing-schema.sql",)):
+            service = self.make_service()
+            overview = service.overview()
+            self.assertEqual(overview["database"]["required_tables"], [])
+            self.assertIn("结构约定文件", overview["database"]["schema_contract_error"])
+            result = service.check_database_schema(DatabaseCandidate(
+                host="127.0.0.1", port=3306, database="synthetic_db", user="root", password="synthetic-db-secret",
+            ))
+        self.assertFalse(result["ok"])
+        self.assertIn("结构约定文件", result["message"])
+        self.assertFalse(result["details"]["schema_contract_available"])
+
+
+class AddressPolicyTests(SettingsServiceTestBase):
+    def test_local_compatible_base_urls_allowed_and_unsafe_blocked(self):
+        from career.settings.address import BaseUrlError, normalize_base_url
+        for url in ("http://127.0.0.1:11434/v1/", "http://localhost:8000/v1", "http://192.168.1.10:1234/v1"):
+            self.assertEqual(normalize_base_url(url), url.rstrip("/"))
+        for url in (
+            "ftp://example.invalid/v1",
+            "https://user:pass@example.invalid/v1",
+            "http://169.254.169.254/latest",
+            "http://metadata.google.internal/v1",
+            "http://[fe80::1]/v1",
+            "http://[::ffff:169.254.169.254]/v1",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaises(BaseUrlError):
+                    normalize_base_url(url)
+
+    def test_formal_model_builders_share_safe_url_policy_and_http_redirect_setting(self):
+        from model.factory import build_chat_model, build_embedding_model, build_http_client
+        for builder in (build_chat_model, build_embedding_model):
+            with self.assertRaises(ValueError):
+                builder(api_key="synthetic-key", base_url="http://169.254.169.254/v1", model_name="m")
+        client = build_http_client(1.0)
+        try:
+            self.assertFalse(client.follow_redirects)
+            local_model = build_chat_model(
+                api_key="synthetic-key", base_url="http://127.0.0.1:11434/v1",
+                model_name="local-model", http_client=client,
+            )
+            self.assertEqual(local_model.openai_api_base, "http://127.0.0.1:11434/v1")
+        finally:
+            client.close()
+
 
 
 if __name__ == "__main__":

@@ -108,6 +108,9 @@ class SettingsMysqlIntegrationTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["details"]["missing_tables"], [])
         self.assertEqual(result["details"]["required_count"], len(probes.required_mysql_tables()))
+        self.assertFalse(result["details"]["write_permission_verified"])
+        self.assertIn("业务写入权限未验证", result["message"])
+        self.assertTrue(result["details"]["schema_contract_verified"])
         self.assertEqual(self._table_names(), before)
         connection_result = probes.probe_mysql(
             self.host, self.port, self.user, self.password, self.database, check_schema=False,
@@ -120,7 +123,8 @@ class SettingsMysqlIntegrationTests(unittest.TestCase):
             self.host, self.port, self.user, self.password, self.missing_database, check_schema=True,
         )
         self.assertFalse(missing["ok"])
-        self.assertIn("缺少必要表结构", missing["message"])
+        self.assertIn("表结构校验未通过", missing["message"])
+        self.assertIn("缺少表", missing["message"])
         self.assertEqual(set(missing["details"]["missing_tables"]), set(probes.required_mysql_tables()))
         before = self.service.overview()
         with self.assertRaises(SettingsConnectionRejected):

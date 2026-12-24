@@ -244,6 +244,44 @@ class SettingsApiTests(unittest.TestCase):
         self.assertEqual(response.json()["detail"]["code"], "settings_candidate_invalid")
         self.assertEqual(self.service.overview()["revision"], 0)
 
+    def test_reverse_proxy_forwarded_headers_are_rejected(self):
+        for header in (
+            "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port",
+            "Forwarded", "Via", "X-Real-IP",
+        ):
+            with self.subTest(header=header):
+                response = self.client.get("/api/settings", headers={**HEADERS, header: "203.0.113.9"})
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.json()["detail"]["code"], "settings_local_only")
+
+    def test_settings_validation_errors_do_not_echo_submitted_secret(self):
+        secret = "sk-validation-secret-should-never-echo"
+        response = self.client.put(
+            "/api/settings/ai",
+            json={
+                "base_url": "https://ai.example.invalid/v1", "model_name": "m",
+                "api_key": [secret], "expected_revision": 0,
+            },
+            headers=HEADERS,
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn(secret, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "settings_invalid")
+
+        long_secret = "sk-" + "x" * 5000
+        response = self.client.put(
+            "/api/settings/ai",
+            json={
+                "base_url": "https://ai.example.invalid/v1", "model_name": "m",
+                "api_key": long_secret, "expected_revision": 0,
+            },
+            headers=HEADERS,
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn("sk-xxx", response.text)
+        self.assertEqual(response.json()["detail"]["code"], "settings_invalid")
+
+
 
 if __name__ == "__main__":
     unittest.main()

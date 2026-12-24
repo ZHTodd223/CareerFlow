@@ -180,14 +180,19 @@ function formatBytes(value: number | null): string {
 
       <div class="settings-callout">
         <ShieldCheck :size="14" />
-        <p>
-          必要表结构共 <strong>{{ section?.required_tables.length ?? 0 }}</strong> 张；
-          <details style="display: inline">
-            <summary style="display: inline; cursor: pointer">查看清单</summary>
-            <span class="settings-code" style="margin-top: 6px">{{ (section?.required_tables ?? []).join(', ') }}</span>
-          </details>
-          。检查只读取 information_schema / SHOW TABLES，不创建或修改表。
-        </p>
+        <div>
+          <p>
+            必要表结构共 <strong>{{ section?.required_tables.length ?? 0 }}</strong> 张（按 DDL 校验字段、主键/索引与外键）；
+            <details style="display: inline">
+              <summary style="display: inline; cursor: pointer">查看清单</summary>
+              <span class="settings-code" style="margin-top: 6px">{{ (section?.required_tables ?? []).join(', ') }}</span>
+            </details>
+            。只读检查，不创建或修改表；业务写入权限未验证。
+          </p>
+          <p v-if="section?.schema_contract_error" class="settings-result is-error" role="alert" style="margin-top: 6px">
+            {{ section.schema_contract_error }}
+          </p>
+        </div>
       </div>
 
       <label class="settings-check">
