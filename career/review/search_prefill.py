@@ -19,7 +19,7 @@ from career.review.models import SearchSuggestion
 # 跨页面传递待应用参数时使用的会话键。岗位搜索页读取后立即删除。
 JOB_SEARCH_PREFILL_KEY = "p6b_job_search_prefill"
 
-# 岗位搜索页表单里对应的 widget key（与 career/job_search_page.py 保持一致）。
+# 岗位搜索页表单里对应的 widget key（与 career/pages/job_search.py 保持一致）。
 PREFILL_WIDGET_KEYS = {
     "keyword": "job_keyword_input",
     "cities": "job_cities_input",

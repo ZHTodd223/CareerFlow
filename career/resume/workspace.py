@@ -5,14 +5,14 @@ import logging
 import threading
 from typing import Callable
 
-from career.resume_service import (
+from career.resume.service import (
     ResumeConflictError,
     ResumeConsentRequiredError,
     ResumeNotFoundError,
     ResumeService,
     ResumeWorkflowError,
 )
-from career.resume_store import ResumeStore, StoredResumeVersion, StoredResumeWorkspace
+from career.resume.store import ResumeStore, StoredResumeVersion, StoredResumeWorkspace
 from career.schemas import JobPreferences, ResumeProfile
 
 log = logging.getLogger("careerflow")

@@ -35,7 +35,7 @@ from career.materials.models import (
     MaterialValidationError,
 )
 from career.parsers import ResumeParseError, UnsupportedResumeTypeError
-from career.resume_service import (
+from career.resume.service import (
     ResumeConflictError,
     ResumeConsentRequiredError,
     ResumeError,
@@ -81,7 +81,7 @@ from career.mail.schedule_service import (
     MailNotConfiguredError,
     MailSourceScopeConflictError,
 )
-from career.mail_recognition_service import MailRecognitionConsentRequired
+from career.mail.recognition_service import MailRecognitionConsentRequired
 from career.mail.events import MailEventError, MailEventExtractionError, MailEventStorageError
 from career.mail.repository import MailStorageError
 from career.schedule.mail_models import MailScheduleConflictError

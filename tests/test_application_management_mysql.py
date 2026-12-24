@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from tests._test_env import require_mysql_test_database
 from career.api.app import create_app
-from career.application_workspace import ApplicationManagementService
+from career.applications.workspace import ApplicationManagementService
 from career.business_services import build_business_services
 from career.db.session import MySQLConfig, MySQLDatabase
 from career.jobs.exploration_service import JobExplorationService, TrustedJobRegistry

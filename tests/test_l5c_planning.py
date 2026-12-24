@@ -25,7 +25,7 @@ from career.db.planning_repository import (
 )
 from career.db.session import MySQLConfig, MySQLDatabase
 from career.planning import TargetSchedule
-from career.planning_page import PLANNING_STORE_KEY
+from career.pages.planning import PLANNING_STORE_KEY
 from career.schedule.mail_models import MailScheduleConflictError, ScheduleMailSource
 from career.schedule.mail_service import create_mail_schedule
 from career.schedule.models import (
@@ -37,7 +37,7 @@ from career.schedule.models import (
 from career.schedule.mysql_repository import MySQLScheduleRepository
 from career.schedule.repository import MemoryScheduleRepository
 from career.schedule.service import ScheduleService
-from career.schedule_page import SCHEDULE_REPO_KEY
+from career.pages.schedule import SCHEDULE_REPO_KEY
 from career.workflows.planning_errors import (
     PlanningCheckpointAnomalyError,
     PlanningRecruiterReplyRejectedError,
@@ -146,7 +146,7 @@ class MemoryL5CPersistenceTests(unittest.TestCase):
             ),
         )
         at = AppTest.from_string(
-            "from career.planning_page import render_planning_page\nrender_planning_page()\n",
+            "from career.pages.planning import render_planning_page\nrender_planning_page()\n",
             default_timeout=30,
         )
         at.session_state[PLANNING_STORE_KEY] = store

@@ -4,12 +4,12 @@ import unittest
 from streamlit.testing.v1 import AppTest
 
 from career.schedule.models import ScheduleFlexibility, ScheduleKind
-from career.schedule_page import SCHEDULE_REPO_KEY
+from career.pages.schedule import SCHEDULE_REPO_KEY
 from tests.test_mail_page import button, field, visible_text
 
 PAGE = (
     "import streamlit as st\n"
-    "from career.schedule_page import render_schedule_page\n"
+    "from career.pages.schedule import render_schedule_page\n"
     "render_schedule_page()\n"
 )
 
@@ -126,9 +126,9 @@ class ScheduleDependencyBoundaryTests(unittest.TestCase):
     def test_schedule_core_has_no_reverse_dependencies(self):
         forbidden = {
             "career.business_services",
-            "career.business_state",
-            "career.schedule_page",
-            "career.planning_page",
+            "career.pages.state",
+            "career.pages.schedule",
+            "career.pages.planning",
             "career.api.app",
         }
         core_modules = (
@@ -144,8 +144,8 @@ class ScheduleDependencyBoundaryTests(unittest.TestCase):
                 self.assertFalse(self._imports(module) & forbidden)
 
     def test_legacy_pages_do_not_import_each_other(self):
-        self.assertNotIn("career.planning_page", self._imports("career/schedule_page.py"))
-        self.assertNotIn("career.schedule_page", self._imports("career/planning_page.py"))
+        self.assertNotIn("career.pages.planning", self._imports("career/pages/schedule.py"))
+        self.assertNotIn("career.pages.schedule", self._imports("career/pages/planning.py"))
 
 
 if __name__ == "__main__":

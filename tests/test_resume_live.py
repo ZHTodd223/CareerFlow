@@ -9,7 +9,7 @@
 import os
 import unittest
 
-from career.resume_service import ResumeService
+from career.resume.service import ResumeService
 
 from tests.test_resume import FIXTURES
 

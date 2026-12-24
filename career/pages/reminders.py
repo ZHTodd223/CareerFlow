@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from career.business_state import get_business_services, get_schedule_service
+from career.pages.state import get_business_services, get_schedule_service
 from career.reminders.models import (
     ReminderGroup,
     ReminderKind,
@@ -38,7 +38,7 @@ def build_reminder_service() -> ReminderService:
     planning_workflow = None
     try:
         # 规划页的仓储/工作流按需装配；导入失败时保持 None，由服务标记不可用。
-        from career.planning_page import get_planning_store, get_planning_workflow
+        from career.pages.planning import get_planning_store, get_planning_workflow
 
         planning_store = get_planning_store()
         planning_workflow = get_planning_workflow()

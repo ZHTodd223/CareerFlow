@@ -19,15 +19,16 @@ from career.api.schemas import MaterialDraftUpdateRequest, MaterialGenerateReque
 from career.api.trusted_inputs import TrustedMaterialContext, TrustedMaterialContextProvider
 from career.feedback.service import ApplicationFeedbackService
 from career.jobs.exploration_service import JobExplorationService
-from career.application_workspace import ApplicationManagementService
+from career.applications.workspace import ApplicationManagementService
 from career.dashboard.service import DashboardWorkspaceService
 from career.review.workspace_service import ReviewWorkspaceService
 from career.db.models import JobSnapshot
-from career.db.service import ApplicationService, MaterialRecordService
+from career.applications.service import ApplicationService
+from career.materials.records import MaterialRecordService
 from career.db.errors import ApplicationNotFoundError, MaterialNotFoundError
 from career.jobs.exploration_models import job_snapshot_hash
 from career.materials.service import MaterialInputError
-from career.resume_workspace import ResumeWorkspaceService
+from career.resume.workspace import ResumeWorkspaceService
 
 
 # A3 既有名称保留为同一数据类的别名，create_app(services=...) 等调用方不变。

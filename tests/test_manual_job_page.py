@@ -6,14 +6,14 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
-from career.job_import_page import LIBRARY_KEY, RECORD_KEY
+from career.pages.job_import import LIBRARY_KEY, RECORD_KEY
 from career.jobs.manual_job_models import ImportRecord, JobDraft, ManualJobNotice, ManualJobStore
 from career.jobs.manual_job_service import ManualJobService
 from tests.test_manual_job import JD, FakeJobModel, extraction_values
 
 PAGE = (
     "import streamlit as st\n"
-    "from career.job_import_page import render_job_import_page\n"
+    "from career.pages.job_import import render_job_import_page\n"
     "render_job_import_page()\n"
 )
 
@@ -50,7 +50,7 @@ class ManualImportPageTests(unittest.TestCase):
     def setUp(self):
         self.model = FakeJobModel()
         self.service_factory = patch(
-            "career.job_import_page.ManualJobService",
+            "career.pages.job_import.ManualJobService",
             side_effect=lambda: ManualJobService(model=self.model),
         )
         self.service_factory.start()

@@ -198,7 +198,7 @@ class LocalFakeMaterialModel:
 
 def build_application(runtime_dir: Path, backend: str):
     from career.api.app import create_app
-    from career.application_workspace import ApplicationManagementService
+    from career.applications.workspace import ApplicationManagementService
     from career.business_services import build_business_services
     from career.db.planning_repository import MemoryPlanningStore
     from career.jobs.exploration_service import JobExplorationService, TrustedJobRegistry
@@ -206,9 +206,9 @@ def build_application(runtime_dir: Path, backend: str):
     from career.mail.event_repository import MemoryMailEventRepository
     from career.mail.schedule_service import MailScheduleService
     from career.materials.service import MaterialService
-    from career.resume_service import ResumeService
-    from career.resume_store import ResumeStore
-    from career.resume_workspace import ResumeWorkspaceService
+    from career.resume.service import ResumeService
+    from career.resume.store import ResumeStore
+    from career.resume.workspace import ResumeWorkspaceService
     from career.schedule.course_service import CourseScheduleService, MemoryCourseStore
     from career.schedule.planning_workspace_service import SchedulePlanningWorkspaceService
     from career.schedule.repository import MemoryScheduleRepository

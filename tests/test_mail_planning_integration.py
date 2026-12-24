@@ -22,7 +22,7 @@ from career.mail import JobMailEvent, MailEventStatus, MailEventType, MailMessag
 from career.mail.event_repository import SqliteMailEventRepository
 from career.mail.models import MailboxKey
 from career.mail.repository import SqliteMailRepository
-from career.planning_page import (
+from career.pages.planning import (
     PLANNING_REPLY_LINKS_KEY,
     PLANNING_RUNTIME_KEY,
     PLANNING_SELECTED_EVENT_KEY,
@@ -36,7 +36,7 @@ from career.planning_page import (
 from career.schedule import ScheduleService
 from career.schedule.models import ScheduleFlexibility, ScheduleItem, ScheduleKind, TimeRange
 from career.schedule.repository import MemoryScheduleRepository
-from career.schedule_page import SCHEDULE_REPO_KEY
+from career.pages.schedule import SCHEDULE_REPO_KEY
 from career.workflows.planning_errors import PlanningRecruiterReplyRejectedError
 from career.workflows.planning_state import (
     ConfirmationDecision,
@@ -50,7 +50,7 @@ from tests.test_mail_page import FakeMailSettings, button, field, synthetic_mess
 BEIJING = timezone(timedelta(hours=8))
 PLAN_PAGE_SCRIPT = (
     "import streamlit as st\n"
-    "from career.planning_page import render_planning_page\n"
+    "from career.pages.planning import render_planning_page\n"
     "render_planning_page()\n"
 )
 
@@ -263,7 +263,7 @@ class MailPlanningIntegrationTests(unittest.TestCase):
         hashes = hashes_at.session_state["page_hashes"]
         settings = FakeMailSettings(self.db_path, configured=False)
         app_path = str(Path(__file__).resolve().parents[1] / "app.py")
-        with patch("career.mail_page.MailSettings", side_effect=lambda: settings):
+        with patch("career.pages.mail.MailSettings", side_effect=lambda: settings):
             at = AppTest.from_file(app_path, default_timeout=30)
             at._page_hash = hashes["邮件"]
             at.run()
@@ -407,7 +407,7 @@ class MailPlanningIntegrationTests(unittest.TestCase):
         )
         self.seed_reply_event(reply_event)
         settings = FakeMailSettings(self.db_path, configured=True)
-        with patch("career.planning_page.MailSettings", side_effect=lambda: settings):
+        with patch("career.pages.planning.MailSettings", side_effect=lambda: settings):
             at.run()  # 刷新等待类型，读取为招聘方回复事件选择器准备的本地事件
             self.assertEqual(list(at.exception), [])
             selectbox(at, "选择招聘方回复的邮件事件").set_value(reply_event.event_id).run(timeout=30)
@@ -483,7 +483,7 @@ class MailPlanningIntegrationTests(unittest.TestCase):
 
         # 日程页面读取同一共享仓储实例并展示刚登记的日程。
         schedule_at = AppTest.from_string(
-            "from career.schedule_page import render_schedule_page\n"
+            "from career.pages.schedule import render_schedule_page\n"
             "render_schedule_page()\n",
             default_timeout=30,
         )
@@ -548,7 +548,7 @@ class MailPlanningIntegrationTests(unittest.TestCase):
             "from datetime import datetime, timedelta, timezone\n"
             "from career.mail import JobMailEvent\n"
             "from career.mail.models import MailboxKey\n"
-            "from career.planning_page import (\n"
+            "from career.pages.planning import (\n"
             "    create_planning_task_from_event, get_planning_task_source, get_planning_workflow,\n"
             "    planning_task_id_for_event, submit_recruiter_reply_from_event, PLANNING_REPLY_LINKS_KEY,\n"
             ")\n"
@@ -639,7 +639,7 @@ class MailPlanningIntegrationTests(unittest.TestCase):
             "import streamlit as st\n"
             "from datetime import datetime, timedelta, timezone\n"
             "from career.mail import JobMailEvent\n"
-            "from career.planning_page import (\n"
+            "from career.pages.planning import (\n"
             "    create_planning_task_from_event, get_planning_workflow, planning_task_id_for_event,\n"
             "    submit_recruiter_reply_from_event, reply_confirmation_fingerprint, _load_reply_events, _task_link,\n"
             ")\n"
@@ -687,7 +687,7 @@ class MailPlanningIntegrationTests(unittest.TestCase):
         at.session_state[SCHEDULE_REPO_KEY] = repository
         at.session_state["test_event"] = event.model_dump(mode="json")
         at.session_state["test_reply_event"] = reply_event.model_dump(mode="json")
-        with patch("career.planning_page.MailSettings", side_effect=lambda: settings):
+        with patch("career.pages.planning.MailSettings", side_effect=lambda: settings):
             at.run()
         self.assertEqual(list(at.exception), [], str([x.value for x in at.exception]))
         self.assertEqual(at.session_state["test_after_first_stage"], "awaiting_input")
@@ -731,7 +731,7 @@ class MailPlanningIntegrationTests(unittest.TestCase):
         settings = FakeMailSettings(self.db_path, configured=True)
         confirm_text = "我已核对：所选邮件事件"
         submit_label = "提交已核对的招聘方回复"
-        with patch("career.planning_page.MailSettings", side_effect=lambda: settings):
+        with patch("career.pages.planning.MailSettings", side_effect=lambda: settings):
             at.run()
             selectbox(at, "选择招聘方回复的邮件事件").set_value(reply_a.event_id).run(timeout=30)
             selectbox(at, "人工确认的招聘方回复类型").set_value("accept").run(timeout=30)
@@ -778,7 +778,7 @@ class MailPlanningIntegrationTests(unittest.TestCase):
         self.assertIsNone(repository.get(f"planning-schedule:{task_id}"))
 
         # 内容指纹对任务/版本/沟通记录/事件/回复类型/新时段都不同。
-        from career.planning_page import reply_confirmation_fingerprint
+        from career.pages.planning import reply_confirmation_fingerprint
         base = dict(
             task_id=task_id, plan_version=waiting.plan_version,
             communication_id=waiting.simulated_communication.communication_id,

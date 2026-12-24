@@ -100,38 +100,17 @@ def _write_registry(directory: Path | str, registry: dict[str, Any]) -> None:
                 pass
 
 
-def _existing_collections(directory: Path | str) -> set[str]:
-    """只读已有 Chroma 集合名；目录/数据库不存在时不创建。"""
+def _local_collections(directory: Path | str) -> dict[str, Any]:
+    """列出本地集合，复用返回的集合对象计数。缺少索引时不创建目录或数据库。"""
     path = Path(directory)
-    if not path.is_dir() or not (path / "chroma.sqlite3").is_file():
-        return set()
-    try:
-        from chromadb import PersistentClient
-        from chromadb.config import Settings as ChromaSettings
-
-        client = PersistentClient(path=str(path), settings=ChromaSettings(anonymized_telemetry=False))
-        return {item.name for item in client.list_collections()}
-    except Exception:
-        return set()
-
-
-def _counts(directory: Path | str, names: set[str]) -> dict[str, int]:
-    if not names:
-        return {}
-    path = Path(directory)
-    if not path.is_dir() or not (path / "chroma.sqlite3").is_file():
+    if not (path / "chroma.sqlite3").is_file():
         return {}
     try:
         from chromadb import PersistentClient
         from chromadb.config import Settings as ChromaSettings
 
         client = PersistentClient(path=str(path), settings=ChromaSettings(anonymized_telemetry=False))
-        existing = {item.name for item in client.list_collections()}
-        result: dict[str, int] = {}
-        for name in sorted(names):
-            if name in existing:
-                result[name] = int(client.get_collection(name).count())
-        return result
+        return {item.name: item for item in client.list_collections()}
     except Exception:
         return {}
 
@@ -174,7 +153,7 @@ def resolve_collection_name(name: str, embedding: object, directory: Path | str)
                 }
                 _write_registry(directory, registry)
             return bindings[fingerprint]["collection"]
-        existing = _existing_collections(directory)
+        existing = _local_collections(directory)
         bound_physical = {value["collection"] for value in bindings.values()}
         collection = name if name in existing and name not in bound_physical else _physical_name(name, fingerprint)
         bindings[fingerprint] = {"collection": collection, "bound_at": _utc_now()}
@@ -197,7 +176,7 @@ def seal_legacy_collections(directory: Path | str, identity: dict[str, str] | No
     fingerprint = identity["fingerprint"]
     with _LOCK:
         registry = _read_registry(directory)
-        existing = _existing_collections(directory)
+        existing = _local_collections(directory)
         changed = False
         for logical in LOGICAL_COLLECTIONS:
             if logical not in existing:
@@ -222,14 +201,20 @@ def index_status(directory: Path | str, identity: dict[str, str] | None) -> dict
     """只读当前向量索引状态：集合数量、当前身份是否命中、是否存在旧身份索引。"""
     with _LOCK:
         registry = _read_registry(directory)
-    existing = _existing_collections(directory)
+    existing = _local_collections(directory)
     all_bindings: dict[str, dict[str, Any]] = {}
     mapped_names: set[str] = set()
     for logical in LOGICAL_COLLECTIONS:
         bindings = _bindings_for({"bindings": registry.get("bindings", {})}, logical)
         all_bindings[logical] = bindings
         mapped_names.update(value["collection"] for value in bindings.values())
-    counts = _counts(directory, existing | mapped_names)
+    counts: dict[str, int] = {}
+    for name in existing.keys() & (mapped_names | set(LOGICAL_COLLECTIONS)):
+        try:
+            counts[name] = int(existing[name].count())
+        except Exception:
+            # 单个集合不可读，仍保留其他集合的可用状态。
+            continue
     fingerprint = identity["fingerprint"] if identity else None
     current: dict[str, dict[str, Any]] = {}
     compatible_other = False

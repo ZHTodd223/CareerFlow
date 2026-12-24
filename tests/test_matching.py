@@ -620,7 +620,7 @@ class PurityTests(unittest.TestCase):
                 continue
             text = path.read_text(encoding="utf-8")
             self.assertNotIn(
-                "from career.job_search_page import",
+                "from career.pages.job_search import",
                 text,
                 f"{path.name} 不应从 job_search_page 跨模块 import",
             )

@@ -5,19 +5,19 @@
 ## 1. 分层与依赖方向
 
 ```
-展示层     frontend/src/**（Vue 3）           app.py / career/*_page.py（Streamlit）
+展示层     frontend/src/**（Vue 3）           app.py / career/pages/（Streamlit）
 接口层     career/api/routers/*.py            career/api/app.py（装配与异常映射）
-业务层     career/*/service.py、career/*_service.py、career/application_workspace.py 等
+业务层     career/*/service.py、career/*_service.py、career/applications/workspace.py 等
 外部适配   career/parsers、career/jobs、career/mail、model/、career/materials/fact 校验等
 数据访问   career/db、career/schedule/*repository*、career/feedback/repository.py、
-           career/review/*repository*、career/resume/store 等
+           career/review/*repository*、career/resume/store.py 等
 ```
 
 - 依赖方向自上而下；业务服务不依赖 Streamlit / FastAPI / SQL 字符串。页面只做控件与展示，Router 只做参数校验、调用服务与异常映射。
 - 装配入口集中：
   - `career/business_services.py`：业务服务与仓储（含日程、课程、规划）的统一装配，负责按 `CAREERFLOW_STORAGE_BACKEND` 选择 memory/MySQL，失败直接抛出、不静默降级。
-  - `career/business_state.py`：Streamlit 会话级共享入口（`get_business_services`、`get_schedule_repository`、`get_schedule_service`、`get_planning_store`）。`schedule_page.py`、`planning_page.py`、`reminders_page.py`、`app.py` 共用同一会话实例，旧页面之间不再互相导入。
-  - `career/api/app.py`：`create_app(...)` 依赖注入入口，测试可注入替身服务、仓储或模型。
+  - `career/pages/state.py`：Streamlit 会话级共享入口（`get_business_services`、`get_schedule_repository`、`get_schedule_service`、`get_planning_store`）。日程、规划、提醒页面和 `app.py` 共用同一会话实例。
+  - `career/api/app.py`：`create_app(...)` 依赖注入入口，测试可注入替身服务、仓储或模型。检测到本地向量索引时，后台预加载 Chroma 依赖，设置页读取时再查询实际状态。
 - 日程核心（`career/schedule/service.py`、`repository.py`、`mysql_repository.py`、`course_repository.py`、`course_service.py`、`mail_service.py`）不反向依赖页面、API 或 `business_services`。共享校验纯函数位于 `career/schedule/conflict.py` 的 `validate_schedule_items`，Service 与仓储共用，不再调用 Service 私有方法。
 - 上层通过业务装配显式获得仓储（如 `BusinessServices.application_repository` / `feedback_repository`），不穿透 `_repository` 私有属性。
 
@@ -31,10 +31,10 @@
 | 工厂（Factory） | `career/parsers/factory.py` 的 `ParserFactory`；`model/factory.py` 的 `get_chat_model` / `get_embedding_model` | 按输入类型/配置按需创建实现，调用方不关心构造细节 |
 | 适配器（Adapter） | `JobRadarProvider`、`OfferDaoProvider`、`ImapMailProvider`、`FakeMailProvider` | 把官方 SDK / HTTP / IMAP 协议适配为内部 `JobProvider` / `MailProvider` 契约；`FakeMailProvider` 仅用于离线测试 |
 | 仓储（Repository） | `career/db/repositories.py` + `memory_repository.py` / `mysql_repository.py`；`career/schedule/repository.py` / `mysql_repository.py`；`career/schedule/course_repository.py`；`career/mail/event_repository.py`；`career/db/planning_repository.py`；`career/feedback/repository.py`；`career/review/repository.py`；`career/resume/store.py`；助手 `career/assistant/store.py` | 业务逻辑与存储解耦；memory 与 MySQL 共享状态机/唯一约束/UTC 语义 |
-| 依赖注入（手动装配） | `career/business_services.py`、`career/business_state.py`、`career/api/app.py`、各 Service 构造函数（repository/provider/model/clock 可注入） | 不引入 DI 容器；测试通过构造函数或 `create_app(...)` 注入 Fake |
-| 状态机（显式转移表） | 投递状态机：`career/db/memory_repository.py` 的 `ALLOWED_TRANSITIONS`，MySQL 仓储与审批仓储复用；同步状态机：`career/mail/sync.py`；工作流审批/规划状态：`career/workflows/application_approval.py`、`state.py`、`planning_state.py` | 转移规则集中声明，非法转移抛领域错误；反馈不写状态事件 |
+| 依赖注入（手动装配） | `career/business_services.py`、`career/pages/state.py`、`career/api/app.py`、各 Service 构造函数（repository/provider/model/clock 可注入） | 不引入 DI 容器；测试通过构造函数或 `create_app(...)` 注入 Fake |
+| 状态机（显式转移表） | 投递状态机：`career/applications/rules.py` 的 `ALLOWED_TRANSITIONS`，MySQL 仓储与审批仓储复用；同步状态机：`career/mail/sync.py`；工作流审批/规划状态：`career/workflows/application_approval.py`、`state.py`、`planning_state.py` | 转移规则集中声明，非法转移抛领域错误；反馈不写状态事件 |
 | 工作流（LangGraph） | `career/workflows/application_approval.py`（模拟投递审批与恢复）、`career/workflows/planning_graph.py` + `planning_nodes.py` + `planning_service.py`（日程规划、模拟沟通、登记） | 检查点持久化 SQLite；恢复时重新校验版本/授权/幂等回执 |
-| 服务层（Service） | `career/*/service.py`、`career/*_service.py`、`career/application_workspace.py`、`career/dashboard/service.py`、`career/review/workspace_service.py` | 编排多步业务，隔离页面/接口与存储/模型 |
+| 服务层（Service） | `career/*/service.py`、`career/*_service.py`、`career/applications/workspace.py`、`career/dashboard/service.py`、`career/review/workspace_service.py` | 编排多步业务，隔离页面/接口与存储/模型 |
 | 值对象（Pydantic 模型） | `career/schemas.py`、`career/jobs/models.py`、`career/db/models.py`、`career/schedule/models.py`、`career/workflows/*state.py` 等 | 校验、序列化、错误边界统一 |
 
 明确不引入：DI 框架、CQRS、事件溯源、消息队列、微服务、多智能体框架、通用规则引擎、自研 ORM。
@@ -44,15 +44,15 @@
 | 模块 | 位置 | 职责与边界 |
 |---|---|---|
 | 基础 Agent / 记忆 / RAG | `agent/`、`memory/`、`rag/`、`model/` | ReactAgent、中间件观测、会话 JSONL 与偏好向量、知识库集合、模型工厂 |
-| 简历 | `career/parsers/`、`career/resume_service.py`、`career/resume_page.py`、`career/resume/`（工作区/SQLite/PDF 存档）、`career/api/routers/resumes.py` | 解析、授权提取、人工核验、不可变确认快照、版本与源文件读取 |
-| 岗位探索 | `career/jobs/`、`career/job_search_page.py`、`career/job_import_page.py`、`career/api/routers/jobs_exploration.py` | 双源搜索、规则匹配、可信岗位登记、手动 JD 草稿与确认、快照更新/调度 |
-| 业务核心（A2/A3） | `career/db/`、`career/materials/`、`career/application_page.py`、`career/materials_page.py`、`career/api/routers/applications.py` / `materials.py` / `favorites.py` | 投递状态机、材料草稿/事实校验/确认快照、收藏幂等、MySQL/内存仓储 |
-| 投递管理工作区 | `career/application_workspace.py`、`career/api/routers/applications.py` | 统计/筛选/排序、详情聚合、下一步行动、可信岗位创建、助手交接 |
+| 简历 | `career/parsers/`、`career/resume/service.py`、`career/pages/resume.py`、`career/resume/`（工作区/SQLite/PDF 存档）、`career/api/routers/resumes.py` | 解析、授权提取、人工核验、不可变确认快照、版本与源文件读取 |
+| 岗位探索 | `career/jobs/`、`career/pages/job_search.py`、`career/pages/job_import.py`、`career/api/routers/jobs_exploration.py` | 双源搜索、规则匹配、可信岗位登记、手动 JD 草稿与确认、快照更新/调度 |
+| 业务核心（A2/A3） | `career/applications/`、`career/db/`、`career/materials/`、`career/pages/application.py`、`career/pages/materials.py`、`career/api/routers/applications.py` / `materials.py` / `favorites.py` | 投递状态机、材料草稿/事实校验/确认快照、收藏幂等、MySQL/内存仓储 |
+| 投递管理工作区 | `career/applications/workspace.py`、`career/api/routers/applications.py` | 统计/筛选/排序、详情聚合、下一步行动、可信岗位创建、助手交接 |
 | 人工审批 | `career/db/approval_repository.py`、`career/workflows/application_approval.py`、`career/api/routers/approvals.py` | 审批任务、首次决定生效、唯一模拟回执、检查点恢复、幂等与并发 |
-| 邮箱与招聘事件 | `career/mail/`、`career/mail_page.py`、`career/schedule/mail_service.py`、`career/api/routers/schedule.py` | 只读 IMAP 同步、逐封授权提取、事件仓储与派生状态、直接登记写锁 |
-| 日程与课程表 | `career/schedule/`、`career/schedule_page.py`、`career/planning_page.py`、`career/api/routers/schedule.py` | 时区/冲突/空闲纯函数、醒目仓储、课程草稿修订与确认、截图视觉能力边界、工作区聚合 |
+| 邮箱与招聘事件 | `career/mail/`、`career/pages/mail.py`、`career/schedule/mail_service.py`、`career/api/routers/schedule.py` | 只读 IMAP 同步、逐封授权提取、事件仓储与派生状态、直接登记写锁 |
+| 日程与课程表 | `career/schedule/`、`career/pages/schedule.py`、`career/pages/planning.py`、`career/api/routers/schedule.py` | 时区/冲突/空闲纯函数、醒目仓储、课程草稿修订与确认、截图视觉能力边界、工作区聚合 |
 | 日程规划工作流 | `career/planning/`、`career/workflows/planning_*`、`career/schedule/planning_workspace_service.py`、`career/db/planning_repository.py` | 确定性决策规则、LangGraph 断点恢复、模拟沟通/回复版本绑定、最终登记 |
-| 求职复盘与提醒 | `career/review/`、`career/feedback/`、`career/reminders/`、`career/review_page.py`、`career/reminders_page.py`、`career/api/routers/review.py` | 投递统计、反馈记录、授权复盘与证据核对、只读待办聚合 |
+| 求职复盘与提醒 | `career/review/`、`career/feedback/`、`career/reminders/`、`career/pages/review.py`、`career/pages/reminders.py`、`career/api/routers/review.py` | 投递统计、反馈记录、授权复盘与证据核对、只读待办聚合 |
 | 求职工作台 | `career/dashboard/`、`career/api/routers/dashboard.py` | 统计、只读待办、月历、进度聚合；列表读取上限与不可用均显式提示，不暴露内部审计明细 |
 | 助手会话与工具 | `career/assistant/`、`career/agent_tools/`、`career/api/routers/assistant.py`、`career/api/trusted_inputs.py` | 会话/消息/SSE、实时授权、工具权限校验、可信简历/岗位上下文、人工审批发起 |
 | 系统设置 | `career/settings/service.py`、`career/settings/store.py`、`career/api/routers/settings.py` | 受保护配置中心：密钥不回显、候选检测、原子持久化、环境覆盖与生效状态 |

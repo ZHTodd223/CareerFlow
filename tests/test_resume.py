@@ -20,7 +20,7 @@ from career.parsers import (
     UnsupportedResumeTypeError,
 )
 from career.parsers.pdf import PdfParser
-from career.resume_service import (
+from career.resume.service import (
     ResumeExtractionError,
     ResumeFileError,
     ResumeService,
@@ -358,7 +358,7 @@ class ExtractionAndEvidenceTests(unittest.TestCase):
 
     def test_default_model_comes_from_existing_factory(self):
         model = FakeStructuredModel()
-        with patch("career.resume_service.get_chat_model", return_value=model) as factory:
+        with patch("career.resume.service.get_chat_model", return_value=model) as factory:
             result = ResumeService().extract(ResumeService().import_text(EXTRACTION_TEXT))
         factory.assert_called_once_with()
         self.assertTrue(result.extracted)

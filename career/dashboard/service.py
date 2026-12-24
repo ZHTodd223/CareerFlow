@@ -30,7 +30,7 @@ from career.dashboard.models import (
     DashboardScheduleItem,
 )
 from career.db.models import Application, ApplicationStatus
-from career.db.service import ApplicationService
+from career.applications.service import ApplicationService
 from career.mail.events import JobMailEvent, MailEventType
 from career.reminders.models import ReminderGroup, ReminderItem, ReminderKind
 from career.reminders.service import DEFAULT_WINDOW_HOURS, ReminderService

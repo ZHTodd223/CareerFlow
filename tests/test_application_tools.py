@@ -24,7 +24,7 @@ from career.agent_tools.job_tools import SESSION_CONFIG_KEY
 from career.agent_tools.models import ToolReason, ToolStatus
 from career.agent_tools.registry import build_career_tools
 from career.agent_tools.session_state import ToolSessionStore
-from career.business_state import BUSINESS_SERVICES_KEY
+from career.pages.state import BUSINESS_SERVICES_KEY
 from career.db import (
     MemoryApplicationRepository,
     MemoryDatabase,
@@ -357,14 +357,14 @@ class ApplicationToolTests(TestCase):
         page_script = (
             "import streamlit as st\n"
             "from tests.test_materials_page import make_job, make_resume, make_resume_record, make_search_state\n"
-            "from career.business_state import BUSINESS_SERVICES_KEY, get_business_services\n"
+            "from career.pages.state import BUSINESS_SERVICES_KEY, get_business_services\n"
             "if not st.session_state.get('_l3b4_scene'):\n"
             "    st.session_state['resume_record'] = make_resume_record(make_resume())\n"
             "    st.session_state['job_search_state'] = make_search_state([make_job('app-tool-page-job')])\n"
             "    st.session_state['_l3b4_scene'] = True\n"
             "services = get_business_services()\n"
             "st.session_state['_l3b4_services'] = services\n"
-            "from career.application_page import render_application_page\n"
+            "from career.pages.application import render_application_page\n"
             "render_application_page()\n"
         )
         at = AppTest.from_string(page_script, default_timeout=30).run()
@@ -462,7 +462,7 @@ class ApplicationToolTests(TestCase):
 
         # app.py 聊天页从 I2 的共享业务服务取 ApplicationService（不是为 Agent 新建库）。
         script = Path("app.py").read_text(encoding="utf-8")
-        self.assertIn("from career.business_state import get_business_services", script)
+        self.assertIn("from career.pages.state import get_business_services", script)
         self.assertIn("application_service=business_services.applications", script)
 
 

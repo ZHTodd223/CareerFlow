@@ -36,8 +36,8 @@ from career.jobs.models import (
 )
 from career.jobs.service import JobService
 from career.matching.service import MatchingService
-from career.resume_store import ResumeStore
-from career.resume_workspace import ResumeWorkspaceService
+from career.resume.store import ResumeStore
+from career.resume.workspace import ResumeWorkspaceService
 from career.schemas import ConfirmedResume, EvidenceFact, JobPreferences, ResumeProfile
 
 CONFIRMED_AT = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)

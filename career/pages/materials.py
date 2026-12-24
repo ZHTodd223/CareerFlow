@@ -10,7 +10,7 @@ from typing import Iterable
 
 import streamlit as st
 
-from career.business_state import (
+from career.pages.state import (
     collect_session_jobs,
     get_business_services,
     session_confirmed_resume,

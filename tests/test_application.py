@@ -12,7 +12,7 @@ from unittest import TestCase
 
 from streamlit.testing.v1 import AppTest
 
-from career.business_state import BUSINESS_SERVICES_KEY
+from career.pages.state import BUSINESS_SERVICES_KEY
 from career.db.models import ApplicationStatus
 from tests.test_materials_page import (
     ACK_LABEL,
@@ -30,8 +30,8 @@ def combined_page(checkpoint_path) -> str:
         "from tests.test_materials_page import seed_materials_scene\n"
         f"seed_materials_scene(include_claim=True, create_application=False, "
         f"approval_checkpoint_path={str(checkpoint_path)!r})\n"
-        "from career.application_page import render_application_page\n"
-        "from career.materials_page import render_materials_page\n"
+        "from career.pages.application import render_application_page\n"
+        "from career.pages.materials import render_materials_page\n"
         "render_application_page()\n"
         "render_materials_page()\n"
     )

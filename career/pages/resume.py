@@ -9,7 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from career.parsers import ParserFactory
-from career.resume_service import (
+from career.resume.service import (
     MAX_RESUME_BYTES,
     SCALAR_FIELDS,
     ResumeError,

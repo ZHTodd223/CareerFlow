@@ -17,7 +17,7 @@ from career.api.schemas import (
     MaterialResponse,
 )
 from career.db.errors import MaterialNotFoundError
-from career.db.service import MaterialRecordService
+from career.materials.records import MaterialRecordService
 from career.api.trusted_inputs import TrustedMaterialContext
 
 router = APIRouter(

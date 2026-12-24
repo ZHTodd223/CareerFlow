@@ -112,6 +112,37 @@ class SettingsServiceTestBase(unittest.TestCase):
 
 
 class OverviewAndSecretTests(SettingsServiceTestBase):
+    def test_vector_preload_only_imports_for_existing_index(self):
+        service = self.make_service()
+        with patch("career.settings.service.import_module") as load:
+            service.preload_vector_library()
+            load.assert_not_called()
+            self.assertFalse(self.chroma_dir.exists())
+            self.chroma_dir.mkdir()
+            (self.chroma_dir / "chroma.sqlite3").touch()
+            service.preload_vector_library()
+            load.assert_called_once_with("chromadb.api.rust")
+            load.return_value.PersistentClient.assert_not_called()
+            load.side_effect = ImportError("synthetic")
+            service.preload_vector_library()
+            self.assertFalse(self.store_path.exists())
+
+    def test_vector_overview_lists_once_and_counts_only_relevant_collections(self):
+        from rag.vector_index import index_status
+
+        self.chroma_dir.mkdir()
+        (self.chroma_dir / "chroma.sqlite3").touch()
+        knowledge, unrelated = MagicMock(), MagicMock()
+        knowledge.name, unrelated.name = "knowledge", "other"
+        knowledge.count.return_value = 3
+        with patch("chromadb.PersistentClient") as client:
+            client.return_value.list_collections.return_value = [knowledge, unrelated]
+            status = index_status(self.chroma_dir, None)
+        client.assert_called_once()
+        client.return_value.list_collections.assert_called_once_with()
+        unrelated.count.assert_not_called()
+        self.assertEqual(status["collections"]["knowledge"]["vector_count"], 3)
+
     def test_overview_never_returns_secret_values(self):
         settings = self.make_settings(
             chat_api_key="sk-chat-secret-xyz",

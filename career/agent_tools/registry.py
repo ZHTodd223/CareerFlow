@@ -34,7 +34,7 @@ from career.agent_tools.session_state import (
     DEFAULT_SESSION_STORE,
     ToolSessionStore,
 )
-from career.db.service import ApplicationService
+from career.applications.service import ApplicationService
 from career.jobs.service import JobService
 from career.matching.explanation_service import MatchExplanationService
 from career.matching.service import MatchingService

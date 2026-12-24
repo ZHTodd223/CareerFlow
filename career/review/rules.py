@@ -235,7 +235,7 @@ def build_evidence_index(
 # 判断必须精确到这些已知字面量，不能靠"包含某个词"这种模糊规则，否则会误伤
 # 用户自己填写的真实原因。
 SYSTEM_STATUS_REASON_PREFIXES = (
-    "页面手动推进",          # career/application_page.py 的状态推进按钮
+    "页面手动推进",          # career/pages/application.py 的状态推进按钮
     "本地模拟投递审批通过",   # career/workflows/binding.py 的 approval_event_reason
 )
 

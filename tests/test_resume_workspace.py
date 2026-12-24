@@ -29,14 +29,14 @@ from career.assistant.store import AssistantStore
 from career.business_services import build_business_services
 from career.jobs.models import Job, RecruitType
 from career.matching.service import MatchingService
-from career.resume_service import (
+from career.resume.service import (
     MAX_RESUME_BYTES,
     ResumeConflictError,
     ResumePersistenceError,
     ResumeService,
 )
-from career.resume_store import ResumeStore
-from career.resume_workspace import ResumeWorkspaceService
+from career.resume.store import ResumeStore
+from career.resume.workspace import ResumeWorkspaceService
 from career.schemas import (
     ConfirmedResume,
     EvidenceFact,

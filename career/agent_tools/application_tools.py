@@ -23,7 +23,7 @@ from career.agent_tools.models import ToolReason, ToolResult
 from career.agent_tools.session_state import DEFAULT_SESSION_STORE, ToolSessionStore
 from career.db.errors import RepositoryError
 from career.db.models import Application, ApplicationStatus
-from career.db.service import ApplicationService
+from career.applications.service import ApplicationService
 
 DEFAULT_APPLICATION_LIMIT = 20
 MAX_APPLICATION_LIMIT = 50

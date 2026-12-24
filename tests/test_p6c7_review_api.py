@@ -17,7 +17,7 @@ from career.db.models import ApplicationStatus
 from career.feedback.models import FeedbackSource
 from career.jobs.models import Job, RecruitType
 from career.mail.event_repository import MemoryMailEventRepository
-from career.resume_store import StoredResumeVersion, confirmed_resume_fingerprint
+from career.resume.store import StoredResumeVersion, confirmed_resume_fingerprint
 from career.review.models import (
     ReviewAnalysis,
     ReviewEvidenceRef,

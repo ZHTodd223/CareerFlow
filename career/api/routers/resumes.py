@@ -18,9 +18,9 @@ from career.api.resume_schemas import (
     ResumeVersionSummaryResponse,
     ResumeWorkspaceResponse,
 )
-from career.resume_service import MAX_RESUME_BYTES, ResumeFileError, ResumeNotFoundError
-from career.resume_store import StoredResumeVersion, StoredResumeWorkspace
-from career.resume_workspace import ResumeWorkspaceService
+from career.resume.service import MAX_RESUME_BYTES, ResumeFileError, ResumeNotFoundError
+from career.resume.store import StoredResumeVersion, StoredResumeWorkspace
+from career.resume.workspace import ResumeWorkspaceService
 from career.schemas import ConfirmedResume
 
 router = APIRouter(prefix="/api/resumes", tags=["我的简历"], responses=ERROR_RESPONSES)
