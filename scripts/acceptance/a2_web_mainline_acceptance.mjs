@@ -308,6 +308,29 @@ try {
   check((await workspace.locator('article.material-card').count()) === 0, '新投递没有预置已确认材料')
   await shot(page, '04-detail-empty-material-workspace.png')
 
+  async function fetchDetailForCompany(company) {
+    const wsResponse = await fetch(`${apiUrl}/api/applications/workspace`)
+    const wsBody = await wsResponse.json()
+    const item = wsBody.items.find((row) => row.application.job.company === company)
+    if (!item) throw new Error(`找不到 ${company} 的投递记录`)
+    const detailRes = await fetch(`${apiUrl}/api/applications/${item.application.application_id}/detail`)
+    return { item, detail: await detailRes.json() }
+  }
+
+  let failNextDetailGetForA = false
+  await page.route('**/api/applications/*/detail', async (route) => {
+    if (failNextDetailGetForA) {
+      failNextDetailGetForA = false
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: { code: 'acceptance_refresh_failure', message: '合成验收：刷新投递详情临时失败' } }),
+      })
+      return
+    }
+    await route.continue()
+  })
+
   // ---------------------------------------------------------------------------
   // 3. 真实接口失败分支：面试准备材料由本机替身模拟外部模型故障
   // ---------------------------------------------------------------------------
@@ -323,27 +346,37 @@ try {
   await shot(page, '05-real-api-failure.png')
 
   // ---------------------------------------------------------------------------
-  // 4. 正常授权生成求职信草稿（本地替身返回带原文证据的事实）
+  // 4. 正常授权生成求职信草稿：写入成功但详情刷新失败时禁止重复生成
   // ---------------------------------------------------------------------------
   await selectOption(page, '选择要生成的材料类型', '求职信')
   if (!(await consentLabel.locator('input[type=checkbox]').isChecked())) {
     await consentLabel.locator('input[type=checkbox]').check()
   }
   check(await consentLabel.locator('input[type=checkbox]').isChecked(), '生成前保持显式授权勾选')
+  failNextDetailGetForA = true
   await generateButton.click()
+  await sheet.getByText(/材料草稿已生成，但刷新投递详情失败/).waitFor({ state: 'visible' })
+  check(await workspace.getByText('投递详情已过期，材料与审批操作已暂停').isVisible(), '写入成功但刷新失败时明确标记详情过期')
+  check(await generateButton.isDisabled(), '详情过期时禁止继续生成以避免重复')
+  check((await workspace.locator('article.material-card').count()) === 0, '刷新失败时不基于旧详情伪造材料展示')
+  check((await sheet.getByText(/已生成材料草稿；请核对/).count()) === 0, '刷新失败时不显示完整成功提示')
+  const afterGenerateRefreshFailure = await fetchDetailForCompany('青禾验收合成科技')
+  check(afterGenerateRefreshFailure.detail.materials.length === 1, '后端只生成一份草稿且未重复')
+  await shot(page, '06-generate-write-refresh-failed.png')
+  await workspace.getByRole('button', { name: /重新加载投递详情/ }).click()
   const materialCard = workspace.locator('article.material-card').filter({ hasText: '求职信' }).first()
   await materialCard.waitFor({ state: 'visible' })
-  await sheet.getByText(/已生成材料草稿/).waitFor({ state: 'visible' })
+  check((await workspace.getByText('投递详情已过期，材料与审批操作已暂停').count()) === 0, '重新加载成功后清除详情过期状态')
+  check((await sheet.locator('article.material-card').count()) === 1, '生成只新增一份材料草稿')
   check((await materialCard.getByText(/当前事实依据/).count()) > 0, '生成结果展示事实依据与版本')
   check((await materialCard.getByText(/我是林知夏/).count()) > 0, '事实依据展示简历原文断言')
   const editor = materialCard.locator('textarea')
   const initialContent = await editor.inputValue()
   check(initialContent.includes('林知夏'), '生成草稿正文来自服务端可信上下文')
-  check((await sheet.locator('article.material-card').count()) === 1, '生成只新增一份材料草稿')
-  await shot(page, '06-material-generated.png')
+  await shot(page, '07-material-generated-reloaded.png')
 
   // ---------------------------------------------------------------------------
-  // 5. 双窗口 409：旧窗口保留未保存文本并引导重新加载
+  // 5. 双窗口 409：保留冲突文本，重载成功/失败及手动恢复
   // ---------------------------------------------------------------------------
   const pageB = await context.newPage()
   pageB.on('console', (message) => {
@@ -372,7 +405,21 @@ try {
   )
   check((await materialCard.getByText(/材料版本 v1/).count()) > 0, '保存修改递增版本并重新核验')
   check((await materialCard.locator('textarea').inputValue()) === pageAContent, '新窗口内容已持久化')
-  await shot(page, '07-material-edited-revalidated.png')
+  await shot(page, '08-material-edited-revalidated.png')
+
+  let failNextDetailGetForB = false
+  await pageB.route('**/api/applications/*/detail', async (route) => {
+    if (failNextDetailGetForB) {
+      failNextDetailGetForB = false
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: { code: 'acceptance_refresh_failure_b', message: '合成验收：旧窗口刷新详情临时失败' } }),
+      })
+      return
+    }
+    await route.continue()
+  })
 
   const pageBContent = '页面 B 尚未保存的正文。\n我精通量子计算。'
   await editorB.fill(pageBContent)
@@ -382,38 +429,108 @@ try {
   check((await sheetB.getByText(/材料版本或确认状态已变化/).count()) > 0, '409 冲突展示版本/确认状态变化原因')
   check((await workspaceB.getByRole('button', { name: /重新加载投递详情/ }).isVisible()), '409 冲突提供重新加载引导')
   check((await sheetB.getByText(/已保存修改并重新核验/).count()) === 0, '409 冲突不显示保存成功')
-  await shot(pageB, '08-material-conflict-preserved.png')
-  await workspaceB.getByRole('button', { name: /重新加载投递详情/ }).click()
+  const conflictPanelB = materialCardB.locator('[aria-label="冲突文本保留区"]')
+  await conflictPanelB.waitFor({ state: 'visible' })
+  await conflictPanelB.locator('summary').click()
+  check((await conflictPanelB.textContent()).includes(pageBContent), '409 独立保留冲突文本供核对')
+  await shot(pageB, '09-material-conflict-preserved.png')
+
+  failNextDetailGetForB = true
+  await workspaceB.getByRole('button', { name: /重新加载投递详情/ }).first().click()
+  await workspaceB.getByText(/重新加载投递详情失败/).waitFor({ state: 'visible' })
+  check((await editorB.inputValue()) === pageBContent, '409 后重新加载失败仍保留未保存文本')
+  check((await materialCardB.locator('[aria-label="冲突文本保留区"]').count()) === 1, '重新加载失败仍保留独立冲突文本区')
+  check(await materialCardB.getByRole('button', { name: '恢复冲突文本到编辑框' }).isDisabled(), '重载失败前禁止直接恢复覆盖')
+  await shot(pageB, '10-conflict-reload-failed-preserved.png')
+
+  await workspaceB.getByRole('button', { name: /重新加载投递详情/ }).first().click()
   await pageB.waitForFunction(
     (expected) => {
       const card = document.querySelector('article.material-card')
       const textarea = card?.querySelector('textarea')
-      return textarea && textarea.value === expected && !document.body.innerText.includes('检测到材料版本或确认状态冲突')
+      return textarea && textarea.value === expected
+        && !document.body.innerText.includes('检测到材料版本或确认状态冲突')
+        && !document.body.innerText.includes('重新加载投递详情失败')
     },
     pageAContent,
   )
-  check((await editorB.inputValue()) === pageAContent, '显式重新加载后展示服务端最新正文')
-  await shot(pageB, '09-material-reloaded.png')
+  check((await editorB.inputValue()) === pageAContent, '显式重新加载成功后展示服务端最新正文')
+  const reloadedPanelB = materialCardB.locator('[aria-label="冲突文本保留区"]')
+  check((await reloadedPanelB.textContent()).includes(pageBContent), '重新加载成功后仍独立保留冲突文本')
+  const backendAfterConflictReload = await fetchDetailForCompany('青禾验收合成科技')
+  check(backendAfterConflictReload.detail.materials[0].draft.content === pageAContent, '重新加载不会自动覆盖服务端新版本')
+  await shot(pageB, '11-conflict-reloaded-preserved-draft.png')
+
+  await materialCardB.getByRole('button', { name: '恢复冲突文本到编辑框' }).click()
+  check((await editorB.inputValue()) === pageBContent, '可手动将冲突文本恢复到编辑框')
+  check(await materialCardB.getByRole('button', { name: '人工确认并生成快照' }).isDisabled(), '手动恢复未保存文本时禁止人工确认')
+  const backendAfterConflictRestore = await fetchDetailForCompany('青禾验收合成科技')
+  check(backendAfterConflictRestore.detail.materials[0].draft.content === pageAContent, '手动恢复只进入编辑框，不自动写回服务端')
+  await shot(pageB, '12-conflict-restored-manual-unsaved.png')
+  await editorB.fill(pageAContent)
+  await pageB.waitForTimeout(100)
+  await materialCardB.getByRole('button', { name: '丢弃保留的冲突文本' }).click()
+  check((await materialCardB.locator('[aria-label="冲突文本保留区"]').count()) === 0, '可手动丢弃核对完的冲突文本')
   await pageB.close()
 
   // ---------------------------------------------------------------------------
-  // 6. 未解决断言分支：修改后不能确认，删改重新核验后可确认
+  // 6. 写入成功但详情刷新失败（编辑路径）：阻止继续确认并恢复最新详情
   // ---------------------------------------------------------------------------
-  const unsupportedContent = `${pageAContent}\n我精通量子计算。`
+  const editRefreshContent = '您好，我是林知夏。\n我掌握 Python。\n感谢您阅读这份合成求职信，这是刷新失败测试后的正文。'
+  failNextDetailGetForA = true
+  await editor.fill(editRefreshContent)
+  await materialCard.getByRole('button', { name: '保存修改并重新核验' }).click()
+  await sheet.getByText(/材料修改已保存并重新核验，但刷新投递详情失败/).waitFor({ state: 'visible' })
+  check(await workspace.getByText('投递详情已过期，材料与审批操作已暂停').isVisible(), '编辑写入成功但刷新失败时明确标记详情过期')
+  check((await sheet.getByText(/已保存修改并重新核验事实依据/).count()) === 0, '编辑刷新失败时不显示完整成功提示')
+  check(await materialCard.getByRole('button', { name: '保存修改并重新核验' }).isDisabled(), '详情过期时禁止继续保存或确认')
+  const backendAfterEditRefreshFailure = await fetchDetailForCompany('青禾验收合成科技')
+  check(
+    backendAfterEditRefreshFailure.detail.materials[0].revision === 2
+      && backendAfterEditRefreshFailure.detail.materials[0].draft.content === editRefreshContent,
+    '编辑刷新失败时后端已实际保存修改',
+  )
+  await shot(page, '13-edit-write-refresh-failed.png')
+  await workspace.getByRole('button', { name: /重新加载投递详情/ }).click()
+  await page.waitForFunction(
+    (expected) => {
+      const card = document.querySelector('article.material-card')
+      const textarea = card?.querySelector('textarea')
+      return textarea && textarea.value === expected
+        && !document.body.innerText.includes('投递详情已过期，材料与审批操作已暂停')
+    },
+    editRefreshContent,
+  )
+  check((await materialCard.locator('textarea').inputValue()) === editRefreshContent, '编辑刷新失败后重载成功展示已保存正文')
+  const currentSavedContent = editRefreshContent
+
+  // ---------------------------------------------------------------------------
+  // 7. 未保存正文禁止人工确认；编辑正文清空确认勾选
+  // ---------------------------------------------------------------------------
+  const confirmAck = materialCard.locator('label').filter({ hasText: '我已逐项核对正文与事实依据' }).locator('input[type=checkbox]')
+  const materialConfirmButton = materialCard.getByRole('button', { name: '人工确认并生成快照' })
+  await confirmAck.check()
+  check(await materialConfirmButton.isEnabled(), '未保存修改时勾选确认后可人工确认')
+  const unsupportedContent = `${currentSavedContent}\n我精通量子计算。`
   await materialCard.locator('textarea').fill(unsupportedContent)
+  check((await confirmAck.isChecked()) === false, '正文修改后自动清空人工确认勾选状态')
+  check(await confirmAck.isDisabled(), '存在未保存正文时禁止勾选人工确认')
+  check(await materialConfirmButton.isDisabled(), '存在未保存正文时禁止人工确认')
+  check((await materialCard.getByText(/正文有未保存修改，请先保存并重新核验后再人工确认/).count()) > 0, '未保存正文显示禁止确认原因')
+  await shot(page, '14-unsaved-content-confirm-blocked.png')
   await materialCard.getByRole('button', { name: '保存修改并重新核验' }).click()
   await materialCard.getByText(/未解决断言 · [1-9]\d* 条/).waitFor({ state: 'visible' })
   check((await materialCard.getByText(/我精通量子计算/).count()) > 0, '重新核验展示未解决断言')
   check(await materialCard.getByRole('button', { name: '人工确认并生成快照' }).isDisabled(), '存在未解决断言时不能人工确认')
   check(await materialCard.getByRole('checkbox').last().isDisabled(), '存在未解决断言时禁用人工确认勾选')
-  await shot(page, '10-material-unresolved-claims.png')
+  await shot(page, '15-material-unresolved-claims.png')
 
   const finalContent = '您好，我是林知夏。\n我掌握 Python。\n感谢您阅读这份合成求职信，我期待与团队进一步沟通。'
   await materialCard.locator('textarea').fill(finalContent)
   await materialCard.getByRole('button', { name: '保存修改并重新核验' }).click()
   await page.waitForFunction(() => !document.body.innerText.includes('未解决断言'))
   check((await materialCard.locator('textarea').inputValue()) === finalContent, '删改后重新核验保存成功')
-  check((await materialCard.getByRole('button', { name: '人工确认并生成快照' }).isDisabled()), '未勾选人工确认前按钮保持禁用')
+  check(await materialCard.getByRole('button', { name: '人工确认并生成快照' }).isDisabled(), '未勾选人工确认前按钮保持禁用')
   await materialCard.locator('label').filter({ hasText: '我已逐项核对正文与事实依据' }).locator('input[type=checkbox]').check()
   await materialCard.getByRole('button', { name: '人工确认并生成快照' }).click()
   await sheet.getByText(/已由你人工确认并生成材料快照/).waitFor({ state: 'visible' })
@@ -424,13 +541,31 @@ try {
   check((await approvalSelect.innerText()).includes('请选择已确认材料快照'), '审批材料默认留空不预选')
   const createApprovalButton = sheet.getByRole('button', { name: '发起模拟投递审批' })
   check(await createApprovalButton.isDisabled(), '未主动选材不能发起审批')
-  await shot(page, '11-material-confirmed-approval-empty.png')
+  await shot(page, '16-material-confirmed-approval-empty.png')
   await selectOption(page, '选择用于模拟投递审批的已确认材料', '求职信')
   check(await createApprovalButton.isEnabled(), '主动选择已确认材料后可发起审批')
-  await shot(page, '12-material-selected-approval-ready.png')
 
   // ---------------------------------------------------------------------------
-  // 7. 审批：等待/拒绝无回执；批准后只一次状态转换 + 一份 simulated 回执
+  // 8. 旧确认材料的审批选择：未保存正文时清空选择并禁止审批
+  // ---------------------------------------------------------------------------
+  const confirmedUnsavedContent = `${finalContent}\n（未保存的审批前修改）`
+  await materialCard.locator('textarea').fill(confirmedUnsavedContent)
+  check((await approvalSelect.innerText()).includes('请选择已确认材料快照'), '修改旧确认材料正文后清空审批选择')
+  check(await createApprovalButton.isDisabled(), '旧确认材料存在未保存正文时禁止发起审批')
+  check(await sheet.getByText(/以下材料存在未保存正文修改/).isVisible(), '旧确认材料未保存正文时给出审批引导')
+  await approvalSelect.click()
+  const confirmedOptionText = await page.getByRole('option').first().innerText()
+  check(confirmedOptionText.includes('含未保存修改'), '旧确认材料审批选项标注含未保存修改')
+  await page.keyboard.press('Escape')
+  await shot(page, '17-confirmed-unsaved-edit-clears-approval.png')
+  await materialCard.locator('textarea').fill(finalContent)
+  check((await sheet.getByText(/以下材料存在未保存正文修改/).count()) === 0, '恢复正文后旧确认材料审批提示清除')
+  await selectOption(page, '选择用于模拟投递审批的已确认材料', '求职信')
+  check(await createApprovalButton.isEnabled(), '主动选择已确认材料后可发起审批')
+  await shot(page, '18-material-selected-approval-ready.png')
+
+  // ---------------------------------------------------------------------------
+  // 9. 审批：等待/拒绝无回执；批准后只一次状态转换 + 一份 simulated 回执
   // ---------------------------------------------------------------------------
   const submittedTimelineCount = () => sheet.locator('.timeline__item').filter({ hasText: '待投递 → 已投递' }).count()
   await createApprovalButton.click()
@@ -440,13 +575,13 @@ try {
   check((await sheet.getByText('待投递').count()) > 0, '等待审批时投递仍为待投递')
   check((await submittedTimelineCount()) === 0, '等待审批时没有状态转换事件')
   check((await approvalCard.getByText(/回执渠道/).count()) === 0, '等待审批时没有回执')
-  await shot(page, '13-approval-pending-no-receipt.png')
+  await shot(page, '19-approval-pending-no-receipt.png')
 
   await approvalCard.getByRole('button', { name: '拒绝投递' }).click()
   await approvalCard.getByText(/已拒绝，未执行投递/).waitFor({ state: 'visible' })
   check((await submittedTimelineCount()) === 0, '拒绝审批不产生状态转换')
   check((await approvalCard.getByText(/回执渠道/).count()) === 0, '拒绝审批没有回执')
-  await shot(page, '14-approval-rejected-no-receipt.png')
+  await shot(page, '20-approval-rejected-no-receipt.png')
 
   // 重新发起第二次审批并批准；同一材料快照仍被主动选中或需再次选择。
   if (!(await createApprovalButton.isEnabled())) {
@@ -467,7 +602,7 @@ try {
   check((await executedCard.innerText()).includes('simulated'), '批准后显示 channel=simulated 回执')
   check((await submittedTimelineCount()) === 1, '批准后只产生一次状态转换')
   check((await sheet.getByText('已投递').count()) > 0, '批准后投递状态变为已投递')
-  await shot(page, '15-simulated-submit-receipt.png')
+  await shot(page, '21-simulated-submit-receipt.png')
 
   await sheet.getByRole('button', { name: '刷新投递详情' }).click()
   await page.waitForTimeout(800)
@@ -475,7 +610,7 @@ try {
   check((await sheet.getByText('已投递').count()) > 0, '刷新后仍为已投递')
   check((await sheet.locator('[aria-label="模拟投递人工审批"]').count()) === 2, '刷新后审批记录不重复生成')
   check((await page.getByRole('button', { name: '刷新投递详情' }).isVisible()), '刷新动作完成')
-  await shot(page, '16-after-refresh-idempotent.png')
+  await shot(page, '22-after-refresh-idempotent.png')
 
   // 只读校验真实后端事实（不是驱动流程的写接口）
   const workspaceResponse = await fetch(`${apiUrl}/api/applications/workspace`)
@@ -499,6 +634,113 @@ try {
     approvals: detail.approvals.map((item) => ({ status: item.executionStatus, channel: item.receipt?.channel ?? null })),
     materialRevision: detail.materials[0].revision,
   }))
+
+  // ---------------------------------------------------------------------------
+  // 10. 简历版本切换：旧草稿提示重新生成、历史确认快照保留、新草稿绑定 V2
+  // ---------------------------------------------------------------------------
+  await sheet.getByRole('button', { name: '关闭投递详情' }).click()
+  await sheet.waitFor({ state: 'hidden' })
+  const throwaway = await openDetail('青禾引导合成科技')
+  const sheetT = throwaway.sheet
+  let workspaceT = throwaway.workspace
+  await workspaceT.getByText(/可信上下文已就绪/).waitFor({ state: 'visible' })
+  const consentCheckboxT = () => workspaceT.locator('label').filter({ hasText: '我已知悉并同意' }).locator('input[type=checkbox]')
+
+  // 在 V1 下先确认一份求职信，再保留一份未确认的打招呼话术草稿。
+  await selectOption(page, '选择要生成的材料类型', '求职信')
+  await consentCheckboxT().check()
+  await workspaceT.getByRole('button', { name: /生成材料草稿/ }).click()
+  const coverCardT = workspaceT.locator('article.material-card').filter({ hasText: '求职信' }).first()
+  await coverCardT.waitFor({ state: 'visible' })
+  await coverCardT.locator('label').filter({ hasText: '我已逐项核对正文与事实依据' }).locator('input[type=checkbox]').check()
+  await coverCardT.getByRole('button', { name: '人工确认并生成快照' }).click()
+  await sheetT.getByText(/已由你人工确认并生成材料快照/).waitFor({ state: 'visible' })
+  await coverCardT.getByText(/确认快照/).first().waitFor({ state: 'visible' })
+
+  await selectOption(page, '选择要生成的材料类型', '打招呼话术')
+  await consentCheckboxT().check()
+  await workspaceT.getByRole('button', { name: /生成材料草稿/ }).click()
+  const greetingCardT = workspaceT.locator('article.material-card').filter({ hasText: '打招呼话术' }).first()
+  await greetingCardT.waitFor({ state: 'visible' })
+  const throwawayBefore = await fetchDetailForCompany('青禾引导合成科技')
+  const oldCover = throwawayBefore.detail.materials.find((item) => item.material_type === 'cover_letter')
+  const oldGreeting = throwawayBefore.detail.materials.find((item) => item.material_type === 'greeting')
+  const v1ResumeAt = oldCover.confirmed.resume_confirmed_at
+  check(
+    Date.parse(oldGreeting.draft.resume_confirmed_at) === Date.parse(v1ResumeAt),
+    '切换前草稿与确认快照均绑定 V1 简历',
+  )
+
+  await page.goto(`${webUrl}/resume`, { waitUntil: 'networkidle' })
+  await page.getByRole('region', { name: '简历确认状态' }).getByText(/当前简历已确认/).waitFor({ state: 'visible' })
+  await page.getByRole('button', { name: '编辑信息' }).click()
+  await page.getByPlaceholder('按实际信息填写').fill('林知夏（V2）')
+  await page.getByRole('button', { name: '保存草稿' }).click()
+  await page.getByRole('button', { name: '编辑信息' }).waitFor({ state: 'visible' })
+  await page.getByRole('region', { name: '简历待确认状态' }).waitFor({ state: 'visible' })
+  await page.getByRole('button', { name: /确认并使用 V2/ }).click()
+  const v2ConfirmDialog = page.getByRole('dialog').filter({ hasText: '确认并使用这份简历' })
+  await v2ConfirmDialog.waitFor({ state: 'visible' })
+  await v2ConfirmDialog.getByRole('checkbox').check()
+  await v2ConfirmDialog.getByRole('button', { name: /确认并生成 V2/ }).click()
+  await page.getByRole('region', { name: '简历确认状态' }).getByText(/当前生效版本 V2/).waitFor({ state: 'visible' })
+  const activeInfo = await (await fetch(`${apiUrl}/api/resumes/active`)).json()
+
+  await page.goto(`${webUrl}/applications`, { waitUntil: 'networkidle' })
+  const throwawayAfterSwitch = await openDetail('青禾引导合成科技')
+  workspaceT = throwawayAfterSwitch.workspace
+  const sheetAfterSwitch = throwawayAfterSwitch.sheet
+  await workspaceT.getByText(/可信上下文已就绪/).waitFor({ state: 'visible' })
+  const coverCardV2 = workspaceT.locator('article.material-card').filter({ hasText: '求职信' }).first()
+  const greetingCardV2 = workspaceT.locator('article.material-card').filter({ hasText: '打招呼话术' }).first()
+  await coverCardV2.waitFor({ state: 'visible' })
+  await greetingCardV2.waitFor({ state: 'visible' })
+  check((await coverCardV2.getByText(/历史简历版本快照/).count()) > 0, '旧确认快照保留并标注历史简历版本')
+  check((await coverCardV2.getByText(/确认快照/).count()) > 0, '历史确认快照仍完整展示')
+  check((await greetingCardV2.getByText(/草稿基于旧版已确认简历，需重新生成/).count()) > 0, '旧简历草稿明确提示重新生成')
+  check(await greetingCardV2.getByRole('button', { name: '保存修改并重新核验' }).isDisabled(), '旧简历草稿禁止保存修改')
+  check(await greetingCardV2.getByRole('checkbox').last().isDisabled(), '旧简历草稿禁止勾选人工确认')
+  check(await greetingCardV2.getByRole('button', { name: '人工确认并生成快照' }).isDisabled(), '旧简历草稿禁止人工确认')
+  await greetingCardV2.getByText(/草稿基于旧版已确认简历，需重新生成/).scrollIntoViewIfNeeded()
+  await shot(page, '23-resume-v2-stale-draft-history-snapshot.png')
+
+  const approvalSelectT = sheetAfterSwitch.getByRole('combobox', { name: '选择用于模拟投递审批的已确认材料' })
+  await approvalSelectT.waitFor({ state: 'visible' })
+  await approvalSelectT.click()
+  const historicalOptionText = await page.getByRole('option').first().innerText()
+  check(historicalOptionText.includes('历史简历快照'), '历史确认快照在审批选项中明确标注')
+  await page.getByRole('option').first().click()
+  await sheetAfterSwitch.getByText(/所选为历史简历版本快照/).waitFor({ state: 'visible' })
+  check(await sheetAfterSwitch.getByText(/所选为历史简历版本快照/).isVisible(), '选择历史快照后明确提示审批使用历史正文')
+  check(await sheetAfterSwitch.getByRole('button', { name: '发起模拟投递审批' }).isEnabled(), '历史确认快照仍可显式选择用于审批')
+  await sheetAfterSwitch.getByText(/所选为历史简历版本快照/).scrollIntoViewIfNeeded()
+  await shot(page, '24-resume-v2-historical-snapshot-approval-warning.png')
+
+  await greetingCardV2.getByRole('button', { name: '选择此类材料重新生成' }).click()
+  await consentCheckboxT().check()
+  await workspaceT.getByRole('button', { name: /生成材料草稿/ }).click()
+  await sheetAfterSwitch.getByText(/已生成材料草稿/).waitFor({ state: 'visible' })
+  await page.waitForFunction(() => document.querySelectorAll('article.material-card').length === 3)
+  const regeneratedGreetingCard = workspaceT.locator('article.material-card').filter({ hasText: '打招呼话术' }).first()
+  check((await regeneratedGreetingCard.getByText(/草稿基于旧版已确认简历/).count()) === 0, '重新生成的草稿绑定当前已确认简历')
+  check((await workspaceT.locator('article.material-card').filter({ hasText: '求职信' }).first().getByText(/历史简历版本快照/).count()) > 0, '重新生成不覆盖历史确认快照')
+  const regeneratedEditor = regeneratedGreetingCard.locator('textarea')
+  const regeneratedValue = await regeneratedEditor.inputValue()
+  await regeneratedEditor.fill(`${regeneratedValue}\n感谢您关注这个岗位。`)
+  check(await regeneratedGreetingCard.getByRole('button', { name: '保存修改并重新核验' }).isEnabled(), '新简历版本草稿可正常编辑核验')
+  await shot(page, '25-resume-v2-regenerated-draft.png')
+
+  const throwawayAfter = await fetchDetailForCompany('青禾引导合成科技')
+  const oldCoverAfter = throwawayAfter.detail.materials.find((item) => item.material_id === oldCover.material_id)
+  const newGreetingDraft = throwawayAfter.detail.materials.find(
+    (item) => item.material_type === 'greeting'
+      && item.draft
+      && Date.parse(item.draft.resume_confirmed_at) === Date.parse(activeInfo.confirmed_at)
+      && item.material_id !== oldGreeting.material_id,
+  )
+  check(Date.parse(oldCoverAfter.confirmed.resume_confirmed_at) === Date.parse(v1ResumeAt), '切换简历后历史确认快照仍绑定 V1')
+  check(Boolean(newGreetingDraft), '重新生成的草稿绑定当前已确认简历 V2')
+  check(throwawayAfter.detail.materials.length === 3, '重新生成新增工作区且保留历史快照')
 } catch (error) {
   failure = error
   console.error('ACCEPTANCE_FAILED', error.stack || String(error))

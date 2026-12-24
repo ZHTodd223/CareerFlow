@@ -48,6 +48,7 @@ import {
   materialTypeLabel,
 } from "@/lib/applications";
 import type {
+  ApplicationDetail,
   ApplicationMaterial,
   ApplicationStatus,
   ApplicationsController,
@@ -73,9 +74,18 @@ const handoffBusy = ref<"analysis" | "materials" | null>(null);
 const selectedMaterialId = ref("");
 const materialType = ref<MaterialType>("cover_letter");
 const consentToGenerate = ref(false);
+interface ConflictDraftState {
+  content: string;
+  baseRevision: number;
+  baseConfirmedAt: string | null;
+  serverRevision: number | null;
+}
 const materialEdits = reactive<Record<string, string>>({});
 const materialEditBases = reactive<Record<string, string>>({});
 const materialConfirmAcks = reactive<Record<string, boolean>>({});
+const conflictDrafts = reactive<Record<string, ConflictDraftState>>({});
+const conflictReloadError = ref("");
+const generatePanel = ref<HTMLElement | null>(null);
 
 const detail = computed(() => props.controller.detail);
 const application = computed(() => detail.value?.application ?? null);
@@ -99,20 +109,72 @@ const confirmedMaterials = computed(
   () => detail.value?.materials.filter((item) => item.confirmed !== null) ?? [],
 );
 const confirmedMaterialOptions = computed<SelectOption[]>(() =>
-  confirmedMaterials.value.map((item) => ({
-    value: item.material_id,
-    label: `v${item.revision} · ${materialTypeLabel(item.material_type)}`,
-    hint: item.confirmed ? formatActionDate(item.confirmed.confirmed_at) : "",
-  })),
+  confirmedMaterials.value.map((item) => {
+    const hints: string[] = [];
+    if (item.confirmed) hints.push(formatActionDate(item.confirmed.confirmed_at));
+    if (confirmedResumeStale(item)) hints.push("历史简历快照");
+    if (materialDirty(item)) hints.push("含未保存修改");
+    if (item.confirmed && item.draft && item.confirmed.content !== item.draft.content) {
+      hints.push("与当前草稿不一致");
+    }
+    return {
+      value: item.material_id,
+      label: `v${item.revision} · ${materialTypeLabel(item.material_type)}`,
+      hint: hints.join(" · "),
+    };
+  }),
 );
 const confirmedSnapshotSignature = computed(() =>
   confirmedMaterials.value
     .map((item) => `${item.material_id}:${item.revision}:${item.confirmed?.confirmed_at ?? ""}`)
     .join("|"),
 );
+const selectedConfirmedMaterial = computed(
+  () => detail.value?.materials.find((item) => item.material_id === selectedMaterialId.value) ?? null,
+);
+const dirtyConfirmedMaterials = computed(
+  () => confirmedMaterials.value.filter((item) => materialDirty(item)),
+);
+const selectedApprovalBlockedReason = computed(() => {
+  const material = selectedConfirmedMaterial.value;
+  if (!material?.confirmed) return "";
+  if (materialDirty(material)) {
+    return "所选确认快照不包含该材料尚未保存的正文修改；请先保存并重新确认，或恢复服务端草稿正文后再发起审批。";
+  }
+  if (material.draft && material.confirmed.content !== material.draft.content) {
+    return "所选确认快照与当前草稿正文不一致；请重新人工确认后再发起审批。";
+  }
+  return "";
+});
+const selectedOldResumeWarning = computed(() => {
+  const material = selectedConfirmedMaterial.value;
+  if (!material?.confirmed || !confirmedResumeStale(material)) return "";
+  return `所选为历史简历版本快照（确认时绑定简历于 ${formatDateTimeCn(material.confirmed.resume_confirmed_at)}，当前已确认简历为 v${activeResume.value?.version_number ?? "?"}）；审批将使用该历史确认正文，不会自动改用新简历或当前草稿。`;
+});
 const approvalBlocks = computed(
   () => detail.value?.approvals.map((view) => approvalViewToBlock(view)) ?? [],
 );
+
+function sameTimestamp(left: string | null | undefined, right: string | null | undefined): boolean {
+  if (!left || !right) return false;
+  const leftMs = Date.parse(left);
+  const rightMs = Date.parse(right);
+  if (Number.isNaN(leftMs) || Number.isNaN(rightMs)) return left === right;
+  return leftMs === rightMs;
+}
+
+function resumeSnapshotMismatch(resumeConfirmedAt: string | null | undefined): boolean {
+  if (!activeResume.value || !resumeConfirmedAt) return false;
+  return !sameTimestamp(resumeConfirmedAt, activeResume.value.confirmed_at);
+}
+
+function draftResumeStale(material: ApplicationMaterial): boolean {
+  return Boolean(material.draft && resumeSnapshotMismatch(material.draft.resume_confirmed_at));
+}
+
+function confirmedResumeStale(material: ApplicationMaterial): boolean {
+  return Boolean(material.confirmed && resumeSnapshotMismatch(material.confirmed.resume_confirmed_at));
+}
 
 function materialEditKey(material: ApplicationMaterial): string {
   return `${material.revision}:${material.draft?.revision ?? "none"}:${material.draft?.content ?? ""}:${material.confirmed?.confirmed_at ?? "none"}`;
@@ -146,6 +208,14 @@ watch(
 watch(confirmedSnapshotSignature, () => {
   selectedMaterialId.value = "";
 });
+
+watch(
+  () => activeResume.value?.confirmed_at ?? "",
+  () => {
+    selectedMaterialId.value = "";
+    for (const key of Object.keys(materialConfirmAcks)) materialConfirmAcks[key] = false;
+  },
+);
 
 watch(
   () => detail.value?.materials,
@@ -187,39 +257,145 @@ function draftMatchesConfirmed(material: ApplicationMaterial): boolean {
   );
 }
 
+function materialConfirmBlockedReason(material: ApplicationMaterial): string {
+  if (!material.draft) return "";
+  if (draftResumeStale(material)) return "草稿基于旧版已确认简历，请重新生成后再人工确认。";
+  if (materialDirty(material)) return "正文有未保存修改，请先保存并重新核验后再人工确认。";
+  if (material.draft.unsupported_claims.length) {
+    return "仍有未解决断言，修改并保存重新核验后才能人工确认。";
+  }
+  return "";
+}
+
+function handleMaterialEdit(material: ApplicationMaterial): void {
+  materialConfirmAcks[material.material_id] = false;
+  if (selectedMaterialId.value === material.material_id) {
+    selectedMaterialId.value = "";
+  }
+  const conflict = conflictDrafts[material.material_id];
+  if (conflict && materialEdits[material.material_id] !== undefined) {
+    conflict.content = materialEdits[material.material_id] ?? "";
+  }
+}
+
+function prepareRegenerate(type: MaterialType): void {
+  materialType.value = type;
+  consentToGenerate.value = false;
+  generatePanel.value?.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
 async function handleGenerateMaterial(): Promise<void> {
   const applicationId = props.applicationId;
-  if (!applicationId || !materialContextReady.value || !consentToGenerate.value || props.controller.mutating) return;
+  if (
+    !applicationId
+    || !materialContextReady.value
+    || !consentToGenerate.value
+    || props.controller.mutating
+    || props.controller.detailStale
+  ) return;
   const ok = await props.controller.generateMaterial(applicationId, materialType.value, true);
   if (ok) consentToGenerate.value = false;
 }
 
 async function saveMaterialDraft(material: ApplicationMaterial): Promise<void> {
-  if (!material.draft || props.controller.mutating) return;
+  if (!material.draft || props.controller.mutating || props.controller.detailStale || draftResumeStale(material)) return;
   const content = materialEdits[material.material_id] ?? material.draft.content;
-  await props.controller.updateMaterialDraft(
+  const expectedRevision = material.revision;
+  const expectedConfirmedAt = material.confirmed?.confirmed_at ?? null;
+  const ok = await props.controller.updateMaterialDraft(
     material.material_id,
     content,
-    material.revision,
-    material.confirmed?.confirmed_at ?? null,
+    expectedRevision,
+    expectedConfirmedAt,
   );
+  if (!ok && props.controller.materialConflict) {
+    conflictDrafts[material.material_id] = {
+      content,
+      baseRevision: expectedRevision,
+      baseConfirmedAt: expectedConfirmedAt,
+      serverRevision: null,
+    };
+    conflictReloadError.value = "";
+    return;
+  }
+  if (ok && !props.controller.detailStale) {
+    const conflict = conflictDrafts[material.material_id];
+    if (conflict && conflict.content.trim() === content.trim()) {
+      delete conflictDrafts[material.material_id];
+    }
+  }
 }
 
 async function confirmMaterial(material: ApplicationMaterial): Promise<void> {
-  if (!material.draft || props.controller.mutating || !materialConfirmAcks[material.material_id]) return;
+  if (
+    !material.draft
+    || props.controller.mutating
+    || props.controller.detailStale
+    || !materialConfirmAcks[material.material_id]
+    || materialConfirmBlockedReason(material)
+  ) return;
+  const expectedRevision = material.revision;
+  const expectedConfirmedAt = material.confirmed?.confirmed_at ?? null;
   const ok = await props.controller.confirmMaterial(
     material.material_id,
-    material.revision,
-    material.confirmed?.confirmed_at ?? null,
+    expectedRevision,
+    expectedConfirmedAt,
     true,
   );
+  if (!ok && props.controller.materialConflict) {
+    conflictDrafts[material.material_id] = {
+      content: material.draft.content,
+      baseRevision: expectedRevision,
+      baseConfirmedAt: expectedConfirmedAt,
+      serverRevision: null,
+    };
+    conflictReloadError.value = "";
+  }
   if (ok) materialConfirmAcks[material.material_id] = false;
 }
 
+function recordConflictServerRevisions(detailValue: ApplicationDetail | null): void {
+  if (!detailValue) return;
+  for (const [materialId, conflict] of Object.entries(conflictDrafts)) {
+    const material = detailValue.materials.find((item) => item.material_id === materialId);
+    conflict.serverRevision = material ? material.revision : null;
+  }
+}
+
 async function reloadAfterConflict(): Promise<void> {
-  if (!props.applicationId || props.controller.detailLoading) return;
-  resetMaterialDrafts();
-  await reloadDetail();
+  const applicationId = props.applicationId;
+  if (!applicationId || props.controller.detailLoading) return;
+  conflictReloadError.value = "";
+  const result = await props.controller.loadDetail(applicationId);
+  if (!result) {
+    conflictReloadError.value = props.controller.detailError || "读取投递详情失败";
+    return;
+  }
+  props.controller.clearFeedback();
+  selectedMaterialId.value = "";
+  recordConflictServerRevisions(result);
+  for (const [materialId, conflict] of Object.entries(conflictDrafts)) {
+    const material = result.materials.find((item) => item.material_id === materialId);
+    if (!material?.draft) continue;
+    materialEditBases[materialId] = materialEditKey(material);
+    materialEdits[materialId] = material.draft.content;
+    materialConfirmAcks[materialId] = false;
+    conflict.serverRevision = material.revision;
+  }
+}
+
+function restoreConflictDraft(materialId: string): void {
+  const conflict = conflictDrafts[materialId];
+  const material = detail.value?.materials.find((item) => item.material_id === materialId);
+  if (!conflict || !material?.draft || conflict.serverRevision === null || draftResumeStale(material)) return;
+  materialEdits[materialId] = conflict.content;
+  materialConfirmAcks[materialId] = false;
+  if (selectedMaterialId.value === materialId) selectedMaterialId.value = "";
+}
+
+function discardConflictDraft(materialId: string): void {
+  delete conflictDrafts[materialId];
+  if (!Object.keys(conflictDrafts).length) conflictReloadError.value = "";
 }
 
 const timeline = computed(() => {
@@ -307,14 +483,25 @@ async function confirmTransition(): Promise<void> {
 
 async function reloadDetail(): Promise<void> {
   if (!props.applicationId || props.controller.detailLoading) return;
-  props.controller.clearFeedback();
-  await props.controller.loadDetail(props.applicationId);
+  conflictReloadError.value = "";
+  const result = await props.controller.loadDetail(props.applicationId);
+  if (result) {
+    props.controller.clearFeedback();
+    recordConflictServerRevisions(result);
+  }
 }
 
 async function createApproval(): Promise<void> {
   const applicationId = props.applicationId;
   const materialId = selectedMaterialId.value;
-  if (!applicationId || !materialId || approvalBusy.value || props.controller.mutating) return;
+  if (
+    !applicationId
+    || !materialId
+    || approvalBusy.value
+    || props.controller.mutating
+    || props.controller.detailStale
+    || selectedApprovalBlockedReason.value
+  ) return;
   approvalBusy.value = true;
   const ok = await props.controller.createApproval(applicationId, materialId);
   approvalBusy.value = false;
@@ -322,7 +509,7 @@ async function createApproval(): Promise<void> {
 }
 
 async function handleApprovalDecision(taskId: string, decision: "approved" | "rejected"): Promise<void> {
-  if (approvalBusy.value || props.controller.mutating) return;
+  if (approvalBusy.value || props.controller.mutating || props.controller.detailStale) return;
   approvalBusy.value = true;
   const ok = await props.controller.decideApproval(taskId, decision);
   approvalBusy.value = false;
@@ -330,7 +517,7 @@ async function handleApprovalDecision(taskId: string, decision: "approved" | "re
 }
 
 async function handleApprovalResume(taskId: string): Promise<void> {
-  if (approvalBusy.value || props.controller.mutating) return;
+  if (approvalBusy.value || props.controller.mutating || props.controller.detailStale) return;
   approvalBusy.value = true;
   const ok = await props.controller.resumeApproval(taskId);
   approvalBusy.value = false;
@@ -614,7 +801,28 @@ function handleSheetOpen(value: boolean): void {
                 <span>可信上下文已就绪：当前已确认简历 v{{ activeResume?.version_number }}（确认于 {{ formatDateTimeCn(activeResume?.confirmed_at) }}）与投递岗位快照一致。</span>
               </div>
 
-              <div class="mt-3 rounded-[10px] border border-[#E6E8F5] bg-[#FAFAFE] px-3 py-3">
+              <div
+                v-if="props.controller.detailStale && !props.controller.materialConflict"
+                class="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[#F0C7C7] bg-[#FFF3F3] px-3 py-2.5 text-[11.5px] leading-relaxed text-[#9B3E49]"
+                role="alert"
+              >
+                <div class="min-w-0 flex-1">
+                  <p class="font-medium">投递详情已过期，材料与审批操作已暂停</p>
+                  <p class="mt-1">{{ props.controller.detailError || props.controller.error || '当前详情可能不是服务端最新版本。' }}</p>
+                  <p class="mt-1">请先重新加载投递详情并在刷新成功后继续；刷新成功前禁止生成、人工确认或审批，避免重复生成或基于旧版本操作。</p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  class="!h-7 !shrink-0 !text-[11px]"
+                  :disabled="props.controller.detailLoading"
+                  @click="reloadDetail"
+                >
+                  <RefreshCw :size="12" class="mr-1" />重新加载投递详情
+                </Button>
+              </div>
+
+              <div ref="generatePanel" class="mt-3 rounded-[10px] border border-[#E6E8F5] bg-[#FAFAFE] px-3 py-3">
                 <div class="flex flex-col gap-2 sm:flex-row sm:items-end">
                   <label class="min-w-0 flex-1">
                     <span class="mb-1 block text-[10.5px] font-medium text-[#7B8097]">材料类型</span>
@@ -623,13 +831,13 @@ function handleSheetOpen(value: boolean): void {
                       :options="materialTypeOptions"
                       aria-label="选择要生成的材料类型"
                       class="!w-full"
-                      :disabled="props.controller.mutating"
+                      :disabled="props.controller.mutating || props.controller.detailStale"
                     />
                   </label>
                   <Button
                     size="sm"
                     class="!h-9 !shrink-0 !bg-[#6366F1] !px-3.5 !text-[11.5px] hover:!bg-[#5558E3]"
-                    :disabled="!materialContextReady || !consentToGenerate || props.controller.mutating"
+                    :disabled="!materialContextReady || !consentToGenerate || props.controller.mutating || props.controller.detailStale"
                     @click="handleGenerateMaterial"
                   >
                     <LoaderCircle v-if="props.controller.materialBusy" :size="13" class="mr-1 animate-spin" />
@@ -642,7 +850,7 @@ function handleSheetOpen(value: boolean): void {
                     v-model="consentToGenerate"
                     type="checkbox"
                     class="mt-0.5 accent-[#6366F1]"
-                    :disabled="!materialContextReady || props.controller.mutating"
+                    :disabled="!materialContextReady || props.controller.mutating || props.controller.detailStale"
                   />
                   <span>
                     {{ isMock
@@ -658,7 +866,7 @@ function handleSheetOpen(value: boolean): void {
                 class="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[#F0D3A8] bg-[#FFF8EC] px-3 py-2.5 text-[11.5px] leading-relaxed text-[#8A5A12]"
                 role="alert"
               >
-                <span class="min-w-0 flex-1">检测到材料版本或确认状态冲突：你的未保存文本已保留。请先重新加载最新版本，再核对是否需要重新保存。</span>
+                <span class="min-w-0 flex-1">检测到材料版本或确认状态冲突：你的文本已独立保留，可先重新加载最新版本核对，再手动决定是否恢复；不会自动覆盖服务端版本。</span>
                 <Button
                   variant="outline"
                   size="sm"
@@ -668,6 +876,13 @@ function handleSheetOpen(value: boolean): void {
                 >
                   <RefreshCw :size="12" class="mr-1" />重新加载投递详情
                 </Button>
+              </div>
+              <div
+                v-if="props.controller.materialConflict && conflictReloadError"
+                class="mt-2 rounded-[9px] border border-[#F3C7C7] bg-[#FFF1F1] px-3 py-2.5 text-[11.5px] leading-relaxed text-[#B43B47]"
+                role="alert"
+              >
+                重新加载投递详情失败：{{ conflictReloadError }}。你保留的冲突文本未丢失，可稍后重试重新加载；不会自动覆盖服务端版本。
               </div>
 
               <div v-if="!detail.materials.length" class="detail-empty mt-2.5">
@@ -700,6 +915,13 @@ function handleSheetOpen(value: boolean): void {
                     <p class="mt-1 text-[10.5px] leading-relaxed text-[#7A7F96]">
                       确认于 {{ formatDateTimeCn(material.confirmed.confirmed_at) }} · 简历快照确认于 {{ formatDateTimeCn(material.confirmed.resume_confirmed_at) }}
                     </p>
+                    <p
+                      v-if="confirmedResumeStale(material)"
+                      class="mt-2 rounded-[8px] border border-[#F0D3A8] bg-[#FFF8EC] px-2.5 py-2 text-[10.5px] leading-relaxed text-[#8A5A12]"
+                      role="status"
+                    >
+                      历史简历版本快照：该确认快照绑定的是旧版已确认简历（确认于 {{ formatDateTimeCn(material.confirmed.resume_confirmed_at) }}），当前已确认简历为 v{{ activeResume?.version_number ?? '?' }}（确认于 {{ formatDateTimeCn(activeResume?.confirmed_at) }}）。历史快照保持不变，不会自动改写；如需基于新简历的材料，请重新生成并人工确认。
+                    </p>
                     <p class="mt-2 whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-[#4F546B]">{{ material.confirmed.content }}</p>
                     <div class="mt-2">
                       <p class="text-[10.5px] font-medium text-[#5E6380]">确认时的事实依据 · {{ material.confirmed.facts.length }} 条</p>
@@ -723,6 +945,64 @@ function handleSheetOpen(value: boolean): void {
                     <div class="flex flex-wrap items-center justify-between gap-1.5">
                       <p class="text-[10.5px] font-medium text-[#666B82]">草稿 v{{ material.draft.revision }} · 材料版本 v{{ material.revision }}</p>
                       <span class="text-[10px] text-[#8A8EA4]">草稿简历确认于 {{ formatDateTimeCn(material.draft.resume_confirmed_at) }}</span>
+                    </div>
+                    <div
+                      v-if="draftResumeStale(material)"
+                      class="mt-2 rounded-[8px] border border-[#F0D3A8] bg-[#FFF8EC] px-2.5 py-2 text-[10.5px] leading-relaxed text-[#8A5A12]"
+                      role="alert"
+                    >
+                      <p class="font-medium">草稿基于旧版已确认简历，需重新生成</p>
+                      <p class="mt-1">
+                        草稿生成时简历确认于 {{ formatDateTimeCn(material.draft.resume_confirmed_at) }}；当前已确认简历为 v{{ activeResume?.version_number ?? '?' }}（确认于 {{ formatDateTimeCn(activeResume?.confirmed_at) }}）。为避免把旧简历内容带入新材料，该草稿已禁止保存修改和人工确认；已有历史确认快照保留不变。
+                      </p>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        class="mt-2 !h-7 !text-[10.5px]"
+                        :disabled="props.controller.mutating || props.controller.detailStale || !materialContextReady"
+                        @click="prepareRegenerate(material.material_type)"
+                      >
+                        选择此类材料重新生成
+                      </Button>
+                    </div>
+                    <div
+                      v-if="conflictDrafts[material.material_id]"
+                      class="mt-2 rounded-[8px] border border-[#F0D3A8] bg-[#FFF8EC] px-2.5 py-2 text-[10.5px] leading-relaxed text-[#8A5A12]"
+                      role="status"
+                      aria-label="冲突文本保留区"
+                    >
+                      <p class="font-medium">已独立保留你发生冲突时的文本（尚未保存，不会自动覆盖服务端版本）</p>
+                      <p class="mt-1">
+                        服务端最新：材料版本 v{{ material.revision }}<template v-if="material.draft"> · 草稿 v{{ material.draft.revision }}</template>；
+                        {{ conflictDrafts[material.material_id].serverRevision === null ? '尚未成功重新加载最新详情' : `已核对服务端 v${conflictDrafts[material.material_id].serverRevision}` }}
+                      </p>
+                      <details class="mt-1">
+                        <summary class="cursor-pointer underline underline-offset-2">查看保留的冲突文本</summary>
+                        <pre class="mt-1 whitespace-pre-wrap break-words font-sans text-[10.5px] leading-relaxed text-[#6B4A12]">{{ conflictDrafts[material.material_id].content }}</pre>
+                      </details>
+                      <div class="mt-2 flex flex-wrap gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          class="!h-7 !text-[10.5px]"
+                          :disabled="props.controller.mutating || props.controller.detailStale || conflictDrafts[material.material_id].serverRevision === null || draftResumeStale(material)"
+                          @click="restoreConflictDraft(material.material_id)"
+                        >
+                          恢复冲突文本到编辑框
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          class="!h-7 !text-[10.5px]"
+                          :disabled="props.controller.mutating"
+                          @click="discardConflictDraft(material.material_id)"
+                        >
+                          丢弃保留的冲突文本
+                        </Button>
+                      </div>
+                      <p v-if="conflictDrafts[material.material_id].serverRevision === null" class="mt-1.5">
+                        请先点击上方「重新加载投递详情」并成功看到服务端最新版本后，再决定是否恢复；恢复后仍需你手动保存。
+                      </p>
                     </div>
                     <div
                       v-if="material.draft.unsupported_claims.length"
@@ -763,7 +1043,8 @@ function handleSheetOpen(value: boolean): void {
                         rows="6"
                         :aria-label="`编辑${materialTypeLabel(material.material_type)}正文`"
                         class="mt-1 w-full resize-y rounded-[9px] border border-[#DFE2EE] bg-white px-3 py-2.5 text-[11.5px] leading-relaxed text-[#30324C] outline-none focus:border-[#AEB3F7] focus:ring-4 focus:ring-[#6366F1]/10"
-                        :disabled="props.controller.mutating"
+                        :disabled="props.controller.mutating || props.controller.detailStale || draftResumeStale(material)"
+                        @input="handleMaterialEdit(material)"
                       />
                     </label>
                     <div class="mt-2 flex flex-wrap items-center gap-2">
@@ -771,7 +1052,7 @@ function handleSheetOpen(value: boolean): void {
                         variant="outline"
                         size="sm"
                         class="!h-8 !text-[11.5px]"
-                        :disabled="props.controller.mutating || !materialDirty(material) || !(materialEdits[material.material_id] ?? '').trim()"
+                        :disabled="props.controller.mutating || props.controller.detailStale || draftResumeStale(material) || !materialDirty(material) || !(materialEdits[material.material_id] ?? '').trim()"
                         @click="saveMaterialDraft(material)"
                       >
                         <LoaderCircle v-if="props.controller.materialBusy" :size="12" class="mr-1 animate-spin" />
@@ -787,22 +1068,22 @@ function handleSheetOpen(value: boolean): void {
                           v-model="materialConfirmAcks[material.material_id]"
                           type="checkbox"
                           class="mt-0.5 accent-[#6366F1]"
-                          :disabled="props.controller.mutating || material.draft.unsupported_claims.length > 0"
+                          :disabled="props.controller.mutating || props.controller.detailStale || Boolean(materialConfirmBlockedReason(material))"
                         />
                         <span>我已逐项核对正文与事实依据，确认生成不可变快照；确认仅代表你本人认可，系统不独立验证经历真实性。</span>
                       </label>
                       <Button
                         size="sm"
                         class="mt-2 !h-8 !bg-[#0E9F7A] !px-3 !text-[11.5px] hover:!bg-[#0B8A6A]"
-                        :disabled="props.controller.mutating || !materialConfirmAcks[material.material_id] || material.draft.unsupported_claims.length > 0"
+                        :disabled="props.controller.mutating || props.controller.detailStale || !materialConfirmAcks[material.material_id] || Boolean(materialConfirmBlockedReason(material))"
                         @click="confirmMaterial(material)"
                       >
                         <LoaderCircle v-if="props.controller.materialBusy" :size="12" class="mr-1 animate-spin" />
                         <ShieldCheck v-else :size="12" class="mr-1" />
                         人工确认并生成快照
                       </Button>
-                      <p v-if="material.draft.unsupported_claims.length" class="mt-1.5 text-[10.5px] leading-relaxed text-[#9A5B0B]">
-                        仍有未解决断言，修改并保存重新核验后才能人工确认。
+                      <p v-if="materialConfirmBlockedReason(material)" class="mt-1.5 text-[10.5px] leading-relaxed text-[#9A5B0B]">
+                        {{ materialConfirmBlockedReason(material) }}
                       </p>
                     </div>
                     <p v-else class="mt-2 text-[10.5px] leading-relaxed text-[#0A765C]">
@@ -853,6 +1134,14 @@ function handleSheetOpen(value: boolean): void {
                   </div>
                 </div>
 
+                <p
+                  v-if="props.controller.detailStale"
+                  class="mt-2 rounded-[8px] border border-[#F0C7C7] bg-[#FFF3F3] px-2.5 py-2 text-[10.5px] leading-relaxed text-[#9B3E49]"
+                  role="alert"
+                >
+                  投递详情已过期，审批选择与处理已暂停；请先重新加载投递详情成功后再继续。
+                </p>
+
                 <template v-if="confirmedMaterials.length">
                   <div class="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
                     <label class="min-w-0 flex-1">
@@ -863,13 +1152,13 @@ function handleSheetOpen(value: boolean): void {
                         placeholder="请选择已确认材料快照"
                         aria-label="选择用于模拟投递审批的已确认材料"
                         class="!w-full"
-                        :disabled="props.controller.mutating"
+                        :disabled="props.controller.mutating || props.controller.detailStale"
                       />
                     </label>
                     <Button
                       size="sm"
                       class="!h-9 !shrink-0 !bg-[#6366F1] !px-3.5 !text-[11.5px] hover:!bg-[#5558E3]"
-                      :disabled="!selectedMaterialId || props.controller.mutating"
+                      :disabled="!selectedMaterialId || props.controller.mutating || props.controller.detailStale || Boolean(selectedApprovalBlockedReason)"
                       @click="createApproval"
                     >
                       <LoaderCircle v-if="approvalBusy || props.controller.mutating" :size="13" class="mr-1 animate-spin" />
@@ -879,6 +1168,27 @@ function handleSheetOpen(value: boolean): void {
                   <p class="mt-2 text-[10.5px] leading-relaxed text-[#8A8EA4]">
                     必须由你主动选择一份已确认材料后才能发起审批；切换投递或材料快照变化会清空选择。审批任务会绑定当前选择的材料版本与确认快照，重复点击会复用同一有效任务。
                   </p>
+                  <p
+                    v-if="dirtyConfirmedMaterials.length"
+                    class="mt-2 rounded-[8px] border border-[#F0D3A8] bg-[#FFF8EC] px-2.5 py-2 text-[10.5px] leading-relaxed text-[#8A5A12]"
+                    role="status"
+                  >
+                    以下材料存在未保存正文修改：{{ dirtyConfirmedMaterials.map((item) => materialTypeLabel(item.material_type)).join('、') }}。确认快照不包含这些修改，相关审批选择已清空；请先保存并重新确认，或恢复原正文后再发起审批。
+                  </p>
+                  <p
+                    v-if="selectedApprovalBlockedReason"
+                    class="mt-2 rounded-[8px] border border-[#F0C7C7] bg-[#FFF3F3] px-2.5 py-2 text-[10.5px] leading-relaxed text-[#9B3E49]"
+                    role="alert"
+                  >
+                    {{ selectedApprovalBlockedReason }}
+                  </p>
+                  <p
+                    v-if="selectedOldResumeWarning"
+                    class="mt-2 rounded-[8px] border border-[#F0D3A8] bg-[#FFF8EC] px-2.5 py-2 text-[10.5px] leading-relaxed text-[#8A5A12]"
+                    role="status"
+                  >
+                    {{ selectedOldResumeWarning }}
+                  </p>
                 </template>
                 <div v-else class="mt-3 rounded-[9px] border border-[#F3D9B1] bg-[#FFF9EE] px-3 py-2.5">
                   <p class="text-[11.5px] leading-relaxed text-[#8A5A12]">
@@ -887,7 +1197,7 @@ function handleSheetOpen(value: boolean): void {
                 </div>
               </div>
 
-              <div v-if="approvalBlocks.length" class="mt-3 space-y-3" :class="{ 'pointer-events-none opacity-70': approvalBusy || props.controller.mutating }">
+              <div v-if="approvalBlocks.length" class="mt-3 space-y-3" :class="{ 'pointer-events-none opacity-70': approvalBusy || props.controller.mutating || props.controller.detailStale }">
                 <HumanApprovalCard
                   v-for="block in approvalBlocks"
                   :key="block.approvalKey"

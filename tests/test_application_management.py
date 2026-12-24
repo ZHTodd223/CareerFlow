@@ -681,6 +681,90 @@ class ApplicationManagementApiTests(unittest.TestCase):
         self.assertEqual(len(reloaded["approvals"]), 1)
         self.assertEqual(reloaded["approvals"][0]["receipt"]["channel"], "simulated")
 
+    def test_resume_version_switch_keeps_history_and_rejects_stale_draft_edit(self):
+        """切换已确认简历后：旧草稿编辑由后端拒绝，历史确认快照保留，新生成绑定新简历版本。"""
+        job = make_job("c5-resume-switch-1", title="简历版本切换实习生", company="版本合成科技")
+        application = self.create_application(job)
+        application_id = application["application_id"]
+        self.app.state.trusted_material_provider = ToolSessionMaterialContextProvider(
+            self.app.state.assistant_service.session_store,
+            confirmed_resume_provider=lambda: self.current_resume,
+        )
+        session_id = self.new_session("简历版本切换")
+        handoff = self.client.post(
+            f"/api/applications/{application_id}/assistant-handoff",
+            json={"session_id": session_id},
+        )
+        self.assertEqual(handoff.status_code, 200, handoff.text)
+
+        old_resume_at = iso_z(self.current_resume.confirmed_at)
+        generated = self.client.post(
+            "/api/materials/generate",
+            json={
+                "session_id": session_id,
+                "application_id": application_id,
+                "material_type": "cover_letter",
+                "consented": True,
+            },
+        )
+        self.assertEqual(generated.status_code, 201, generated.text)
+        confirmed = self.client.post(
+            f"/api/materials/{generated.json()['material_id']}/confirm",
+            json={"acknowledged": True, "expected_revision": 0, "expected_confirmed_at": None},
+        )
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        old_snapshot_at = confirmed.json()["confirmed"]["confirmed_at"]
+        greeting = self.client.post(
+            "/api/materials/generate",
+            json={
+                "session_id": session_id,
+                "application_id": application_id,
+                "material_type": "greeting",
+                "consented": True,
+            },
+        )
+        self.assertEqual(greeting.status_code, 201, greeting.text)
+        greeting_id = greeting.json()["material_id"]
+        self.assertEqual(greeting.json()["draft"]["resume_confirmed_at"], old_resume_at)
+
+        self.current_resume = make_resume(
+            name="林知夏（V2）",
+            confirmed_at=self.now - timedelta(days=1),
+        )
+        new_resume_at = iso_z(self.current_resume.confirmed_at)
+        stale_edit = self.client.patch(
+            f"/api/materials/{greeting_id}/draft",
+            json={
+                "session_id": session_id,
+                "expected_revision": 0,
+                "expected_confirmed_at": None,
+                "content": "旧简历草稿不应被新版本保存。",
+            },
+        )
+        self.assertEqual(stale_edit.status_code, 400, stale_edit.text)
+        self.assertEqual(stale_edit.json()["detail"]["code"], "material_input_invalid")
+
+        detail = self.client.get(f"/api/applications/{application_id}/detail").json()
+        cover = next(item for item in detail["materials"] if item["material_type"] == "cover_letter")
+        self.assertEqual(cover["confirmed"]["confirmed_at"], old_snapshot_at)
+        self.assertEqual(cover["confirmed"]["resume_confirmed_at"], old_resume_at)
+        self.assertEqual(cover["draft"]["content"], "您好！感谢您阅读这份合成材料。")
+        old_greeting = next(item for item in detail["materials"] if item["material_id"] == greeting_id)
+        self.assertEqual(old_greeting["draft"]["content"], "您好！感谢您阅读这份合成材料。")
+
+        regenerated = self.client.post(
+            "/api/materials/generate",
+            json={
+                "session_id": session_id,
+                "application_id": application_id,
+                "material_type": "greeting",
+                "consented": True,
+            },
+        )
+        self.assertEqual(regenerated.status_code, 201, regenerated.text)
+        self.assertEqual(regenerated.json()["draft"]["resume_confirmed_at"], new_resume_at)
+        self.assertNotEqual(regenerated.json()["material_id"], greeting_id)
+
     def test_rejected_approval_does_not_change_application_or_fake_a_receipt(self):
         job = make_job("c5-reject-1", title="测试开发实习生", company="拒绝合成公司")
         application = self.create_application(job)

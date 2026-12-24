@@ -262,6 +262,7 @@ export interface ApplicationsController {
   mutating: boolean;
   materialBusy: boolean;
   materialConflict: boolean;
+  detailStale: boolean;
   error: string;
   notice: string;
   workspace: ApplicationWorkspace | null;
