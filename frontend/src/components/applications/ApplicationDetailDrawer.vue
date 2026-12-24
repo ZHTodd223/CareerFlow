@@ -213,7 +213,15 @@ watch(
   () => activeResume.value?.confirmed_at ?? "",
   () => {
     selectedMaterialId.value = "";
+    consentToGenerate.value = false;
     for (const key of Object.keys(materialConfirmAcks)) materialConfirmAcks[key] = false;
+  },
+);
+
+watch(
+  () => detail.value?.trusted_job?.snapshot_hash ?? "",
+  () => {
+    consentToGenerate.value = false;
   },
 );
 
@@ -293,8 +301,9 @@ async function handleGenerateMaterial(): Promise<void> {
     || props.controller.mutating
     || props.controller.detailStale
   ) return;
-  const ok = await props.controller.generateMaterial(applicationId, materialType.value, true);
-  if (ok) consentToGenerate.value = false;
+  await props.controller.generateMaterial(applicationId, materialType.value, true);
+  // 无论成功或失败都清空本次授权勾选；版本/快照冲突后必须重新查看并重新授权。
+  consentToGenerate.value = false;
 }
 
 async function saveMaterialDraft(material: ApplicationMaterial): Promise<void> {

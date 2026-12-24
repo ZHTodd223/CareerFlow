@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from tests._test_env import TEST_TMP_ROOT
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
@@ -78,8 +79,8 @@ def settings_file_env(path: Path):
 
 class SettingsServiceTestBase(unittest.TestCase):
     def setUp(self) -> None:
-        (ROOT / ".runtime").mkdir(exist_ok=True)
-        self.tmp = tempfile.TemporaryDirectory(prefix="p6c9-settings-", dir=ROOT / ".runtime")
+        TEST_TMP_ROOT.mkdir(parents=True, exist_ok=True)
+        self.tmp = tempfile.TemporaryDirectory(prefix="p6c9-settings-", dir=TEST_TMP_ROOT)
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(_release_chroma_handles)
         self.root = Path(self.tmp.name)

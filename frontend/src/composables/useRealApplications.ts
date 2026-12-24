@@ -155,6 +155,14 @@ export function useRealApplications(): ApplicationsController {
     return err instanceof ApplicationsApiError && err.status === 409 && err.code === "material_conflict";
   }
 
+  function isMaterialContextConflict(err: unknown): boolean {
+    return (
+      err instanceof ApplicationsApiError
+      && err.status === 409
+      && err.code === "material_context_conflict"
+    );
+  }
+
   function materialConflictError(err: ApplicationsApiError): string {
     return `材料版本或确认状态已变化（${err.message}）当前投递详情已过期，你的未保存文本仍独立保留；请先点击“重新加载投递详情”核对最新版本后再继续操作。`;
   }
@@ -214,6 +222,18 @@ export function useRealApplications(): ApplicationsController {
       error.value = "请先勾选明确授权，再调用材料生成。";
       return false;
     }
+    const seenResume = activeResume.value;
+    const seenTrustedJob = detail.value?.trusted_job;
+    if (
+      !seenResume
+      || !seenTrustedJob
+      || seenTrustedJob.matches_application_snapshot !== true
+      || detail.value?.assistant_handoff_available !== true
+    ) {
+      detailStale.value = true;
+      error.value = "所见简历版本或可信岗位快照尚未就绪或已变化，旧授权已清除；请先重新加载投递详情核对当前简历版本与岗位快照后重新授权。";
+      return false;
+    }
     error.value = "";
     notice.value = "";
     materialConflict.value = false;
@@ -227,9 +247,16 @@ export function useRealApplications(): ApplicationsController {
           application_id: applicationId,
           material_type: materialType,
           consented: true,
+          expected_resume_confirmed_at: seenResume.confirmed_at,
+          expected_job_snapshot_hash: seenTrustedJob.snapshot_hash,
         });
       } catch (err: unknown) {
-        error.value = `生成材料失败：${messageOf(err)}`;
+        if (isMaterialContextConflict(err)) {
+          detailStale.value = true;
+          error.value = `简历版本或岗位快照已变化（${messageOf(err)}）旧授权已清除，当前投递详情已过期；请先点击「重新加载投递详情」重新查看当前简历版本与岗位快照后再重新授权生成。`;
+        } else {
+          error.value = `生成材料失败：${messageOf(err)}`;
+        }
         return false;
       }
       return await completeMaterialWrite(

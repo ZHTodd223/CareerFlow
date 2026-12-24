@@ -3,6 +3,7 @@
 使用真实 FastAPI TestClient + 内存业务服务 + Fake 探针，不访问外部服务。
 """
 from __future__ import annotations
+from tests._test_env import TEST_TMP_ROOT
 from pathlib import Path
 import json
 import os
@@ -24,8 +25,8 @@ HEADERS = {"X-CareerFlow-Settings": "1"}
 
 class SettingsApiTests(unittest.TestCase):
     def setUp(self) -> None:
-        (ROOT / ".runtime").mkdir(exist_ok=True)
-        self.tmp = tempfile.TemporaryDirectory(prefix="p6c9-api-", dir=ROOT / ".runtime")
+        TEST_TMP_ROOT.mkdir(parents=True, exist_ok=True)
+        self.tmp = tempfile.TemporaryDirectory(prefix="p6c9-api-", dir=TEST_TMP_ROOT)
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.store_path = self.root / "settings.json"

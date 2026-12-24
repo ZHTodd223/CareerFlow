@@ -3,6 +3,7 @@
 凭据字段使用 SecretStr，默认不会出现在模型 repr/日志中。公共 config.py 属负责人，
 本模块不改它；变量名与任务书建议的 MAIL_* 名称一致。
 """
+import hashlib
 from pathlib import Path
 
 from pydantic import Field, SecretStr, field_validator
@@ -88,3 +89,66 @@ class MailSettings(BaseSettings):
         if not path.is_absolute():
             path = _ROOT / path
         return str(path)
+
+
+def mail_source_version(
+    settings: object,
+    *,
+    account_id: str | None = None,
+    mailbox: str | None = None,
+) -> str:
+    """邮箱配置来源版本：账户、文件夹与连接/存储配置的确定性指纹。
+
+    只要账户、文件夹、服务器、用户名、密码或本地数据库路径发生变化，版本就会变化，
+    旧授权与旧逐封提取请求随之失效。指纹只包含摘要，不会暴露密码明文。
+    """
+    resolved_account = (
+        account_id
+        if account_id is not None
+        else str(getattr(settings, "mail_account_id", "") or "")
+    )
+    resolved_mailbox = (
+        mailbox
+        if mailbox is not None
+        else str(getattr(settings, "mail_mailbox", "") or "")
+    )
+    host = str(getattr(settings, "mail_imap_host", "") or "")
+    port = str(getattr(settings, "mail_imap_port", "") or "")
+    username = str(getattr(settings, "mail_username", "") or "")
+    database_path = str(getattr(settings, "database_path", "") or "")
+    password = getattr(settings, "mail_password", "")
+    if isinstance(password, SecretStr):
+        password_text = password.get_secret_value()
+    else:
+        password_text = str(password or "")
+    if not resolved_account and not resolved_mailbox and not host and not database_path:
+        return ""
+    raw = "\n".join(
+        [resolved_account, resolved_mailbox, host, port, username, database_path, password_text]
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def mail_source_scope(
+    settings: object,
+    *,
+    account_id: str | None = None,
+    mailbox: str | None = None,
+) -> str:
+    """邮件数据来源作用域标识：账户 + 文件夹 + 来源版本；未配置时返回空串。"""
+    resolved_account = (
+        account_id
+        if account_id is not None
+        else str(getattr(settings, "mail_account_id", "") or "")
+    )
+    resolved_mailbox = (
+        mailbox
+        if mailbox is not None
+        else str(getattr(settings, "mail_mailbox", "") or "")
+    )
+    version = mail_source_version(
+        settings, account_id=resolved_account, mailbox=resolved_mailbox
+    )
+    if not resolved_account or not resolved_mailbox or not version:
+        return ""
+    return f"{resolved_account}|{resolved_mailbox}|{version}"

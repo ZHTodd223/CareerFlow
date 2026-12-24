@@ -93,7 +93,9 @@ class ToolSessionState:
         # 材料生成授权：记录被允许生成材料的已确认画像版本（confirmed_at）。
         self._material_consent_resume_confirmed_at: datetime | None = None
         # 邮件事件数据授权独立于单封邮件识别授权与上述画像/日程授权。
+        # 授权绑定邮箱来源作用域（账户 + 文件夹 + 配置来源版本），切换后自动失效。
         self._mail_event_consent_for_external_model: bool = False
+        self._mail_event_consent_scope: str | None = None
         # 投递记录数据授权独立于简历/材料/日程/邮件事件授权。
         self._application_consent_for_external_model: bool = False
 
@@ -328,21 +330,47 @@ class ToolSessionState:
 
     # ---- 邮件事件数据授权（独立于单封邮件识别授权） ------------------------
 
-    def grant_mail_event_consent(self) -> None:
+    def grant_mail_event_consent(self, scope: str = "") -> None:
         """允许当前对话的邮件事件只读工具使用本地已识别事件摘要。
 
         只由应用层在用户显式授权后调用；工具与模型无法修改该状态。
-        此授权与邮件页的单封邮件识别授权互不复用。
+        授权绑定 ``scope``（账户 + 文件夹 + 来源版本）：切换邮箱配置后旧作用域
+        不再匹配，工具会拒绝访问并要求重新授权。
         """
-        if not self._mail_event_consent_for_external_model:
+        normalized_scope = scope.strip() if isinstance(scope, str) else ""
+        if (
+            not self._mail_event_consent_for_external_model
+            or self._mail_event_consent_scope != normalized_scope
+        ):
             self._mail_event_consent_for_external_model = True
+            self._mail_event_consent_scope = normalized_scope
             self._bump_authorization_generation()
 
     def revoke_mail_event_consent(self) -> None:
         """撤销邮件事件数据授权；不影响其它授权，并递增历史授权代次。"""
-        if self._mail_event_consent_for_external_model:
+        if (
+            self._mail_event_consent_for_external_model
+            or self._mail_event_consent_scope is not None
+        ):
             self._mail_event_consent_for_external_model = False
+            self._mail_event_consent_scope = None
             self._bump_authorization_generation()
+
+    @property
+    def mail_event_consent_scope(self) -> str | None:
+        """授权绑定的邮箱来源作用域；未授权或无绑定时为 None。"""
+        if not self._mail_event_consent_for_external_model:
+            return None
+        return self._mail_event_consent_scope
+
+    def mail_event_consent_matches(self, scope: str) -> bool:
+        """授权是否仍对应当前邮箱来源作用域（未授权或作用域不匹配均为 False）。"""
+        return (
+            self._mail_event_consent_for_external_model is True
+            and isinstance(scope, str)
+            and bool(scope.strip())
+            and self._mail_event_consent_scope == scope.strip()
+        )
 
     @property
     def mail_event_consent_for_external_model(self) -> bool:

@@ -1,4 +1,5 @@
 """P6-A 合成演示数据初始化的离线回归（不连接 MySQL、不访问真实外部服务）。"""
+from tests._test_env import TEST_TMP_ROOT
 from datetime import datetime, timedelta
 from pathlib import Path
 import tempfile
@@ -23,7 +24,7 @@ from career.schedule.models import ScheduleFlexibility, ScheduleKind
 from career.schedule.repository import MemoryScheduleRepository
 from config import ROOT
 
-RUNTIME_DIR = ROOT / ".runtime"
+RUNTIME_DIR = TEST_TMP_ROOT
 
 
 class DemoSeedDatasetTests(unittest.TestCase):

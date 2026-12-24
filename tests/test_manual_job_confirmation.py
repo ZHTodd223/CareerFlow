@@ -198,6 +198,23 @@ class DraftAndConfirmationTests(unittest.TestCase):
         self.assertEqual(len(s.jobs), before)
         self.assertEqual(s.jobs[0].title, "数据开发实习生")
 
+    def test_confirmed_record_rejects_reextraction_and_keeps_confirmed_snapshot(self):
+        confirmed = self.service.confirm(
+            self.extracted,
+            draft=self.extracted.draft,
+            acknowledged=True,
+        )
+        self.assertIsNotNone(confirmed.confirmed)
+        snapshot_before = confirmed.confirmed
+        revision_before = confirmed.revision
+        calls_before = self.service.model.calls
+        with self.assertRaises(ImportNotice) as error:
+            self.service.extract(confirmed, consented=True)
+        self.assertEqual(error.exception.reason, ManualJobNotice.CONFIRMED)
+        self.assertEqual(confirmed.confirmed, snapshot_before)
+        self.assertEqual(confirmed.revision, revision_before)
+        self.assertEqual(self.service.model.calls, calls_before)
+
     def test_confirmed_copies_are_independent_from_later_draft_edits_and_caller_dict(self):
         raw_edit = self.extracted.draft.model_copy(deep=True)
         record = self.extracted.model_copy(deep=True)

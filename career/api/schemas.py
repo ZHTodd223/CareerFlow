@@ -67,6 +67,9 @@ class MaterialGenerateRequest(BaseModel):
     material_type: MaterialType
     # 严格布尔且必填：不接受 1/"true" 或省略来冒充授权。
     consented: StrictBool
+    # 用户实际看到的已确认简历版本与可信岗位快照标识；服务端在模型调用前核对一致。
+    expected_resume_confirmed_at: AwareDatetime
+    expected_job_snapshot_hash: str = Field(min_length=1, max_length=128)
 
 
 class MaterialDraftUpdateRequest(BaseModel):

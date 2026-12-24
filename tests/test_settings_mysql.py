@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from tests._test_env import TEST_TMP_ROOT
 from pathlib import Path
 import os
 import re
@@ -82,8 +83,8 @@ class SettingsMysqlIntegrationTests(unittest.TestCase):
             connection.close()
 
     def setUp(self) -> None:
-        (ROOT / ".runtime").mkdir(exist_ok=True)
-        self.tmp = tempfile.TemporaryDirectory(prefix="p6c9-mysql-", dir=ROOT / ".runtime")
+        TEST_TMP_ROOT.mkdir(parents=True, exist_ok=True)
+        self.tmp = tempfile.TemporaryDirectory(prefix="p6c9-mysql-", dir=TEST_TMP_ROOT)
         self.addCleanup(self.tmp.cleanup)
         self.store_path = Path(self.tmp.name) / "settings.json"
         env = __import__("unittest.mock", fromlist=["patch"]).patch.dict(

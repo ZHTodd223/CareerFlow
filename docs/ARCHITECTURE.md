@@ -48,7 +48,7 @@
 | 岗位探索 | `career/jobs/`、`career/job_search_page.py`、`career/job_import_page.py`、`career/api/routers/jobs_exploration.py` | 双源搜索、规则匹配、可信岗位登记、手动 JD 草稿与确认、快照更新/调度 |
 | 业务核心（A2/A3） | `career/db/`、`career/materials/`、`career/application_page.py`、`career/materials_page.py`、`career/api/routers/applications.py` / `materials.py` / `favorites.py` | 投递状态机、材料草稿/事实校验/确认快照、收藏幂等、MySQL/内存仓储 |
 | 投递管理工作区 | `career/application_workspace.py`、`career/api/routers/applications.py` | 统计/筛选/排序、详情聚合、下一步行动、可信岗位创建、助手交接 |
-| 人工审批 | `career/db/approval_repository.py`、`career/approval_service.py`、`career/workflows/application_approval.py`、`career/api/routers/approvals.py` | 审批任务、首次决定生效、唯一模拟回执、检查点恢复、幂等与并发 |
+| 人工审批 | `career/db/approval_repository.py`、`career/workflows/application_approval.py`、`career/api/routers/approvals.py` | 审批任务、首次决定生效、唯一模拟回执、检查点恢复、幂等与并发 |
 | 邮箱与招聘事件 | `career/mail/`、`career/mail_page.py`、`career/schedule/mail_service.py`、`career/api/routers/schedule.py` | 只读 IMAP 同步、逐封授权提取、事件仓储与派生状态、直接登记写锁 |
 | 日程与课程表 | `career/schedule/`、`career/schedule_page.py`、`career/planning_page.py`、`career/api/routers/schedule.py` | 时区/冲突/空闲纯函数、醒目仓储、课程草稿修订与确认、截图视觉能力边界、工作区聚合 |
 | 日程规划工作流 | `career/planning/`、`career/workflows/planning_*`、`career/schedule/planning_workspace_service.py`、`career/db/planning_repository.py` | 确定性决策规则、LangGraph 断点恢复、模拟沟通/回复版本绑定、最终登记 |
@@ -65,12 +65,12 @@
 1. 上传/解析只产生逐页原文；提取必须 `consented is True`，检查先于模型客户端创建。
 2. 确认必须 `acknowledged is True` 且 `expected_revision` 匹配，事务内切换唯一生效快照并保存历史版本。
 3. 确认成功由服务端同步到助手各会话上下文，并撤销旧 `resume` / `material_generation` 授权、通过 `context_version` 在模型/工具边界停止旧任务。
-4. 材料生成复用已确认简历与岗位；事实校验要求陈述与原文逐字一致，修改后确定性重核验，仅标点不同的重复事实/断言会按归一化键合并；确认时再次校验版本与确认状态，冲突返回 409。
+4. 材料生成复用已确认简历与岗位；生成请求必须携带用户所见的 `expected_resume_confirmed_at` 与 `expected_job_snapshot_hash`，后端在模型调用前核对已确认简历版本、可信岗位快照与投递快照一致，不符返回 409 `material_context_conflict` 且模型零调用；事实校验要求陈述与原文逐字一致，修改后确定性重核验，仅标点不同的重复事实/断言会按归一化键合并；确认时再次校验版本与确认状态，冲突返回 409。
 
 ### 4.2 投递 → 审批 → 模拟投递
 
 - 投递状态机：`DRAFT → SUBMITTED | CANCELLED`；`SUBMITTED → INTERVIEWING | REJECTED | CANCELLED`；`INTERVIEWING → OFFERED | REJECTED | CANCELLED`；`OFFERED/REJECTED/CANCELLED` 终态。
-- `draft → submitted` 只能由 `ApplicationApprovalService` 完成：用户显式选择已确认材料并批准，事务内检查版本/确认快照指纹，写唯一模拟回执（`channel=simulated`）。
+- 普通业务 `ApplicationService.transition/submit` 禁止进入 `submitted`（同状态幂等读取除外）：`submitted` 只能由 `ApplicationApprovalService` 的人工审批模拟投递执行事务写入：用户显式选择已确认材料并批准，事务内检查版本/确认快照指纹，写唯一模拟回执（`channel=simulated`）。兼容 HTTP 写入创建投递固定 `source=manual`，旧收藏只保留未受信快照，不能绕过可信岗位登记。
 - 重复决定/恢复以首次决定与既有回执为准；即使检查点落后也不会二次提交；并发创建同一审批在锁内复用。
 
 ### 4.3 邮件 → 招聘事件 → 规划
@@ -81,7 +81,7 @@
 
 ### 4.4 日程/课程表
 
-- 写入门槛统一由 `validate_schedule_items` 校验整组区间与时区规则；冲突/空闲由纯函数计算，MySQL 仓储在事务内复查。
+- 写入门槛统一由 `validate_schedule_items` 校验整组区间与时区规则；冲突/空闲由纯函数计算，MySQL 仓储在事务内复查；普通日程更新带 `expected_updated_at`，内存写锁或 MySQL 事务行锁内比较版本，同版本并发仅一个成功、另一个 409，成功更新后的版本标识可靠变化。
 - 课程表导入（xlsx/csv/手动/截图）只生成草稿；确认、替换、移除均校验 `expected_revision` 与写锁；只清理课程表归属的日程，不影响面试/笔试/准备/个人日程。
 - 视觉识别按当前配置模型保守判定；不支持时明确禁用，不换模型、不伪造结果。
 
@@ -107,7 +107,7 @@
 | 内存仓储（默认） | 同上，仅当前进程/会话 | `CAREERFLOW_STORAGE_BACKEND=memory` |
 | 助手 SQLite | 会话、消息、请求事件、实时授权（授权默认不跨重启恢复） | `.runtime/assistant.db` / `CAREERFLOW_ASSISTANT_DB` |
 | 简历 SQLite | 草稿、PDF 原件、逐页文本、不可变确认快照 | `.runtime/resume.db` / `CAREERFLOW_RESUME_DB` |
-| 邮件 SQLite | 只读同步邮件、事件与来源关联 | `CAREERFLOW_MAIL_DB`（见 `career/mail/settings.py`） |
+| 邮件 SQLite | 只读同步邮件、事件与来源关联 | `.runtime/mail.db` / `MAIL_DB_PATH`（其余邮件变量见 `career/mail/settings.py`） |
 | 工作流检查点 | 审批与规划的 LangGraph 检查点 | `.runtime/workflows/checkpoint.db` / `CAREERFLOW_WORKFLOW_CHECKPOINT_FILE` |
 | 信任/设置/对话 | 可信岗位登记、页面持久化设置、会话历史 | `.runtime/` 下独立文件，均被 Git 忽略 |
 
@@ -117,7 +117,7 @@
 
 - 无多用户登录/鉴权，仅本机单用户使用；`/trusted-resume`、`/trusted-jobs` 受 `CAREERFLOW_HOST_TOKEN` 保护，未配置即 403。
 - 所有外发模型前的授权（简历/材料/岗位抽取/复盘/邮件事件）在服务层使用严格 `is True` 判断，且检查先于模型客户端创建。
-- 助手授权按「会话 × 5 个 scope」隔离：`resume`、`applications`、`recruitment_emails`、`schedule`、`material_generation`；`resume` / `material_generation` 绑定当前 `ConfirmedResume.confirmed_at`，重新确认或撤销后失效；工具执行前由后端再次校验，不信任前端布尔值。
+- 助手授权按「会话 × 5 个 scope」隔离：`resume`、`applications`、`recruitment_emails`、`schedule`、`material_generation`；`resume` / `material_generation` 绑定当前 `ConfirmedResume.confirmed_at`，重新确认或撤销后失效；`recruitment_emails` 绑定邮箱账户 + 文件夹 + 配置来源版本（`mail_source_scope`），切换邮箱配置后旧授权失效、旧模型历史经 revision 隔离、在途任务在下一模型/工具边界停止；逐封邮件提取也绑定相同来源作用域，旧请求 409 `mail_source_scope_conflict`；工具执行前由后端再次校验，不信任前端布尔值。
 - Agent 工具只能调用业务服务，无审批决定、授权变更、可信上下文写入、真实投递/发信/自动改期权限。
 - 页面、日志与接口不泄露密钥；设置中心密钥不回显；Dashboard 不下发内部审计明细；错误响应使用受控 `{detail:{code,message}}`。
 - 证据校验只能证明文字在原文中出现过，不能保证模型未曲解或漏抽，因此所有模型产出保留人工核对与确认环节。

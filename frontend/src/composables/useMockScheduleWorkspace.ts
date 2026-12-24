@@ -36,6 +36,7 @@ import type {
   FreeSlotResponse,
   FreeSlotsRequest,
   JobMailEvent,
+  MailMessageView,
   MailSyncResult,
   PeriodTime,
   PlanningCreateRequest,
@@ -223,10 +224,17 @@ export function useMockScheduleWorkspace(timeZone: string): ScheduleWorkspaceCon
     }
   }
 
-  async function extractMail(messageId: string, consented: boolean): Promise<boolean> {
+  async function extractMail(target: MailMessageView, consented: boolean): Promise<boolean> {
     const result = await runAction('mail-extract', async () => {
       if (consented !== true) throw new Error('请先明确勾选同意，才会将邮件交给模型识别。')
-      const message = state.mail.messages.find((item) => item.message_id === messageId)
+      if (
+        target.account_id !== state.mail.status.account_id ||
+        target.mailbox !== state.mail.status.mailbox ||
+        target.source_version !== state.mail.status.source_version
+      ) {
+        throw new Error('当前邮箱账户、文件夹或配置来源已变化，旧请求已失效；请刷新邮件列表后重新选择并授权。')
+      }
+      const message = state.mail.messages.find((item) => item.message_id === target.message_id)
       if (!message) throw new Error('未找到已同步的邮件，请先同步邮箱。')
       if (message.event_count > 0) {
         notice.value = `该邮件已有 ${message.event_count} 个事件，无需重复识别。`
@@ -239,7 +247,7 @@ export function useMockScheduleWorkspace(timeZone: string): ScheduleWorkspaceCon
       const event: JobMailEvent = {
         event_id: `mock-event-extracted-${++state.sequence}`,
         mailbox: { account_id: 'mock-account', mailbox: 'INBOX' },
-        source_message_id: messageId,
+        source_message_id: target.message_id,
         event_index: 0,
         event_type: 'interview',
         status: 'needs_review',

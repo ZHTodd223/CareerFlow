@@ -549,15 +549,20 @@ class ConfirmImportRetryTests(unittest.TestCase):
                 recruit_types=[RecruitType.INTERN], description="岗位：Java 实习生",
                 requirements="要求 Java、MySQL",
             ),
+            expected_revision=prepared.revision,
         ))
         self.draft = draft.draft
+        self.record_revision = draft.revision
 
     def confirm_payload(self, **draft_overrides):
         from career.jobs.exploration_models import ManualImportConfirmRequest
 
         draft = self.draft.model_copy(update=draft_overrides) if draft_overrides else self.draft
         return ManualImportConfirmRequest(
-            record_id=self.record_id, draft=draft, acknowledged=True,
+            record_id=self.record_id,
+            draft=draft,
+            acknowledged=True,
+            expected_revision=self.record_revision,
         )
 
     def test_failed_confirm_original_request_retry_succeeds(self):
@@ -573,6 +578,38 @@ class ConfirmImportRetryTests(unittest.TestCase):
         self.assertEqual(retried.confirmed_item.job.title, "Java 实习生")
         self.assertIsNotNone(self.registry.get(retried.confirmed_item.job.identity))
         self.assertNotIn(self.record_id, self.service._pending_import_confirmations)
+
+    def test_confirmed_import_rejects_reextract_and_stale_revision_requests(self):
+        from career.jobs.exploration_errors import JobImportConflictError, JobImportError
+        from career.jobs.exploration_models import ManualImportExtractRequest
+
+        # revision 不一致的提取请求在调用模型前被拒绝。
+        with self.assertRaises(JobImportConflictError):
+            self.service.extract_import(
+                ManualImportExtractRequest(
+                    record_id=self.record_id,
+                    consented=True,
+                    expected_revision=self.record_revision + 99,
+                )
+            )
+        confirmed = self.service.confirm_import(self.confirm_payload())
+        self.assertIsNotNone(confirmed.confirmed_item)
+        record_after_confirm = self.service._get_import_record(self.record_id)
+        snapshot_before = record_after_confirm.confirmed
+        with self.assertRaises(JobImportError):
+            self.service.extract_import(
+                ManualImportExtractRequest(
+                    record_id=self.record_id,
+                    consented=True,
+                    expected_revision=record_after_confirm.revision,
+                )
+            )
+        reread = self.service._get_import_record(self.record_id)
+        self.assertEqual(reread.confirmed, snapshot_before)
+        self.assertEqual(reread.draft, record_after_confirm.draft)
+        # 已确认记录用陈旧 revision 再确认同样 409，不得改标题覆盖。
+        with self.assertRaises(JobImportConflictError):
+            self.service.confirm_import(self.confirm_payload(title="陈旧请求不应覆盖"))
 
     def test_failed_confirm_modified_request_is_processed_not_ignored(self):
         from career.jobs.exploration_errors import JobRegistryPersistenceError

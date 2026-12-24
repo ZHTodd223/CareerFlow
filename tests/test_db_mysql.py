@@ -37,6 +37,7 @@ from career.db.mysql_repository import (
 )
 from career.db.service import ApplicationService, MaterialRecordService
 from career.db.session import MySQLConfig, MySQLDatabase
+from career.workflows.errors import ApplicationApprovalRequiredError
 from career.feedback.models import ApplicationFeedback, FeedbackSource
 from career.feedback.repository import MySQLFeedbackRepository
 from career.jobs.models import Job, RecruitType
@@ -632,7 +633,14 @@ class MySQLRepositoryTests(TestCase):
             expected_confirmed_at=None,
         )
         self.assertIsNotNone(confirmed.confirmed)
-        submitted = application_service.submit(created.application_id)
+        with self.assertRaises(ApplicationApprovalRequiredError):
+            application_service.submit(created.application_id)
+        submitted = MySQLApplicationRepository(self.database).update_status(
+            created.application_id,
+            ApplicationStatus.SUBMITTED,
+            reason="",
+            occurred_at=NOW,
+        )
         self.assertEqual(submitted.status, ApplicationStatus.SUBMITTED)
         interviewed = application_service.transition(
             created.application_id, ApplicationStatus.INTERVIEWING, reason="合成面试安排"

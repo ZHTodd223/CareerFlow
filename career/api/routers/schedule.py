@@ -251,7 +251,13 @@ def extract_mail_events(
     payload: MailExtractRequest,
     service: ScheduleWorkspaceService = Depends(get_schedule_workspace),
 ):
-    return service.mail.extract_events(payload.message_id, consented=payload.consented)
+    return service.mail.extract_events(
+        payload.message_id,
+        consented=payload.consented,
+        account_id=payload.account_id,
+        mailbox=payload.mailbox,
+        source_version=payload.source_version,
+    )
 
 
 @router.get("/planning/tasks", response_model=list[PlanningTaskView], summary="查询真实规划任务与 LangGraph 进度")

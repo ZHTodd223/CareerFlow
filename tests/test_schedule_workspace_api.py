@@ -1,10 +1,12 @@
 """P6-C6 智能日程：真实 REST 联调、课程冲突、空闲计算、招聘事件与 LangGraph 确认链。"""
 from __future__ import annotations
 
+from tests._test_env import TEST_TMP_ROOT
 from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -24,7 +26,7 @@ from career.mail.sync import MailSyncService
 from career.db.planning_repository import MemoryPlanningStore
 from career.planning.models import TargetSchedule
 from career.schedule.mail_models import ScheduleMailSource
-from career.schedule.models import ScheduleKind, TimeRange
+from career.schedule.models import ScheduleConcurrencyError, ScheduleKind, TimeRange
 from career.workflows.planning_state import (
     PlanningReplyConsumption,
     PlanningTask,
@@ -162,7 +164,7 @@ class ApiHarness:
             self.planning_service,
             clock=self.clock,
         )
-        runtime = Path(__file__).resolve().parents[1] / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         self._temp = tempfile.TemporaryDirectory(dir=runtime)
         self.app = create_app(
@@ -174,13 +176,28 @@ class ApiHarness:
     def range_params(self) -> dict[str, str]:
         return {"start": "2026-12-21T00:00:00+08:00", "end": "2026-12-28T00:00:00+08:00"}
 
+    def mail_extract_payload(self, message_id: str, consented: bool) -> dict:
+        """按当前工作区里用户看到的邮件绑定信息构造逐封提取请求。"""
+        message = next(
+            item
+            for item in self.mail_service.workspace().messages
+            if item.message_id == message_id
+        )
+        return {
+            "message_id": message_id,
+            "consented": consented,
+            "account_id": message.account_id,
+            "mailbox": message.mailbox,
+            "source_version": message.source_version,
+        }
+
     def sync_and_extract(self, client: TestClient) -> list[dict]:
         response = client.post("/api/schedule/mail/sync")
         assert response.status_code == 200, response.text
         self.assert_sync_ok = response.json()
         response = client.post(
             "/api/schedule/mail/extract",
-            json={"message_id": self.message.message_id, "consented": True},
+            json=self.mail_extract_payload(self.message.message_id, True),
         )
         assert response.status_code == 200, response.text
         return response.json()
@@ -214,6 +231,79 @@ class ScheduleWorkspaceApiTests(unittest.TestCase):
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
 
+    def test_concurrent_same_version_updates_only_one_succeeds_and_version_changes(self):
+        created = self.client.post(
+            "/api/schedule/items",
+            json={
+                "title": "并发日程初始标题",
+                "kind": "personal",
+                "start": "2026-12-27T09:00:00+08:00",
+                "end": "2026-12-27T10:00:00+08:00",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        item = created.json()["item"]
+        item_id = item["item_id"]
+        seen_version = datetime.fromisoformat(item["updated_at"])
+
+        original_update = self.h.schedules.update
+        barrier = threading.Barrier(2)
+        lock = threading.Lock()
+        outcomes: list[tuple[str, str]] = []
+
+        def synchronized_update(schedule_item, *, expected_updated_at=None):
+            # 两个线程都通过写锁外预读与校验后，在仓储写锁前对齐，制造真实交错。
+            barrier.wait(timeout=5)
+            return original_update(schedule_item, expected_updated_at=expected_updated_at)
+
+        self.h.schedules.update = synchronized_update
+
+        def rename(title: str) -> None:
+            try:
+                view = self.h.workspace.update_item(
+                    item_id,
+                    changes={"title": title},
+                    expected_updated_at=seen_version,
+                )
+                with lock:
+                    outcomes.append(("ok", view.item.title))
+            except ScheduleConcurrencyError:
+                with lock:
+                    outcomes.append(("conflict", title))
+
+        threads = [
+            threading.Thread(target=rename, args=("并发标题甲",)),
+            threading.Thread(target=rename, args=("并发标题乙",)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(len(outcomes), 2)
+        successes = [title for status, title in outcomes if status == "ok"]
+        conflicts = [title for status, title in outcomes if status == "conflict"]
+        self.assertEqual(len(successes), 1, outcomes)
+        self.assertEqual(len(conflicts), 1, outcomes)
+        stored = self.h.schedules.get(item_id)
+        self.assertIsNotNone(stored)
+        self.assertEqual(stored.title, successes[0])
+        # 即便测试时钟固定不动，成功更新后的版本标识也必须可靠变化。
+        self.assertGreater(stored.updated_at, seen_version)
+
+    def test_mail_extract_request_with_stale_scope_binding_is_rejected_without_model_call(self):
+        sync = self.client.post("/api/schedule/mail/sync")
+        self.assertEqual(sync.status_code, 200, sync.text)
+        payload = self.h.mail_extract_payload(self.h.message.message_id, True)
+        stale_account = {**payload, "account_id": "another-account"}
+        stale_mailbox = {**payload, "mailbox": "Archive"}
+        stale_version = {**payload, "source_version": "stale-source-version"}
+        for tampered in (stale_account, stale_mailbox, stale_version):
+            response = self.client.post("/api/schedule/mail/extract", json=tampered)
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.json()["detail"]["code"], "mail_source_scope_conflict")
+        self.assertEqual(self.h.recognition.calls, 0)
+
     def test_real_workspace_course_conflict_free_slots_mail_and_registration(self):
         response = self.client.get("/api/schedule/workspace", params=self.h.range_params())
         self.assertEqual(response.status_code, 200, response.text)
@@ -233,14 +323,14 @@ class ScheduleWorkspaceApiTests(unittest.TestCase):
 
         denied = self.client.post(
             "/api/schedule/mail/extract",
-            json={"message_id": self.h.message.message_id, "consented": False},
+            json=self.h.mail_extract_payload(self.h.message.message_id, False),
         )
         self.assertEqual(denied.status_code, 403)
         self.assertEqual(denied.json()["detail"]["code"], "mail_consent_required")
         self.assertEqual(self.h.recognition.calls, 0)
         allowed = self.client.post(
             "/api/schedule/mail/extract",
-            json={"message_id": self.h.message.message_id, "consented": True},
+            json=self.h.mail_extract_payload(self.h.message.message_id, True),
         )
         self.assertEqual(allowed.status_code, 200, allowed.text)
         self.assertEqual(self.h.recognition.calls, 1)

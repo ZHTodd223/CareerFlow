@@ -22,7 +22,13 @@ from career.schedule.course_models import (
 )
 from career.schedule.course_repository import MySQLCourseStore
 from career.schedule.course_service import CourseScheduleService
-from career.schedule.models import ScheduleFlexibility, ScheduleItem, ScheduleKind, TimeRange
+from career.schedule.models import (
+    ScheduleConcurrencyError,
+    ScheduleFlexibility,
+    ScheduleItem,
+    ScheduleKind,
+    TimeRange,
+)
 from career.schedule.mysql_repository import MySQLScheduleRepository
 from career.schedule.service import ScheduleService
 
@@ -365,6 +371,66 @@ class MySQLCourseImportTests(unittest.TestCase):
         self.assertTrue(restarted.remove_table(second_table.table_id, expected_revision=2, acknowledged=True))
         self.assertIsNone(restarted.table())
         self.assertEqual(restarted_schedules.list_all(), [])
+
+    def test_concurrent_same_version_schedule_update_only_one_succeeds_and_version_changes(self):
+        schedules = MySQLScheduleRepository(self.database)
+        service = ScheduleService(schedules, clock=Clock())
+        created = schedules.create(
+            ScheduleItem(
+                item_id="mysql-concurrent-schedule",
+                title="MySQL 并发初始标题",
+                kind=ScheduleKind.PERSONAL,
+                flexibility=ScheduleFlexibility.NEGOTIABLE,
+                time_range=TimeRange(
+                    start=datetime(2026, 12, 27, 9, 0, tzinfo=BEIJING),
+                    end=datetime(2026, 12, 27, 10, 0, tzinfo=BEIJING),
+                ),
+                created_at=NOW,
+                updated_at=NOW,
+            )
+        )
+        seen_version = created.updated_at
+        original_update = schedules.update
+        barrier = threading.Barrier(2)
+        outcomes: list[tuple[str, str]] = []
+        lock = threading.Lock()
+
+        def synchronized_update(item, *, expected_updated_at=None):
+            barrier.wait(timeout=5)
+            return original_update(item, expected_updated_at=expected_updated_at)
+
+        schedules.update = synchronized_update
+
+        def rename(title: str) -> None:
+            candidate = created.model_copy(
+                update={"title": title, "updated_at": NOW + timedelta(seconds=1)}
+            )
+            try:
+                saved = service.update(candidate, expected_updated_at=seen_version)
+                with lock:
+                    outcomes.append(("ok", saved.title))
+            except ScheduleConcurrencyError:
+                with lock:
+                    outcomes.append(("conflict", title))
+
+        threads = [
+            threading.Thread(target=rename, args=("MySQL 并发标题甲",)),
+            threading.Thread(target=rename, args=("MySQL 并发标题乙",)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(15)
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(len(outcomes), 2, outcomes)
+        successes = [title for status, title in outcomes if status == "ok"]
+        conflicts = [title for status, title in outcomes if status == "conflict"]
+        self.assertEqual(len(successes), 1, outcomes)
+        self.assertEqual(len(conflicts), 1, outcomes)
+        stored = MySQLScheduleRepository(self.database).get(created.item_id)
+        self.assertIsNotNone(stored)
+        self.assertEqual(stored.title, successes[0])
+        self.assertGreater(stored.updated_at, seen_version)
 
     def test_course_schema_is_repeatable_and_keeps_existing_course_and_schedule_data(self):
         service, schedules, _ = self.make_stack()

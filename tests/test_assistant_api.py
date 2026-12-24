@@ -1,6 +1,7 @@
 """P6-C2B 助手真实接口回归：会话、SSE、授权、工具与审批（离线替身模型）。"""
 from __future__ import annotations
 
+from tests._test_env import TEST_TMP_ROOT
 import asyncio
 import json
 import tempfile
@@ -29,6 +30,7 @@ from career.assistant.mapping import structured_blocks_for_tool
 from career.assistant.service import AssistantService
 from career.assistant.store import AssistantStore
 from career.business_services import build_business_services
+from career.jobs.exploration_models import job_snapshot_hash
 from career.jobs.models import Job, RecruitType
 from career.mail import JobMailEvent, MailEventStatus, MailEventType
 from career.mail.models import MailboxKey
@@ -50,7 +52,7 @@ from career.workflows.state import (
 )
 
 ROOT = Path(__file__).resolve().parent.parent
-TMP_ROOT = ROOT / ".runtime" / "tmp"
+TMP_ROOT = TEST_TMP_ROOT
 BEIJING = timezone(timedelta(hours=8))
 
 
@@ -556,12 +558,15 @@ class AuthorizationAndToolTests(AssistantApiTestBase):
             extracted_at=datetime(2026, 12, 15, tzinfo=timezone.utc),
         )
         repo = FakeMailRepo([mail_event])
+        mail_settings = SimpleNamespace(
+            database_path="unused", mail_account_id="primary", mail_mailbox="INBOX"
+        )
         career = build_career_tools(
             session_store=self.session_store,
             job_service=object(),
             matching_service=MatchingService(),
             application_service=self.services.applications,
-            mail_event_settings_loader=lambda: SimpleNamespace(database_path="unused", mail_account_id="primary", mail_mailbox="INBOX"),
+            mail_event_settings_loader=lambda: mail_settings,
             mail_event_repository_factory=lambda settings: repo,
         )
         runtime = SimpleNamespace(config={"configurable": {SESSION_CONFIG_KEY: "scope-tools"}})
@@ -584,7 +589,9 @@ class AuthorizationAndToolTests(AssistantApiTestBase):
         self.assertEqual(app_blocks[0]["items"][0]["title"], "后端开发实习生")
         self.assertIn("本地模拟", app_blocks[0]["note"])
 
-        state.grant_mail_event_consent()
+        from career.mail.settings import mail_source_scope
+
+        state.grant_mail_event_consent(mail_source_scope(mail_settings))
         mail_result = mail_tool.func(runtime=runtime)
         self.assertEqual(mail_result["status"], "ok")
         self.assertEqual(repo.list_calls, 1)
@@ -605,7 +612,14 @@ class ApprovalApiTests(AssistantApiTestBase):
         application_id = application_response.json()["application_id"]
         material_response = client.post(
             "/api/materials/generate",
-            json={"session_id": session_id, "application_id": application_id, "material_type": "cover_letter", "consented": True},
+            json={
+                "session_id": session_id,
+                "application_id": application_id,
+                "material_type": "cover_letter",
+                "consented": True,
+                "expected_resume_confirmed_at": make_resume().confirmed_at.isoformat(),
+                "expected_job_snapshot_hash": job_snapshot_hash(make_job()),
+            },
         )
         self.assertEqual(material_response.status_code, 201, material_response.text)
         material_id = material_response.json()["material_id"]
@@ -1120,6 +1134,97 @@ class AuthHistoryFilteringTests(AssistantApiTestBase):
         self.assertIn("message.failed", names)
         self.assertNotIn("message.completed", names)
         self.assertNotIn("structured.result", names)
+        self.assertEqual(
+            next(data for name, data in events if name == "message.failed")["error"]["code"],
+            "authorization_changed",
+        )
+
+
+class MailSourceIsolationTests(AssistantApiTestBase):
+    @staticmethod
+    def _mail_settings(root: Path, *, account: str, mailbox: str, host: str):
+        return SimpleNamespace(
+            database_path=str(root / f"{account}-{mailbox}.db"),
+            mail_account_id=account,
+            mail_mailbox=mailbox,
+            mail_imap_host=host,
+            mail_imap_port=993,
+            mail_username=f"{account}@synthetic.invalid",
+            mail_password="synthetic-password",
+        )
+
+    def test_switching_mail_source_invalidates_authorization_history_and_inflight_scope(self):
+        settings_a = self._mail_settings(
+            self.tmp, account="primary", mailbox="INBOX", host="imap.a.invalid"
+        )
+        settings_b = self._mail_settings(
+            self.tmp, account="secondary", mailbox="INBOX", host="imap.b.invalid"
+        )
+        client = self.make_client(
+            [
+                AIMessage(content="旧邮箱授权下的敏感回答-mail-secret"),
+                AIMessage(content="切换后回答"),
+            ],
+            model_cls=RecordingModel,
+        )
+        assistant = self.last_assistant
+        assistant.mail_event_settings_loader = lambda: settings_a
+        session_id = self.create_session(client)
+        self.allow(client, session_id, "recruitment_emails")
+        self.assertEqual(
+            client.get(f"/api/assistant/sessions/{session_id}").json()["authorizations"]["recruitment_emails"]["status"],
+            "authorized",
+        )
+        state = assistant.session_store.for_session(session_id)
+        self.assertTrue(state.mail_event_consent_for_external_model)
+        self.send(client, session_id, "第一问", "req-mail-1")
+
+        # 切换邮箱来源后立即失效旧授权、历史与上下文版本。
+        assistant.mail_event_settings_loader = lambda: settings_b
+        invalidated = assistant.invalidate_mail_source()
+        self.assertGreaterEqual(invalidated, 1)
+        self.assertFalse(state.mail_event_consent_for_external_model)
+        session = client.get(f"/api/assistant/sessions/{session_id}").json()
+        self.assertEqual(session["authorizations"]["recruitment_emails"]["status"], "none")
+
+        # 新来源下的提问不把旧邮箱授权期间的回答带入模型上下文。
+        self.send(client, session_id, "第二问", "req-mail-2")
+        second_context = "\n".join(self.last_model.seen[1])
+        self.assertNotIn("mail-secret", second_context)
+
+        # 新来源重新授权前，邮件事件工具仍被拒绝。
+        self.allow(client, session_id, "recruitment_emails")
+        self.assertEqual(
+            client.get(f"/api/assistant/sessions/{session_id}").json()["authorizations"]["recruitment_emails"]["status"],
+            "authorized",
+        )
+
+    def test_switching_mail_source_stops_inflight_run_at_next_boundary(self):
+        settings_a = self._mail_settings(
+            self.tmp, account="primary", mailbox="INBOX", host="imap.a.invalid"
+        )
+        settings_b = self._mail_settings(
+            self.tmp, account="primary", mailbox="Archive", host="imap.a.invalid"
+        )
+        client = self.make_client([AIMessage(content="不应完成"), AIMessage(content="未使用")], model_sleep=0.5)
+        assistant = self.last_assistant
+        assistant.mail_event_settings_loader = lambda: settings_a
+        session_id = self.create_session(client)
+        self.allow(client, session_id, "recruitment_emails")
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(self.send, client, session_id, "请分析邮箱", "req-mail-inflight")
+            deadline = monotonic() + 3.0
+            while (
+                "req-mail-inflight" not in assistant._active_by_request
+                and monotonic() < deadline
+            ):
+                sleep(0.02)
+            assistant.mail_event_settings_loader = lambda: settings_b
+            assistant.invalidate_mail_source()
+            events = future.result(timeout=10)
+        names = event_names(events)
+        self.assertIn("message.failed", names)
+        self.assertNotIn("message.completed", names)
         self.assertEqual(
             next(data for name, data in events if name == "message.failed")["error"]["code"],
             "authorization_changed",

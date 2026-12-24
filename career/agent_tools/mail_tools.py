@@ -26,7 +26,7 @@ from career.agent_tools.session_state import DEFAULT_SESSION_STORE, ToolSessionS
 from career.mail import JobMailEvent, MailEventStatus, MailEventType
 from career.mail.event_repository import MailEventRepository, SqliteMailEventRepository
 from career.mail.models import MailboxKey
-from career.mail.settings import MailSettings
+from career.mail.settings import MailSettings, mail_source_scope
 
 DEFAULT_MAIL_EVENT_LIMIT = 20
 MAX_MAIL_EVENT_LIMIT = 50
@@ -176,16 +176,34 @@ def make_list_mail_events_tool(
                 reason=ToolReason.INVALID_ARGUMENT,
             ).as_dict()
 
-        if state.mail_event_consent_for_external_model is not True:
+        if (
+            state.mail_event_consent_for_external_model is not True
+            or not state.mail_event_consent_scope
+        ):
             return ToolResult.denied(
                 "尚未获得查询招聘邮件事件的授权，未打开或读取事件数据库，也未返回任何事件信息。"
                 "邮件页对单封邮件的识别授权不适用于本工具；请在聊天侧边栏开启邮件事件工具授权后再试。",
                 reason=ToolReason.CONSENT_REQUIRED,
             ).as_dict()
 
-        repository = None
         try:
             mail_settings = load_settings()
+        except Exception:
+            return ToolResult.unavailable(
+                "招聘邮件事件数据源当前不可用（unavailable）：无法打开或读取当前配置的本地事件存储，"
+                "未返回任何事件。这不代表没有招聘事件；请检查本地邮箱数据库配置/权限后重试。",
+                reason=ToolReason.MAIL_EVENT_STORE_UNAVAILABLE,
+            ).as_dict()
+        current_scope = mail_source_scope(mail_settings)
+        if not state.mail_event_consent_matches(current_scope):
+            return ToolResult.denied(
+                "当前授权绑定的邮箱账户、文件夹或配置来源已变化，旧授权已失效，未打开或读取事件数据库。"
+                "请在聊天侧边栏确认当前邮箱后重新授权邮件事件工具。",
+                reason=ToolReason.CONSENT_REQUIRED,
+            ).as_dict()
+
+        repository = None
+        try:
             mailbox = MailboxKey(
                 account_id=mail_settings.mail_account_id,
                 mailbox=mail_settings.mail_mailbox,

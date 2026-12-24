@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+from tests._test_env import TEST_TMP_ROOT
 import builtins
 import os
 import tempfile
@@ -27,6 +28,7 @@ from career.business_services import (
 from career.business_state import BUSINESS_SERVICES_KEY
 from career.db.models import ApplicationStatus
 from career.db.session import MySQLConfig, MySQLDatabase
+from career.jobs.exploration_models import job_snapshot_hash
 from career.jobs.manual_job_models import ManualJobStore
 from career.materials.service import MaterialService
 from career.ui import md
@@ -266,7 +268,7 @@ class I2MySQLIntegrationTests(TestCase):
 
     def setUp(self) -> None:
         _clear_scene()
-        runtime = Path(__file__).resolve().parents[1] / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         folder = tempfile.TemporaryDirectory(dir=runtime)
         self.addCleanup(folder.cleanup)
@@ -421,6 +423,8 @@ class I2MySQLIntegrationTests(TestCase):
                 "application_id": api_application_id,
                 "material_type": "cover_letter",
                 "consented": True,
+                "expected_resume_confirmed_at": resume.confirmed_at.isoformat(),
+                "expected_job_snapshot_hash": job_snapshot_hash(api_job),
             },
         )
         self.assertEqual(rejected.status_code, 409, rejected.text)
@@ -448,6 +452,8 @@ class I2MySQLIntegrationTests(TestCase):
             "application_id": api_application_id,
             "material_type": "cover_letter",
             "consented": True,
+            "expected_resume_confirmed_at": resume.confirmed_at.isoformat(),
+            "expected_job_snapshot_hash": job_snapshot_hash(api_job),
         }
         without_consent = trusted_client.post(
             "/api/materials/generate", json={**payload, "consented": False}

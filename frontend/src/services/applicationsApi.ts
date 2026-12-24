@@ -130,6 +130,8 @@ export const applicationsApi = {
     application_id: string;
     material_type: MaterialType;
     consented: boolean;
+    expected_resume_confirmed_at: string;
+    expected_job_snapshot_hash: string;
   }): Promise<ApplicationMaterial> {
     return requestJson<ApplicationMaterial>("/api/materials/generate", {
       method: "POST",

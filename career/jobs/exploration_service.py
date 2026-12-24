@@ -15,6 +15,7 @@ from uuid import uuid4
 from career.db.models import JobSnapshot
 from career.jobs.exploration_errors import (
     JobExplorationInvalidRequestError,
+    JobImportConflictError,
     JobImportError,
     JobReferenceNotFoundError,
     JobRegistryPersistenceError,
@@ -850,6 +851,7 @@ class JobExplorationService:
             extracted=record.extracted,
             confirmed_item=confirmed_item,
             used_model=used_model,
+            revision=record.revision,
         )
 
     def prepare_import(self, payload: ManualImportDraftRequest) -> ManualImportRecordResponse:
@@ -870,6 +872,10 @@ class JobExplorationService:
     def extract_import(self, payload: ManualImportExtractRequest) -> ManualImportRecordResponse:
         """仅在用户明确授权后调用模型结构化提取。"""
         record = self._get_import_record(payload.record_id)
+        if record.confirmed is not None:
+            raise JobImportError("该记录已确认导入，不能再次提取覆盖；请重新粘贴 JD 创建新的导入记录。")
+        if record.revision != payload.expected_revision:
+            raise JobImportConflictError("导入记录已被其他操作更新，请刷新后重试。")
         if payload.consented is not True:
             raise JobImportError("尚未同意将招聘文本发送给模型，未调用模型。")
         try:
@@ -884,6 +890,8 @@ class JobExplorationService:
         record = self._get_import_record(payload.record_id)
         if record.confirmed is not None:
             raise JobImportError("该记录已确认，请重新粘贴 JD 创建新的导入记录。")
+        if record.revision != payload.expected_revision:
+            raise JobImportConflictError("导入记录已被其他操作更新，请刷新后重试。")
         draft = payload.draft.model_copy(deep=True)
         if record.user_title and not draft.title:
             draft.title = record.user_title
@@ -908,11 +916,14 @@ class JobExplorationService:
         pending_payload = self._pending_import_confirmations.get(record.record_id)
         if pending_payload is not None and record.confirmed is not None:
             if payload.model_dump() == pending_payload.model_dump():
-                # 原请求重试：不重复确认，只补写可信岗位登记。
+                # 原请求重试：不重复确认，只补写可信岗位登记；不因上次确认推进
+                # revision 而拒绝，也不重复覆盖已确认快照。
                 self._register_confirmed_import(record)
                 self._pending_import_confirmations.pop(record.record_id, None)
                 return self._import_response(record)
             # 用户已修改输入：按新确认请求继续处理，绝不返回旧待重试结果。
+        elif record.revision != payload.expected_revision:
+            raise JobImportConflictError("导入记录已被其他操作更新，请刷新后重试。")
         try:
             updated = self.manual_import_service.confirm(
                 record,

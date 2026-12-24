@@ -114,9 +114,13 @@ export function useRealJobExploration(): JobExplorationController {
     }
   }
 
-  async function extractImport(recordId: string, consented: boolean): Promise<ManualImportRecord | null> {
+  async function extractImport(
+    recordId: string,
+    consented: boolean,
+    expectedRevision: number,
+  ): Promise<ManualImportRecord | null> {
     try {
-      return await jobsApi.extractImport(recordId, consented);
+      return await jobsApi.extractImport(recordId, consented, expectedRevision);
     } catch (err: unknown) {
       error.value = messageOf(err);
       return null;
@@ -126,9 +130,10 @@ export function useRealJobExploration(): JobExplorationController {
   async function saveLocalDraft(
     recordId: string,
     draft: ManualDraftPayload,
+    expectedRevision: number,
   ): Promise<ManualImportRecord | null> {
     try {
-      return await jobsApi.saveLocalDraft(recordId, draft);
+      return await jobsApi.saveLocalDraft(recordId, draft, expectedRevision);
     } catch (err: unknown) {
       error.value = messageOf(err);
       return null;
@@ -143,6 +148,7 @@ export function useRealJobExploration(): JobExplorationController {
     origin: string;
     source_url: string | null;
     acknowledged: boolean;
+    expected_revision: number;
   }): Promise<ManualImportRecord | null> {
     try {
       return await jobsApi.confirmImport(payload);

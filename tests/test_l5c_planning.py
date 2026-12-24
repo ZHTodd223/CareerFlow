@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from tests._test_env import TEST_TMP_ROOT
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -59,7 +60,7 @@ from career.workflows.planning_state import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME_DIR = ROOT / ".runtime"
+RUNTIME_DIR = TEST_TMP_ROOT
 SCHEMA_PATH = ROOT / "career" / "db" / "planning_schema.sql"
 WORKER_PATH = ROOT / "tests" / "fixtures" / "l5c_mysql_worker.py"
 MYSQL = os.environ.get("RUN_MYSQL_TESTS") == "1"

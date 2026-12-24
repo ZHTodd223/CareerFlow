@@ -2,6 +2,7 @@
 
 使用合成数据、Fake Model/Provider 与 Streamlit AppTest；不重复 B1–B4 的底层算法测试。
 """
+from tests._test_env import TEST_TMP_ROOT
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -153,7 +154,7 @@ class I1IntegrationTests(unittest.TestCase):
 
         hashes = at.session_state["i1_page_hashes"]
         app_path = str(Path(__file__).resolve().parents[1] / "app.py")
-        runtime = Path(__file__).resolve().parents[1] / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         folder = tempfile.TemporaryDirectory(dir=runtime)
         self.addCleanup(folder.cleanup)
@@ -335,7 +336,7 @@ class I1IntegrationTests(unittest.TestCase):
         self.assertEqual(spy.reads, ["find_free"])
 
     def test_mail_event_draft_writes_nothing_until_user_confirms_into_shared_repo(self):
-        runtime = Path(__file__).resolve().parent.parent / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         folder = tempfile.TemporaryDirectory(dir=runtime)
         self.addCleanup(folder.cleanup)

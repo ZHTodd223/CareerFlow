@@ -10,6 +10,7 @@ import type {
   CourseManualDraftRequest,
   FreeSlotResponse,
   FreeSlotsRequest,
+  MailMessageView,
   MailSyncResult,
   PlanningCreateRequest,
   PlanningTaskView,
@@ -154,9 +155,9 @@ export function useRealScheduleWorkspace(timeZone: string): ScheduleWorkspaceCon
     }
   }
 
-  async function extractMail(messageId: string, consented: boolean): Promise<boolean> {
+  async function extractMail(message: MailMessageView, consented: boolean): Promise<boolean> {
     const result = await runAction('mail-extract', async () => {
-      const events = await scheduleApi.extractMail(messageId, consented)
+      const events = await scheduleApi.extractMail(message, consented)
       notice.value =
         events.length > 0
           ? `已识别 ${events.length} 个招聘事件，请逐项核对原文证据；系统不会自动接受、改期或发送邮件。`

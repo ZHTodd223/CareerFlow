@@ -10,7 +10,10 @@ from career.business_services import (
     FavoriteService,
     build_business_services,
 )
-from career.api.errors import TrustedMaterialContextMissingError
+from career.api.errors import (
+    TrustedMaterialContextConflictError,
+    TrustedMaterialContextMissingError,
+)
 from career.api.schemas import MaterialDraftUpdateRequest, MaterialGenerateRequest
 from career.api.trusted_inputs import TrustedMaterialContext, TrustedMaterialContextProvider
 from career.feedback.service import ApplicationFeedbackService
@@ -18,8 +21,10 @@ from career.jobs.exploration_service import JobExplorationService
 from career.application_workspace import ApplicationManagementService
 from career.dashboard.service import DashboardWorkspaceService
 from career.review.workspace_service import ReviewWorkspaceService
+from career.db.models import JobSnapshot
 from career.db.service import ApplicationService, MaterialRecordService
 from career.db.errors import ApplicationNotFoundError, MaterialNotFoundError
+from career.jobs.exploration_models import job_snapshot_hash
 from career.resume_workspace import ResumeWorkspaceService
 
 
@@ -130,6 +135,24 @@ def get_trusted_material_context(
     if context is None:
         raise TrustedMaterialContextMissingError(
             "当前会话缺少服务端已确认简历或可信岗位，请先在会话中完成简历确认并保存岗位。"
+        )
+    # 模型调用前的授权与快照一致性校验：用户所见版本必须与可信上下文及投递快照完全一致。
+    resume_confirmed_at = context.resume.confirmed_at
+    if (
+        resume_confirmed_at.tzinfo is not None
+        and resume_confirmed_at.utcoffset() is not None
+        and resume_confirmed_at != payload.expected_resume_confirmed_at
+    ):
+        raise TrustedMaterialContextConflictError(
+            "已确认简历版本已变化，请重新查看当前简历与岗位快照并重新授权生成。"
+        )
+    if job_snapshot_hash(context.job) != payload.expected_job_snapshot_hash:
+        raise TrustedMaterialContextConflictError(
+            "可信岗位快照已变化，请重新查看当前岗位快照并重新授权生成。"
+        )
+    if JobSnapshot.from_job(context.job) != application.job:
+        raise TrustedMaterialContextConflictError(
+            "当前会话可信岗位与投递记录岗位快照不一致，请重新交接该岗位后再授权生成。"
         )
     return context
 

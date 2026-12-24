@@ -3,6 +3,7 @@
 仅覆盖：授权后查询/筛选/限制、未授权不读、待核对/空/数据源不可用、B4 邮件页
 写入同一 SQLite 后 Agent 查询最新事件。使用合成事件与测试替身，不访问真实邮箱/模型。
 """
+from tests._test_env import TEST_TMP_ROOT
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -27,6 +28,7 @@ from career.mail.event_repository import SqliteMailEventRepository
 from career.mail.events import MailEventDraft, MailEventExtraction
 from career.mail.fake_provider import FakeMailProvider
 from career.mail.models import MailboxKey
+from career.mail.settings import mail_source_scope
 from tests.test_mail_page import (
     FakeMailSettings,
     SequenceFakeModel,
@@ -139,7 +141,7 @@ def invoke_tool(tool, *, session_id: str, **arguments):
 
 class MailToolsTestBase(unittest.TestCase):
     def setUp(self):
-        runtime = Path(__file__).resolve().parent.parent / ".runtime"
+        runtime = TEST_TMP_ROOT
         runtime.mkdir(parents=True, exist_ok=True)
         folder = tempfile.TemporaryDirectory(dir=runtime)
         self.addCleanup(folder.cleanup)
@@ -147,13 +149,19 @@ class MailToolsTestBase(unittest.TestCase):
         self.store = ToolSessionStore()
         self.addCleanup(self.store.clear)
         self.state = self.store.for_session("mail-agent-session")
-        self.state.grant_mail_event_consent()
         self.settings = SettingsStub(self.db_path)
+        self.state.grant_mail_event_consent(mail_source_scope(self.settings))
         self.loader_calls = 0
 
     def loader(self) -> SettingsStub:
         self.loader_calls += 1
         return self.settings
+
+    def switch_settings(self, settings: SettingsStub, *, authorize: bool = True) -> None:
+        """切换邮箱来源配置；默认模拟用户重新确认后重新授权。"""
+        self.settings = settings
+        if authorize:
+            self.state.grant_mail_event_consent(mail_source_scope(settings))
 
     def make_tool(self, *, repository_factory=None):
         return make_list_mail_events_tool(
@@ -317,7 +325,7 @@ class ListMailEventsToolTests(MailToolsTestBase):
         self.assertNotIn("不应读到的公司", str(result))
 
         # 授权后可读取；仅通过可信状态切换，不修改工具参数。
-        self.state.grant_mail_event_consent()
+        self.state.grant_mail_event_consent(mail_source_scope(self.settings))
         allowed = invoke_tool(tool, session_id="mail-agent-session")
         self.assertEqual(allowed["status"], ToolStatus.OK.value)
         self.assertEqual([x["event_id"] for x in allowed["data"]["events"]], ["ev-secret"])
@@ -352,7 +360,7 @@ class ListMailEventsToolTests(MailToolsTestBase):
 
         # 2) 空结果：查询成功但没有匹配事件，不能伪装成不可用/未授权。
         empty_db = self.db_path.with_name("empty.db")
-        self.settings = SettingsStub(empty_db)
+        self.switch_settings(SettingsStub(empty_db))
         empty = invoke_tool(tool, session_id="mail-agent-session", event_type="interview")
         self.assertEqual(empty["status"], ToolStatus.EMPTY.value)
         self.assertEqual(empty["data"]["events"], [])
@@ -364,7 +372,7 @@ class ListMailEventsToolTests(MailToolsTestBase):
         # 3) 数据源不可用：损坏的 SQLite 文件，返回 unavailable（不是 empty/denied）。
         corrupt = self.db_path.with_name("corrupt.db")
         corrupt.write_bytes(b"this is not a sqlite database")
-        self.settings = SettingsStub(corrupt)
+        self.switch_settings(SettingsStub(corrupt))
         unavailable = invoke_tool(tool, session_id="mail-agent-session")
         self.assertEqual(unavailable["status"], ToolStatus.UNAVAILABLE.value)
         self.assertEqual(
@@ -373,6 +381,58 @@ class ListMailEventsToolTests(MailToolsTestBase):
         self.assertNotIn("events", unavailable["data"])
         self.assertIn("unavailable", unavailable["summary"])
         self.assertIn("不代表没有招聘事件", unavailable["summary"])
+
+    def test_same_message_id_across_accounts_and_scope_switch_requires_reauthorization(self):
+        shared_message_id = "<shared-message-id@example.invalid>"
+        primary_event = make_event(
+            event_id="ev-primary-shared",
+            source_message_id=shared_message_id,
+            company="甲账户公司",
+        )
+        secondary_mailbox = MailboxKey(account_id="secondary", mailbox="INBOX")
+        secondary_event = make_event(
+            event_id="ev-secondary-shared",
+            source_message_id=shared_message_id,
+            company="乙账户公司",
+            mailbox=secondary_mailbox,
+        )
+        seed_events(self.db_path, [primary_event, secondary_event])
+        factory = TrackingFactory()
+        tool = self.make_tool(repository_factory=factory)
+
+        primary = invoke_tool(tool, session_id="mail-agent-session")
+        self.assertEqual(primary["status"], ToolStatus.OK.value)
+        self.assertEqual([item["event_id"] for item in primary["data"]["events"]], ["ev-primary-shared"])
+        self.assertNotIn("乙账户公司", str(primary))
+
+        # 切换账户但尚未重新授权：旧授权失效，不读取/不返回新账户数据。
+        created_before_switch = len(factory.created)
+        self.switch_settings(
+            SettingsStub(self.db_path, account_id="secondary"),
+            authorize=False,
+        )
+        denied = invoke_tool(tool, session_id="mail-agent-session")
+        self.assertEqual(denied["status"], ToolStatus.DENIED.value)
+        self.assertEqual(denied["data"], {"reason": ToolReason.CONSENT_REQUIRED.value})
+        self.assertEqual(created_before_switch, len(factory.created))
+        self.assertNotIn("乙账户公司", str(denied))
+        self.assertNotIn("甲账户公司", str(denied))
+
+        # 按新账户重新授权后只看到新账户中同 message_id 的事件，不串用旧账户数据。
+        self.state.grant_mail_event_consent(mail_source_scope(self.settings))
+        secondary = invoke_tool(tool, session_id="mail-agent-session")
+        self.assertEqual(secondary["status"], ToolStatus.OK.value)
+        self.assertEqual([item["event_id"] for item in secondary["data"]["events"]], ["ev-secondary-shared"])
+        self.assertNotIn("甲账户公司", str(secondary))
+
+        # 同一账户切换文件夹同样令旧授权失效。
+        self.switch_settings(
+            SettingsStub(self.db_path, account_id="secondary", mailbox="Archive"),
+            authorize=False,
+        )
+        denied_folder = invoke_tool(tool, session_id="mail-agent-session")
+        self.assertEqual(denied_folder["status"], ToolStatus.DENIED.value)
+        self.assertEqual(denied_folder["data"], {"reason": ToolReason.CONSENT_REQUIRED.value})
 
     def test_mail_page_and_agent_query_same_sqlite_and_see_latest_event(self):
         # 预置一条较旧的待核对截止事件；页面识别的新事件应能立即被工具看到。
@@ -390,6 +450,8 @@ class ListMailEventsToolTests(MailToolsTestBase):
             repository.save_extraction(old_message, [old_event])
 
         settings = FakeMailSettings(self.db_path, configured=True)
+        # 该测试使用与 SettingsStub 不同的完整邮箱配置替身，按该替身重新授权。
+        self.state.grant_mail_event_consent(mail_source_scope(settings))
         factory = make_list_mail_events_tool(
             store=self.store,
             settings_loader=lambda: settings,

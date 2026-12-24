@@ -96,6 +96,9 @@ class MailExtractRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message_id: str = Field(min_length=1, max_length=512)
     consented: StrictBool
+    account_id: str = Field(min_length=1, max_length=128)
+    mailbox: str = Field(min_length=1, max_length=128)
+    source_version: str = Field(min_length=1, max_length=128)
 
 
 class PlanningCreateRequest(BaseModel):
