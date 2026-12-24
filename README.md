@@ -1,77 +1,135 @@
 # 职序 · CareerFlow
 
-单用户本地求职 Agent 学习项目：把「简历 → 岗位探索 → 材料生成与人工确认 → 模拟投递审批 → 日程/课程表 → 招聘邮件 → 规划与复盘」串成可离线验收、可审计、默认无真实外发副作用的完整链路。
+**给自己用的本地求职助手。** 把简历、岗位、投递记录和面试日程放在一起，打开工作台就能看到今天要处理什么。
 
-- **Web 前端**（`frontend/`，Vue 3 + TypeScript + Vite）：七个核心业务页面（求职工作台、AI 助手、我的简历、岗位探索、投递管理、智能日程、求职复盘）与系统设置页。
-- **后端 API**（`career/api/`，FastAPI）：供 Vue 前端与浏览器验收脚本调用，所有业务规则复用领域服务。
-- **Streamlit 学习入口**（`app.py`）：保留对话、岗位搜索、导入岗位、简历、材料、投递、复盘、邮件、日程、规划等页面，用于逐层理解业务模块。
-- **命令行入口**：`main.py` 基础对话；`career.workflows.cli` / `career.mail` / 规划与审批演示；`career.jobs.snapshot_schedule` 快照定时更新。
-- **隔离合成演示**：`career.demo_seed` + `demo/demo_app.py` 使用独立 MySQL 演示库、独立运行目录与全合成数据。
+[快速体验](#快速体验) · [功能导览](#功能导览) · [接入自己的数据](#接入自己的数据) · [开发指南](docs/DEVELOPMENT.md)
 
-所有投递、招聘方回复、审批与沟通均为**本地模拟**：不真实投递、不发送真实邮件、不自动修改日程。模型输出只是待核验建议，关键动作必须由用户显式授权/确认。
+![求职工作台，左侧列出待办，右侧显示月历和当日安排，下方汇总投递进度](docs/images/dashboard.png)
 
-## 快速开始
+> 仓库名是 CareerFlow，网页里的产品名是 OfferPilot。本文截图来自演示模式，使用合成数据。**投递和招聘方回复均为本地模拟**，不会向企业提交简历或发送邮件。
 
-需要 Python 3.12、Node.js（前端）与可选 MySQL 8.0+。默认 `memory` 仓储完全离线可跑。
+## 快速体验
 
-```powershell
-uv sync --locked
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-# 按需填写 .env 中的 CHAT_* / EMBEDDING_* / JOBRADAR_HOME / OFFERDAO_API_KEY
+只想先看看界面，准备好 **Node.js 22.12+** 和 npm 即可。在终端运行以下命令：
 
-# 后端 API（真实模式前端默认代理到 127.0.0.1:8000）
-uv run uvicorn career.api.app:app --host 127.0.0.1 --port 8000
-
-# 前端真实模式
-cd frontend
-npm install
-npm run dev
-
-# 前端 Mock 演示模式（不请求 /api、不调用外部模型）
+```bash
+git clone https://github.com/ZHTodd223/CareerFlow.git
+cd CareerFlow/frontend
+npm ci
 npm run dev:mock
-
-# 保留的 Streamlit 学习入口 / CLI
-uv run streamlit run app.py --server.address 127.0.0.1
-uv run python main.py --session demo
 ```
 
-真实/ Mock 模式只由编译期环境变量显式选择；未设置时默认 `real` 并继承 `VITE_ASSISTANT_MODE`。真实接口失败只显示错误，不会自动降级为 Mock。详见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+打开终端显示的地址，通常是 [http://127.0.0.1:5173](http://127.0.0.1:5173)。演示模式不需要 Python、数据库或 API Key。
 
-## 核心能力与边界
+**推荐先试这两个操作**
 
-| 能力 | 真实实现 | 关键边界 |
-|---|---|---|
-| 简历 | PDF 逐页原文/粘贴文本 → 用户同意后调用模型 → 人工核验证据 → 确认不可变快照与版本 | 无 OCR；未授权不创建模型客户端；确认后切换唯一生效版本 |
-| 岗位探索 | Job Radar 本地快照 + OfferDao 官方接口双源、规则匹配、可信岗位登记、手动 JD 导入 | 不爬取登录页面；`apply_url` 不信任模型/外部输入；来源四态明确 |
-| 材料 | 基于已确认简历/岗位生成草稿，逐条事实依据校验，修改后重核验，人工确认快照 | `consented` / `acknowledged` 严格 `is True`；仅标点差异的重复事实会合并 |
-| 投递与审批 | 状态机 + 正式本地模拟投递审批 + 唯一模拟回执 + LangGraph 检查点恢复 | `draft → submitted` 只能由显式人工审批与模拟回执完成 |
-| 日程与课程表 | 时区感知冲突/空闲算法、memory/MySQL 双仓储、课程表草稿修订与写锁 | 不自动改期、不自动创建日程；课程替换只清理归属课程 |
-| 招聘邮件与规划 | 只读 IMAP 同步、用户逐封授权提取、事件派生状态、LangGraph 规划与模拟沟通 | 不回复/删除邮件；模拟回复绑定 `plan_version` 与 `communication_id` |
-| AI 助手 | FastAPI + SSE + ReactAgent + 8 个业务工具 + 会话×5 scope 实时授权 | Agent 无审批决定、授权变更、可信上下文写入权限；不转发模型内部思考 |
-| 复盘、提醒与工作台 | 客观统计、证据核对复盘、只读待办、月度日历、进度聚合 | 复盘不改业务数据；待办只读、无轮询/通知；截断与不可用会明确提示 |
-| 系统设置 | 受保护的本地配置中心：密钥不回显、原子持久化、生效状态 | 页面保存优先于环境变量；`.env` 与密钥不提交 |
+- 在「AI 助手」的历史对话里打开「Java 后端实习岗位筛选」，看看助手如何区分已有的项目经验和还需要核实的岗位要求。
+- 打开「智能日程」，在右侧事务中心找出时间冲突，再对照周历看看哪些时段可以调整。
 
-## 数据与部署模式
+## 功能导览
 
-- 默认 `CAREERFLOW_STORAGE_BACKEND=memory`：仅当前进程/会话有效。
-- `mysql`：Streamlit 与 FastAPI 共用同一 MySQL 8.0+；建表/升级脚本位于 `career/db/*.sql`，应用运行时不执行 DDL、不清空数据、失败明确返回错误而不降级。
-- 助手会话、简历工作区与工作流检查点分别保存在 `.runtime/` 下的独立 SQLite 文件，可用环境变量改路径。
-- 真实服务（IMAP、OfferDao、模型）全部通过 `.env`/环境变量/设置页显式配置；未配置时返回 `unavailable` 或明确错误，不伪造成功。
+### 从简历里找出岗位需要的证据
 
-## 文档索引
+比如你想找一份后端实习，岗位要求写着“熟悉 SQL”。先在「我的简历」里对照 PDF 原文，确认哪个项目实际用过 SQL，再去「岗位探索」看职责和要求。遇到搜索结果以外的岗位，也可以手动导入职位描述。
 
-一切以源码为准。正式文档仅保留以下五份：
+| 我的简历 · 核对项目经历 | 岗位探索 · 查看岗位要求 |
+| --- | --- |
+| [![简历项目经历与 PDF 原文并排显示](docs/images/resume.png)](docs/images/resume.png) | [![岗位列表与选中的 Java 后端开发实习岗位详情](docs/images/jobs.png)](docs/images/jobs.png) |
 
-- [README.md](README.md)：项目总览与入口。
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)：分层、模块、设计模式实际位置、状态机与数据流。
-- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)：环境配置、运行、数据库初始化/升级、测试与协作规范。
-- [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)：最终验收结果、证据索引、已知限制与回退方式。
-- [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)：第三方依赖许可与外部数据源声明。
+简历支持保留多个确认版本。上传新 PDF 后可以先改草稿，确认后再切换生效版本。当前只提取 PDF 中已有的文字，扫描件需要先做文字识别。
 
-学习与源码导航材料：`AGENT_LEARNING_ROADMAP.md`、`docs/CODEBASE_MAP.md`、`docs/modules/`、`AGENTS.md`（按需阅读）。历史阶段验收证据保留在 `docs/evidence/`。
+### 让 AI 解释匹配依据
 
-## 安全与合规提示
+> 帮我找一下杭州或上海的 Java 后端实习机会，想优先看能发挥项目经验的方向。
 
-- 仅绑定 `127.0.0.1` 使用，无多用户登录/鉴权；会话 ID 不是身份认证。
-- 不提交 `.env`、真实简历/邮件/岗位原始响应、运行目录 `.runtime/` 或任何密钥。
-- 招聘平台与模型/数据源使用受其条款约束；详见 [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。
+助手会展示调用过的工具、匹配依据和待核实条件。你可以据此判断哪段经历值得写进材料，哪些信息还得问招聘方。要使用简历等个人数据时，由你在会话中授权。
+
+![AI 助手对照两份后端实习岗位，分别列出已有条件、待核实项和下一步建议](docs/images/assistant.png)
+
+### 跟踪投递，安排面试
+
+「投递管理」按岗位保留材料、进度和下一步行动。材料草稿可以修改并重新核验，人工确认和模拟投递审批分开进行。
+
+收到面试邀请后，可以只读同步邮箱，逐封授权提取时间与地点，再用课程表和已有日程检查冲突。**是否登记或改期，由你确认。**
+
+| 投递管理 · 每份申请的下一步 | 智能日程 · 课程、笔试与面试 |
+| --- | --- |
+| [![投递记录按公司和岗位列出当前阶段及下一步行动](docs/images/applications.png)](docs/images/applications.png) | [![智能日程周视图和右侧的邮件、冲突与待办事项](docs/images/schedule.png)](docs/images/schedule.png) |
+
+### 回看哪些尝试有结果
+
+「求职复盘」可以按时间范围查看投递阶段分布和反馈记录。先看哪些岗位走到了面试，再对照当时的反馈，决定下一次该改搜索条件、补材料，还是多准备一轮技术面。
+
+![求职复盘展示近七天的阶段分布与反馈时间线](docs/images/review.png)
+
+## 接入自己的数据
+
+需要 **Python 3.12+、uv、Node.js 22.12+ 和 npm**。如果正在运行演示模式，先用 `Ctrl+C` 停掉它。下面两个终端都从项目根目录开始。
+
+**终端一 · 启动 FastAPI 后端**
+
+```bash
+uv sync --locked
+uv run uvicorn career.api.app:app --host 127.0.0.1 --port 8000
+```
+
+**终端二 · 启动 Vue 前端**
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+打开网页后进入「系统设置」，按需配置要用的功能。也可以参考 [环境变量示例](.env.example) 创建本地 `.env`。设置页保存的配置优先于环境变量和 `.env`。
+
+| 想做什么 | 需要准备什么 |
+| --- | --- |
+| 提取简历、生成材料、与助手对话 | 支持工具调用的 OpenAI 兼容模型，填写服务地址、模型名和密钥 |
+| 搜索岗位 | 配置 Job Radar 本地快照目录或 OfferDao API Key。手动导入岗位无需配置数据源 |
+| 读取招聘邮件 | 支持 IMAP 的邮箱及授权码 |
+| 使用向量知识库和长期偏好记忆 | Embedding 服务地址、模型名和密钥 |
+| 重启后继续跟踪投递和日程 | 按[数据库初始化说明](docs/DEVELOPMENT.md#3-mysql-初始化与升级)准备 MySQL 8.0+，切换存储后重启后端 |
+
+> **准备长期使用前，先选好存储方式。** 默认 `memory` 模式下，投递、收藏和日程等记录会在后端退出时丢失。简历、助手会话、同步邮件和工作流检查点另存于本机 `.runtime/` 下的 SQLite 文件。
+
+项目面向单人本机使用，没有多用户登录隔离，请只监听 `127.0.0.1`。接入外部模型后，授权处理的内容可能会发往你配置的服务。不要公开 `.env`、`.runtime/`、真实简历或邮件。
+
+## 开发与测试
+
+前端使用 Vue 3、TypeScript 和 Vite，后端使用 FastAPI。AI 助手通过 SSE 返回消息，模拟投递审批和日程规划使用 LangGraph 保存流程进度。
+
+| 从哪里开始读 | 对应代码 |
+| --- | --- |
+| 网页与接口 | [Vue 页面](frontend/src/views) · [前端请求](frontend/src/services) · [FastAPI 路由](career/api/routers) |
+| 简历与岗位 | [简历](career/resume) · [岗位](career/jobs) · [匹配](career/matching) |
+| 材料与投递 | [材料](career/materials) · [投递](career/applications) · [工作流](career/workflows) |
+| 邮件与日程 | [招聘邮件](career/mail) · [日程与课程表](career/schedule) · [复盘](career/review) |
+| 助手与工具 | [助手会话](career/assistant) · [业务工具](career/agent_tools) · [向量检索](rag) |
+
+```bash
+# 在项目根目录运行后端离线测试
+uv run python -m unittest discover -s tests -q
+
+# 安装前端依赖后，检查类型并构建
+cd frontend
+npm run build
+```
+
+<details>
+<summary>其他入口 · Streamlit 与命令行</summary>
+
+在项目根目录按需选择一个入口运行：
+
+```bash
+uv run streamlit run app.py --server.address 127.0.0.1
+uv run python main.py --session demo
+uv run python -m career.mail --help
+uv run python -m career.jobs.snapshot_schedule --status
+```
+
+Streamlit 的页面代码集中在 [career/pages](career/pages)，与 Web 后端复用业务服务。
+
+</details>
+
+[架构说明](docs/ARCHITECTURE.md) · [开发与数据库配置](docs/DEVELOPMENT.md) · [验收记录](docs/ACCEPTANCE.md) · [Agent 学习路线](AGENT_LEARNING_ROADMAP.md) · [第三方依赖与数据来源](docs/THIRD_PARTY_NOTICES.md)
