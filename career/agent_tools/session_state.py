@@ -44,6 +44,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Callable
+from uuid import uuid4
 
 from career.jobs.exploration_models import job_snapshot_hash
 from career.jobs.models import Job
@@ -81,8 +82,9 @@ class ToolSessionState:
         self._handoff_target_validator: Callable[[str, str], bool] | None = None
         self.handoff_snapshot_preserved = 0
         self._confirmed_resume: ConfirmedResume | None = None
-        # 授权上下文代次：任何授权/画像/交接目标变化都会递增，且不复用；
-        # 用于隔离旧聊天历史，避免 A→B→A 恢复原状态后旧轮次重新进入模型上下文。
+        # 授权上下文标记由实例 UUID + 递增代次组成：实例 UUID 防止跨进程/重建后
+        # 标记复用，代次防止同一实例内 A→B→A 恢复原状态后旧轮次重新进入模型上下文。
+        self._authorization_instance_id = uuid4().hex
         self._authorization_generation = 0
         # 授权针对的简历版本（ConfirmedResume.confirmed_at）；None 表示未授权。
         self._consent_resume_confirmed_at: datetime | None = None
@@ -416,12 +418,13 @@ class ToolSessionState:
             self.revoke_schedule_consent()
 
     def authorization_context_token(self) -> str:
-        """当前对话授权上下文的不可复用代次标记。
+        """当前对话授权上下文的不可复用标记（实例 UUID + 递增代次）。
 
         用于旧聊天历史隔离：授权撤销/变更、画像版本变化或岗位交接目标变化都会
-        递增代次（含 A→B→A 恢复原状态），旧轮次不会重新进入模型上下文。
+        递增代次（含 A→B→A 恢复原状态）；重新创建实例或跨重启时实例 UUID 不同，
+        即使授权状态相同，旧实例写入磁盘的历史轮次也不会重新进入模型上下文。
         """
-        return f"auth-gen-{self._authorization_generation}"
+        return f"auth-{self._authorization_instance_id}-gen-{self._authorization_generation}"
 
 
 class ToolSessionStore:
