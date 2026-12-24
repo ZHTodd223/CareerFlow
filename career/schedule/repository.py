@@ -101,27 +101,3 @@ class MemoryScheduleRepository(ScheduleRepository):
         with self._lock:
             for item_id in item_ids:
                 self._items.pop(item_id, None)
-
-
-def build_schedule_repository(*, storage_backend: str | None = None, mysql_config=None) -> ScheduleRepository:
-    """按 I2 的 CAREERFLOW_STORAGE_BACKEND / MySQLConfig 装配；失败不静默降级。"""
-    from career.business_services import (
-        _current_settings,
-        _normalize_storage_backend,
-        mysql_config_from_settings,
-    )
-    from career.db.session import MySQLDatabase
-
-    raw = (
-        _current_settings().careerflow_storage_backend
-        if storage_backend is None
-        else storage_backend
-    )
-    backend = _normalize_storage_backend(raw)
-    if backend == "memory":
-        return MemoryScheduleRepository()
-    if mysql_config is None:
-        mysql_config = mysql_config_from_settings(_current_settings())
-    from career.schedule.mysql_repository import MySQLScheduleRepository
-
-    return MySQLScheduleRepository(MySQLDatabase(mysql_config))

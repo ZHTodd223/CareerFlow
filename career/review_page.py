@@ -75,8 +75,8 @@ def _service() -> JobSearchReviewService:
     """复用共享业务仓储，不另建一套投递/反馈存储。"""
     services = get_business_services()
     return JobSearchReviewService(
-        services.applications._repository,
-        services.feedbacks._repository,
+        services.application_repository,
+        services.feedback_repository,
     )
 
 

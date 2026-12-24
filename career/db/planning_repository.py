@@ -624,27 +624,8 @@ class MySQLPlanningStore(PlanningStore):
             return cursor.rowcount > 0
 
 
-def build_planning_store(*, storage_backend: str | None = None, mysql_config=None) -> PlanningStore:
-    """按 I2 的 CAREERFLOW_STORAGE_BACKEND / MySQLConfig 装配；失败不降级。"""
-    from career.business_services import (
-        _current_settings,
-        _normalize_storage_backend,
-        mysql_config_from_settings,
-    )
-    from career.db.session import MySQLDatabase
-
-    raw = _current_settings().careerflow_storage_backend if storage_backend is None else storage_backend
-    backend = _normalize_storage_backend(raw)
-    if backend == "memory":
-        return MemoryPlanningStore()
-    if mysql_config is None:
-        mysql_config = mysql_config_from_settings(_current_settings())
-    return MySQLPlanningStore(MySQLDatabase(mysql_config))
-
-
 __all__ = [
     "MemoryPlanningStore",
     "MySQLPlanningStore",
     "PlanningStore",
-    "build_planning_store",
 ]

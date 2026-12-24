@@ -46,6 +46,7 @@ from career.workflows.checkpoint import default_checkpoint_path
 
 if TYPE_CHECKING:
     from career.db.session import MySQLConfig
+    from career.schedule.repository import ScheduleRepository
 
 
 def _utc_now() -> datetime:
@@ -90,6 +91,9 @@ class BusinessServices:
     favorites: FavoriteService
     approvals: ApplicationApprovalService | None = None
     feedbacks: ApplicationFeedbackService | None = None
+    # 复盘等上层装配显式依赖仓储时使用；自定义 ApiServices 替身可不提供。
+    application_repository: ApplicationRepository | None = None
+    feedback_repository: FeedbackRepository | None = None
 
 
 def _normalize_storage_backend(value: str | None) -> str:
@@ -207,6 +211,8 @@ def build_business_services(
             material_service=material_service,
         ),
         favorites=FavoriteService(favorite_repository),
+        application_repository=application_repository,
+        feedback_repository=feedback_repository,
         approvals=approval_service,
         feedbacks=ApplicationFeedbackService(
             feedback_repository, application_repository
@@ -214,9 +220,83 @@ def build_business_services(
     )
 
 
+def build_schedule_repository(
+    *, storage_backend: str | None = None, mysql_config=None
+) -> ScheduleRepository:
+    """按统一配置装配日程仓储；memory 与 mysql 各自独立实例，失败不降级。"""
+    from career.schedule.repository import MemoryScheduleRepository
+
+    backend, mysql_config = _resolve_backend(storage_backend, mysql_config)
+    if backend == "memory":
+        return MemoryScheduleRepository()
+    from career.db.session import MySQLDatabase
+    from career.schedule.mysql_repository import MySQLScheduleRepository
+
+    return MySQLScheduleRepository(MySQLDatabase(mysql_config))
+
+
+def build_course_schedule_service(
+    *,
+    storage_backend: str | None = None,
+    mysql_config=None,
+    clock=None,
+    screenshot_recognizer=None,
+) -> tuple[object, ScheduleRepository]:
+    """课程服务与日程服务共用同一仓储实例，保证确认后所有读写入口可见。"""
+    from career.schedule.course_repository import MemoryCourseStore, MySQLCourseStore
+    from career.schedule.course_service import CourseScheduleService
+    from career.schedule.repository import MemoryScheduleRepository
+
+    backend, mysql_config = _resolve_backend(storage_backend, mysql_config)
+    if backend == "memory":
+        schedules = MemoryScheduleRepository()
+        store = MemoryCourseStore(schedules)
+    else:
+        from career.db.session import MySQLDatabase
+        from career.schedule.mysql_repository import MySQLScheduleRepository
+
+        database = MySQLDatabase(mysql_config)
+        schedules = MySQLScheduleRepository(database)
+        store = MySQLCourseStore(database)
+    return (
+        CourseScheduleService(
+            store, schedules, clock=clock, screenshot_recognizer=screenshot_recognizer
+        ),
+        schedules,
+    )
+
+
+def build_planning_store(*, storage_backend: str | None = None, mysql_config=None):
+    """按统一配置装配规划业务仓储；失败不降级。"""
+    from career.db.planning_repository import MemoryPlanningStore
+
+    backend, mysql_config = _resolve_backend(storage_backend, mysql_config)
+    if backend == "memory":
+        return MemoryPlanningStore()
+    from career.db.planning_repository import MySQLPlanningStore
+    from career.db.session import MySQLDatabase
+
+    return MySQLPlanningStore(MySQLDatabase(mysql_config))
+
+
+def _resolve_backend(storage_backend: str | None, mysql_config):
+    raw = (
+        _current_settings().careerflow_storage_backend
+        if storage_backend is None
+        else storage_backend
+    )
+    backend = _normalize_storage_backend(raw)
+    if backend == "mysql" and mysql_config is None:
+        mysql_config = mysql_config_from_settings(_current_settings())
+    return backend, mysql_config
+
+
 __all__ = [
     "BusinessServices",
     "FavoriteService",
     "build_business_services",
+    "build_course_schedule_service",
+    "build_planning_store",
+    "build_schedule_repository",
     "mysql_config_from_settings",
 ]

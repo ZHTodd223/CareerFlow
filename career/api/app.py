@@ -9,6 +9,11 @@ from career.api.deps import ApiServices, build_services
 from career.api.errors import register_exception_handlers
 from career.api.routers import applications, approvals, assistant, dashboard as dashboard_router, favorites, health, jobs_exploration, materials, resumes, review as review_router, schedule as schedule_router, settings as settings_router
 from career.application_workspace import ApplicationManagementService
+from career.business_services import (
+    build_course_schedule_service,
+    build_planning_store,
+    build_schedule_repository,
+)
 from career.dashboard.service import DashboardWorkspaceService
 from career.jobs.exploration_service import JobExplorationService
 from career.jobs.snapshot_update import read_snapshot_status
@@ -20,13 +25,10 @@ from career.resume_workspace import ResumeWorkspaceService
 from career.review.service import JobSearchReviewService
 from career.review.workspace_service import ReviewWorkspaceService
 from career.reminders.service import ReminderService
-from career.db.planning_repository import build_planning_store
 from career.mail.event_repository import MailEventRepository
 from career.mail.schedule_service import MailScheduleService
 from career.schedule import ScheduleService
-from career.schedule.course_service import build_course_schedule_service
 from career.schedule.planning_workspace_service import SchedulePlanningWorkspaceService
-from career.schedule.repository import build_schedule_repository
 from career.schedule.workspace_service import ScheduleWorkspaceService
 from career.api.trusted_inputs import ToolSessionMaterialContextProvider, TrustedMaterialContextProvider
 from career.settings.service import SettingsService
@@ -98,14 +100,19 @@ def create_app(
         resume_store = resume_workspace.store
     app.state.resume_workspace = resume_workspace
     app.state.resume_store = resume_store
-    if review_workspace is None and services.feedbacks is not None:
+    if (
+        review_workspace is None
+        and services.feedbacks is not None
+        and services.application_repository is not None
+        and services.feedback_repository is not None
+    ):
         review_workspace = ReviewWorkspaceService(
-            applications=services.applications._repository,
+            applications=services.application_repository,
             feedbacks=services.feedbacks,
             resume_provider=resume_workspace,
             reviewer=JobSearchReviewService(
-                services.applications._repository,
-                services.feedbacks._repository,
+                services.application_repository,
+                services.feedback_repository,
             ),
         )
     app.state.review_workspace = review_workspace
@@ -155,7 +162,7 @@ def create_app(
     if trusted_material_provider is None:
         canonical_resume_enabled = (
             not assistant_was_injected
-            or getattr(assistant_service, "_confirmed_resume_provider", None) is not None
+            or getattr(assistant_service, "confirmed_resume_provider", None) is not None
         )
         trusted_material_provider = ToolSessionMaterialContextProvider(
             assistant_service.session_store,

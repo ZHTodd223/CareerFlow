@@ -389,41 +389,4 @@ class CourseScheduleService:
         return build_template_csv()
 
 
-def build_course_schedule_service(
-    *,
-    storage_backend: str | None = None,
-    mysql_config=None,
-    clock: Callable[[], datetime] | None = None,
-    screenshot_recognizer=None,
-) -> tuple[CourseScheduleService, ScheduleRepository]:
-    """与 ScheduleService 共用同一仓储实例，保证课程确认后所有读写入口可见。"""
-    from career.business_services import (
-        _current_settings,
-        _normalize_storage_backend,
-        mysql_config_from_settings,
-    )
-
-    raw = _current_settings().careerflow_storage_backend if storage_backend is None else storage_backend
-    backend = _normalize_storage_backend(raw)
-    if backend == "memory":
-        from career.schedule.repository import MemoryScheduleRepository
-
-        schedules = MemoryScheduleRepository()
-        store = MemoryCourseStore(schedules)
-    else:
-        from career.db.session import MySQLDatabase
-
-        if mysql_config is None:
-            mysql_config = mysql_config_from_settings(_current_settings())
-        database = MySQLDatabase(mysql_config)
-        from career.schedule.mysql_repository import MySQLScheduleRepository
-
-        schedules = MySQLScheduleRepository(database)
-        store = MySQLCourseStore(database)
-    return (
-        CourseScheduleService(store, schedules, clock=clock, screenshot_recognizer=screenshot_recognizer),
-        schedules,
-    )
-
-
-__all__ = ["CourseScheduleService", "DRAFT_TTL", "build_course_schedule_service"]
+__all__ = ["CourseScheduleService", "DRAFT_TTL"]

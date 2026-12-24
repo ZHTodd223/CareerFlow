@@ -220,6 +220,14 @@ def _normalize_schedule_items(
     return normalized
 
 
+def validate_schedule_items(items: list[ScheduleItem]) -> None:
+    """共享写入门槛：整组日程必须是合法整秒区间，且能被同一时区规则解释。
+
+    服务层与各仓储在事务内复查时共用同一个纯函数，不再反向调用 Service 私有方法。
+    """
+    _normalize_schedule_items(items, label="schedule", infer_iana_rules=True)
+
+
 def detect_conflicts(
     items: list[ScheduleItem], *, buffer_minutes: int = 0
 ) -> list[ConflictResult]:

@@ -15,7 +15,7 @@ import pymysql
 from career.db.errors import RepositoryError
 from career.db.schedule_lock import acquire_schedule_write_lock
 from career.db.session import MySQLDatabase
-from career.schedule.conflict import detect_conflicts
+from career.schedule.conflict import detect_conflicts, validate_schedule_items
 from career.schedule.mail_models import MailScheduleConflictError, ScheduleMailSource
 from career.schedule.models import (
     ScheduleConflictError,
@@ -204,10 +204,8 @@ class MySQLScheduleRepository(ScheduleRepository):
             cursor.execute(f"SELECT {_SCHEDULE_COLUMNS} FROM schedules ORDER BY created_at ASC, item_id ASC")
             snapshot = [_row_to_item(row) for row in cursor.fetchall()]
             try:
-                # 复用 B3 日程服务的写入前校验；不改冲突/空闲算法。
-                from career.schedule.service import ScheduleService
-
-                ScheduleService._validate_stored_state([*snapshot, desired])
+                # 复用日程纯校验与冲突算法；不反向调用 Service 私有方法。
+                validate_schedule_items([*snapshot, desired])
                 conflicts = detect_conflicts([*snapshot, desired], buffer_minutes=buffer_minutes)
             except ScheduleError as exc:
                 return ("manual_review", None, f"日程登记校验失败：{exc}")
@@ -245,9 +243,7 @@ class MySQLScheduleRepository(ScheduleRepository):
             cursor.execute(f"SELECT {_SCHEDULE_COLUMNS} FROM schedules ORDER BY created_at ASC, item_id ASC")
             snapshot = [_row_to_item(row) for row in cursor.fetchall()]
             try:
-                from career.schedule.service import ScheduleService
-
-                ScheduleService._validate_stored_state([*snapshot, item])
+                validate_schedule_items([*snapshot, item])
             except ScheduleError as exc:
                 raise ScheduleConflictError(f"日程登记校验失败：{exc}") from exc
             try:

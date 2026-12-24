@@ -106,5 +106,47 @@ class SchedulePageTests(unittest.TestCase):
         self.assertEqual([item.title for item in remaining], ["后端面试"])
 
 
+class ScheduleDependencyBoundaryTests(unittest.TestCase):
+    """静态检查：日程核心不反向依赖页面/装配，旧页面之间不互相导入。"""
+
+    def _imports(self, relative_path: str) -> set[str]:
+        import ast
+        from pathlib import Path
+
+        path = Path(__file__).resolve().parents[1] / relative_path
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        names: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                names.add(node.module)
+            elif isinstance(node, ast.Import):
+                names.update(alias.name for alias in node.names)
+        return names
+
+    def test_schedule_core_has_no_reverse_dependencies(self):
+        forbidden = {
+            "career.business_services",
+            "career.business_state",
+            "career.schedule_page",
+            "career.planning_page",
+            "career.api.app",
+        }
+        core_modules = (
+            "career/schedule/service.py",
+            "career/schedule/repository.py",
+            "career/schedule/mysql_repository.py",
+            "career/schedule/course_repository.py",
+            "career/schedule/course_service.py",
+            "career/schedule/mail_service.py",
+        )
+        for module in core_modules:
+            with self.subTest(module=module):
+                self.assertFalse(self._imports(module) & forbidden)
+
+    def test_legacy_pages_do_not_import_each_other(self):
+        self.assertNotIn("career.planning_page", self._imports("career/schedule_page.py"))
+        self.assertNotIn("career.schedule_page", self._imports("career/planning_page.py"))
+
+
 if __name__ == "__main__":
     unittest.main()

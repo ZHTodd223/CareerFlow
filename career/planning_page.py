@@ -27,10 +27,14 @@ from career.mail.models import MailboxKey
 from career.mail.settings import MailSettings
 from career.planning import ConflictDecisionService, TargetSchedule
 from career.db.errors import RepositoryError
-from career.db.planning_repository import PlanningStore, build_planning_store
+from career.business_state import (
+    PLANNING_STORE_KEY,
+    get_planning_store,
+    get_schedule_repository,
+)
+from career.db.planning_repository import PlanningStore
 from career.schedule.mail_models import ScheduleMailSource
 from career.schedule.models import ScheduleKind, TimeRange
-from career.schedule_page import get_schedule_repository
 from career.workflows.checkpoint import default_checkpoint_path, memory_checkpointer
 from career.workflows.planning_errors import (
     PlanningRecruiterReplyRejectedError,
@@ -63,7 +67,6 @@ PLANNING_SELECTED_EVENT_KEY = "l5b3_planning_selected_event"
 PLANNING_RUNTIME_KEY = "l5b3_planning_runtime"
 PLANNING_TASK_LINKS_KEY = "l5b3_planning_task_links"
 PLANNING_REPLY_LINKS_KEY = "l5b3_planning_reply_links"
-PLANNING_STORE_KEY = "l5c_planning_store"
 PLANNING_CHECKPOINT_PATH = default_checkpoint_path()
 
 EVENT_TYPE_LABELS = {
@@ -129,16 +132,6 @@ def _runtime():
     }
     st.session_state[PLANNING_RUNTIME_KEY] = runtime
     return runtime
-
-
-def get_planning_store() -> PlanningStore:
-    """当前会话唯一共享的规划业务仓储；memory/mysql 按 I2 配置装配，失败不降级。"""
-    store = st.session_state.get(PLANNING_STORE_KEY)
-    if isinstance(store, PlanningStore):
-        return store
-    store = build_planning_store()
-    st.session_state[PLANNING_STORE_KEY] = store
-    return store
 
 
 def get_planning_task_source() -> PlanningStore:

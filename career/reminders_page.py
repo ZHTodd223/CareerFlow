@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from career.business_state import get_business_services
+from career.business_state import get_business_services, get_schedule_service
 from career.reminders.models import (
     ReminderGroup,
     ReminderKind,
@@ -19,8 +19,6 @@ from career.reminders.models import (
     ReminderSummary,
 )
 from career.reminders.service import ReminderService
-from career.schedule import ScheduleService
-from career.schedule_page import get_schedule_repository
 from career.ui import md
 
 GROUP_LABELS = {
@@ -35,7 +33,7 @@ GROUP_LABELS = {
 def build_reminder_service() -> ReminderService:
     """装配只读提醒服务：全部依赖现有业务接口，读取失败由服务标记不可用。"""
     services = get_business_services()
-    schedule = ScheduleService(get_schedule_repository())
+    schedule = get_schedule_service()
     planning_store = None
     planning_workflow = None
     try:
