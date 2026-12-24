@@ -25,6 +25,7 @@ from career.agent_tools.registry import build_career_tools
 from career.agent_tools.session_state import ToolSessionStore
 from career.assistant.errors import (
     AssistantAgentUnavailableError,
+    AssistantApplicationBindingConflictError,
     AssistantApprovalUnavailableError,
     AssistantConfirmedResumeRequiredError,
     AssistantInvalidRequestError,
@@ -58,6 +59,7 @@ from config import settings
 
 log = logging.getLogger("careerflow")
 _PROVIDER_UNSET = object()
+APPLICATION_SESSION_PURPOSES = ("analysis", "materials", "approval")
 
 # create_approval 的“业务任务创建/复用 + 会话审批消息去重”需要原子地串行执行；
 # 并发请求（FastAPI 线程池）共享导出式 AssistantService 实例。
@@ -485,6 +487,95 @@ class AssistantService:
         if not deleted:
             raise AssistantSessionNotFoundError(f"助手会话不存在：{session_id}")
         return True
+
+    # ---- 投递与会话的稳定绑定（服务端权威校验） -------------------------
+
+    def get_application_binding(self, application_id: str, purpose: str) -> dict | None:
+        self._ensure_ready()
+        return self.store.get_application_binding(application_id, purpose)
+
+    def get_session_application_binding(self, session_id: str) -> dict | None:
+        self._ensure_ready()
+        return self.store.get_binding_for_session(session_id)
+
+    def bind_application_session(
+        self,
+        *,
+        application_id: str,
+        purpose: str,
+        session_id: str,
+        job_identity: str,
+        snapshot_hash: str,
+    ) -> dict:
+        self._ensure_ready()
+        if purpose not in APPLICATION_SESSION_PURPOSES:
+            raise AssistantInvalidRequestError(f"不支持的投递会话用途：{purpose}")
+        self._require_session(session_id)
+        binding = self.store.bind_application_session(
+            application_id=application_id,
+            purpose=purpose,
+            session_id=session_id,
+            job_identity=job_identity,
+            snapshot_hash=snapshot_hash,
+        )
+        if binding is None:
+            raise AssistantApplicationBindingConflictError(
+                "该会话已绑定其他投递记录或用途，不能复用为当前投递的会话。"
+            )
+        return binding
+
+    def verify_application_session_binding(
+        self,
+        session_id: str,
+        application_id: str,
+        *,
+        allowed_purposes: tuple[str, ...] | None = None,
+    ) -> dict:
+        self._ensure_ready()
+        self._require_session(session_id)
+        binding = self.store.get_binding_for_session(session_id)
+        if binding is None or binding["application_id"] != application_id:
+            raise AssistantApplicationBindingConflictError(
+                "当前会话未绑定该投递记录，已拒绝使用其他投递的会话上下文。"
+            )
+        if allowed_purposes is not None and binding["purpose"] not in allowed_purposes:
+            raise AssistantApplicationBindingConflictError(
+                "当前会话用途与该投递操作不匹配，请重新从投递管理发起对应操作。"
+            )
+        return binding
+
+    def verify_approval_binding(
+        self,
+        session_id: str,
+        application_id: str,
+        material_id: str,
+    ) -> dict:
+        binding = self.verify_application_session_binding(session_id, application_id)
+        application = self.services.applications.get(application_id)
+        if application is None:
+            raise AssistantApplicationBindingConflictError("审批对应的投递记录不存在，已拒绝创建审批。")
+        material = self.services.materials.get(material_id)
+        if material is None or material.application_id != application_id:
+            raise AssistantApplicationBindingConflictError("所选材料不属于该投递记录，已拒绝创建审批。")
+        if binding["job_identity"] != application.job.identity:
+            raise AssistantApplicationBindingConflictError(
+                "当前会话绑定的岗位与投递记录不一致，请重新从投递管理交接后再审批。"
+            )
+        state = self.session_store.for_session(session_id)
+        target = state.handoff_target
+        if (
+            target is None
+            or target.identity != binding["job_identity"]
+            or target.snapshot_hash != binding["snapshot_hash"]
+        ):
+            raise AssistantApplicationBindingConflictError(
+                "当前会话的可信岗位目标与投递绑定不一致，请重新从投递管理发起交接后再审批。"
+            )
+        if not state.handoff_target_is_current():
+            raise AssistantApplicationBindingConflictError(
+                "当前可信岗位快照已变化或绑定已失效，请重新从投递管理核对并交接后再审批。"
+            )
+        return binding
 
     def set_trusted_resume(self, session_id: str, resume: ConfirmedResume) -> dict:
         self._require_session(session_id)
@@ -1660,11 +1751,13 @@ class AssistantService:
 
     def create_approval(self, session_id: str, application_id: str, material_id: str) -> dict:
         self._require_session(session_id)
+        self.verify_approval_binding(session_id, application_id, material_id)
         service = self._approval_service()
         # 任务由 ApplicationApprovalService 在同一把锁内按材料版本+指纹查重/创建；
         # 这里再把审批消息写入与任务创建放在同一互斥区，避免并发请求重复写消息。
         with _APPROVAL_CREATE_LOCK:
             self._require_session(session_id)
+            self.verify_approval_binding(session_id, application_id, material_id)
             existing_view, created = service.create_or_reuse_task(
                 application_id=application_id, material_id=material_id
             )

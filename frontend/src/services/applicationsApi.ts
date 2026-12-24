@@ -1,5 +1,6 @@
 /** 投递管理真实 REST 客户端：只提交可信引用、显式用户动作与布尔确认。 */
 import type {
+  ApplicationAssistantPurpose,
   ApplicationDetail,
   ApplicationHandoffResult,
   ApplicationMaterial,
@@ -117,11 +118,11 @@ export const applicationsApi = {
 
   async handoffToAssistant(
     applicationId: string,
-    sessionId: string,
+    payload: { purpose?: ApplicationAssistantPurpose; session_id?: string } = {},
   ): Promise<ApplicationHandoffResult> {
     return requestJson<ApplicationHandoffResult>(
       `/api/applications/${encodeURIComponent(applicationId)}/assistant-handoff`,
-      { method: "POST", body: JSON.stringify({ session_id: sessionId }) },
+      { method: "POST", body: JSON.stringify(payload) },
     );
   },
 

@@ -127,6 +127,28 @@ class ApiTestBase(TestCase):
                 trusted_material_provider=self.trusted_provider,
             )
         )
+        self.reinit_assistant_session()
+
+    def reinit_assistant_session(self) -> None:
+        self.assistant_service = self.client.app.state.assistant_service
+        session = self.assistant_service.create_session(title="A3 合成测试会话")
+        self.session_id = session["id"]
+
+    def bind_session_to_application(self, application_id: str, job: Job) -> None:
+        binding = self.assistant_service.get_application_binding(application_id, "analysis")
+        if binding is not None:
+            return
+        existing = self.assistant_service.get_session_application_binding(self.session_id)
+        if existing is not None and existing["application_id"] != application_id:
+            # 会话已绑定其他投递时不再改绑，保持测试对真实隔离行为的覆盖。
+            return
+        self.assistant_service.bind_application_session(
+            application_id=application_id,
+            purpose="analysis",
+            session_id=self.session_id,
+            job_identity=job.identity,
+            snapshot_hash=job_snapshot_hash(job),
+        )
 
     def session_state(self, session_id: str | None = None):
         return self.session_store.for_session(session_id or self.session_id)
@@ -152,7 +174,9 @@ class ApiTestBase(TestCase):
             },
         )
         self.assertEqual(response.status_code, 201, response.text)
-        return response.json()
+        created = response.json()
+        self.bind_session_to_application(created["application_id"], make_job(source_job_id))
+        return created
 
     def material_payload(self, application_id: str, **overrides) -> dict:
         # 客户端只提供 session_id/业务标识/类型/授权及所见版本标识，不提供简历或岗位对象。
@@ -560,6 +584,7 @@ class MaterialApiTests(ApiTestBase):
                 dependency_payload,
                 applications=self.services.applications,
                 provider=self.trusted_provider,
+                assistant_service=self.assistant_service,
             )
         rejected = self.generate(
             application_id,
@@ -779,6 +804,7 @@ class MaterialApiTests(ApiTestBase):
         self.client = TestClient(
             create_app(services=self.services, trusted_material_provider=self.trusted_provider)
         )
+        self.reinit_assistant_session()
         application = self.create_application()
         self.trust_session()
         generated = self.generate(application["application_id"])
@@ -987,6 +1013,7 @@ class MaterialApiTests(ApiTestBase):
         self.client = TestClient(
             create_app(services=self.services, trusted_material_provider=self.trusted_provider)
         )
+        self.reinit_assistant_session()
         application = self.create_application()
         self.trust_session()
         response = self.generate(application["application_id"])
@@ -1056,6 +1083,7 @@ class ApiRepresentativeClosureTests(ApiTestBase):
         )
         self.assertEqual(created.status_code, 201, created.text)
         application_id = created.json()["application_id"]
+        self.bind_session_to_application(application_id, job)
 
         self.trust_session(job=job)
         generated = self.client.post(

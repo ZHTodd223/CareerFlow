@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from threading import RLock
 from typing import Callable, Literal
 
 from career.application_contracts import (
@@ -21,6 +22,7 @@ from career.application_contracts import (
     ApplicationWorkspaceResponse,
     MaterialResponse,
 )
+from career.assistant.errors import AssistantApplicationBindingConflictError
 from career.db.errors import ApplicationNotFoundError
 from career.db.memory_repository import ALLOWED_TRANSITIONS
 from career.db.models import Application, ApplicationStatus, JobSnapshot
@@ -37,6 +39,13 @@ from career.schemas import ConfirmedResume
 
 
 ApplicationSort = Literal["updated_desc", "created_desc", "created_asc"]
+# 同一进程内解析/复用/重建投递会话时串行化，配合存储层唯一约束避免并发重复创建。
+_APPLICATION_HANDOFF_LOCK = RLock()
+_SESSION_PURPOSE_LABELS = {
+    "analysis": "投递分析",
+    "materials": "投递材料",
+    "approval": "投递审批",
+}
 ACTION_STATUSES = {"awaiting_decision", "approved_not_executed", "resumable"}
 ACTIVE_MAIL_CANDIDATE_STATUSES = {"extracted", "needs_review"}
 DIRECT_TRANSITION_ORDER = {
@@ -483,7 +492,11 @@ class ApplicationManagementService:
         application_id: str,
         payload: ApplicationAssistantHandoffRequest,
     ) -> ApplicationAssistantHandoffResponse:
-        """绑定精确可信岗位目标；不发消息、不授权投递读取、不调用模型、不新建审批。"""
+        """按投递 ID 与用途解析稳定会话并绑定可信岗位目标。
+
+        会话身份只由服务端持久化的 application_id/purpose -> session_id 绑定决定，
+        不复用也从不依赖会话标题；显式传入 session_id 时仅作为兼容入口并校验归属。
+        """
         if self._assistant is None or self._job_exploration.assistant_service is None:
             raise RuntimeError("助手服务未装配，无法交接投递上下文。")
         application = self._require(application_id)
@@ -494,14 +507,66 @@ class ApplicationManagementService:
             raise JobReferenceNotFoundError(handoff_reason)
         if not handoff_available:
             raise JobSnapshotStaleError(handoff_reason)
-        result = self._job_exploration.handoff_job(TrustedJobHandoffRequest(
-            session_id=payload.session_id,
-            job_identity=record.identity,
-            snapshot_hash=record.snapshot_hash,
-        ))
+        purpose = payload.purpose
+        with _APPLICATION_HANDOFF_LOCK:
+            existing_binding = self._assistant.get_application_binding(application_id, purpose)
+            chosen_session_id: str | None = None
+            reused = False
+            created_new = False
+            if payload.session_id is not None:
+                # 兼容显式传入会话：必须真实存在，且不能占用其他投递或其他用途的会话。
+                self._assistant.get_session(payload.session_id)
+                session_binding = self._assistant.get_session_application_binding(payload.session_id)
+                if session_binding is not None and (
+                    session_binding["application_id"] != application_id
+                    or session_binding["purpose"] != purpose
+                ):
+                    raise AssistantApplicationBindingConflictError(
+                        "该会话已绑定其他投递记录或用途，不能复用为当前投递的会话。"
+                    )
+                chosen_session_id = payload.session_id
+            elif existing_binding is not None:
+                existing_session = self._assistant.store.get_session(existing_binding["session_id"])
+                same_snapshot = (
+                    existing_binding["job_identity"] == record.identity
+                    and existing_binding["snapshot_hash"] == record.snapshot_hash
+                )
+                if existing_session is not None and same_snapshot:
+                    chosen_session_id = existing_binding["session_id"]
+                    reused = True
+            if chosen_session_id is None:
+                label = _SESSION_PURPOSE_LABELS.get(purpose, "投递会话")
+                title = f"{label} · {application.job.company} · {application.job.title}"[:40]
+                created = self._assistant.create_session(title=title)
+                chosen_session_id = created["id"]
+                created_new = True
+            try:
+                result = self._job_exploration.handoff_job(TrustedJobHandoffRequest(
+                    session_id=chosen_session_id,
+                    job_identity=record.identity,
+                    snapshot_hash=record.snapshot_hash,
+                ))
+                self._assistant.bind_application_session(
+                    application_id=application_id,
+                    purpose=purpose,
+                    session_id=chosen_session_id,
+                    job_identity=record.identity,
+                    snapshot_hash=record.snapshot_hash,
+                )
+            except Exception:
+                if created_new:
+                    # 新建会话未能完成绑定/交接时清理，避免留下无归属的空会话。
+                    try:
+                        self._assistant.store.delete_session(chosen_session_id)
+                        self._assistant.session_store.discard(chosen_session_id)
+                    except Exception:
+                        pass
+                raise
         return ApplicationAssistantHandoffResponse(
-            session_id=payload.session_id,
+            session_id=chosen_session_id,
             application_id=application.application_id,
+            purpose=purpose,
+            reused=reused,
             job_identity=record.identity,
             snapshot_hash=record.snapshot_hash,
             stored_count=result.stored_count,

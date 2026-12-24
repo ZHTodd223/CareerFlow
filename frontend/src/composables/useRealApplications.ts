@@ -6,9 +6,11 @@ import { jobsApi } from "@/services/jobsApi";
 import { APPLICATION_STATUS_META } from "@/lib/applications";
 import type { ActiveResumeInfo, JobItem } from "@/types/jobs";
 import type {
+  ApplicationAssistantPurpose,
   ApplicationDetail,
   ApplicationRecord,
   ApplicationStatus,
+  ApplicationTrustedJobRef,
   ApplicationsController,
   ApplicationWorkspace,
   ApplicationWorkspaceQuery,
@@ -137,67 +139,42 @@ export function useRealApplications(): ApplicationsController {
     return (await loadDetail(applicationId)) !== null;
   }
 
-  const applicationSessionIds = new Map<string, string>();
-
-  function applicationLabel(applicationId: string): { company: string; title: string } {
-    const fromDetail = detail.value?.application;
-    const record = fromDetail?.application_id === applicationId
-      ? fromDetail
-      : workspace.value?.items.find((item) => item.application.application_id === applicationId)?.application ?? null;
-    if (!record) return { company: "", title: "" };
-    return { company: record.job.company, title: record.job.title };
-  }
-
-  /** 每个投递使用独立且稳定可识别的会话，避免串用其他投递或历史会话。 */
-  function applicationSessionTitle(prefix: string, applicationId: string): string {
-    const { company, title } = applicationLabel(applicationId);
-    const base = [prefix, company, title].filter(Boolean).join(" · ").slice(0, 31);
-    return `${base} · ${applicationId.slice(0, 6)}`;
-  }
-
-  async function findOrCreateApplicationSession(prefix: string, applicationId: string): Promise<string> {
-    const key = `${prefix}:${applicationId}`;
-    const cached = applicationSessionIds.get(key);
-    if (cached) return cached;
-    const title = applicationSessionTitle(prefix, applicationId);
-    const sessions = await assistantApi.listSessions();
-    const existing = sessions.find((session) => session.title === title);
-    const sessionId = existing ? existing.id : (await assistantApi.createSession(title)).id;
-    applicationSessionIds.set(key, sessionId);
-    return sessionId;
-  }
-
-  async function ensureMaterialSession(applicationId: string): Promise<string> {
-    const key = `投递材料:${applicationId}`;
-    const cached = applicationSessionIds.get(key);
-    if (cached) {
-      try {
-        // 每次材料写操作前重新绑定服务端可信岗位，服务重启后同一 session_id 仍能恢复上下文。
-        await applicationsApi.handoffToAssistant(applicationId, cached);
-        return cached;
-      } catch (err: unknown) {
-        if (err instanceof ApplicationsApiError && err.status === 404) {
-          applicationSessionIds.delete(key);
-        } else {
-          throw err;
-        }
-      }
+  /**
+   * 由服务端按 application_id + 用途解析稳定会话（重命名不影响、标题碰撞不误用、删除/快照变化安全重建），
+   * 并复核返回的会话归属与当前可信岗位快照。
+   */
+  async function resolveApplicationSession(
+    applicationId: string,
+    purpose: ApplicationAssistantPurpose,
+    expectedJob: ApplicationTrustedJobRef | null | undefined,
+  ): Promise<string> {
+    const result = await applicationsApi.handoffToAssistant(applicationId, { purpose });
+    if (result.application_id !== applicationId) {
+      throw new ApplicationsApiError(
+        409,
+        "assistant_application_binding_conflict",
+        "服务端返回的会话未绑定当前投递记录，已拒绝使用。",
+      );
     }
-    const sessionId = await findOrCreateApplicationSession("投递材料", applicationId);
-    try {
-      await applicationsApi.handoffToAssistant(applicationId, sessionId);
-    } catch (err: unknown) {
-      applicationSessionIds.delete(key);
-      throw err;
+    if (
+      expectedJob
+      && (result.job_identity !== expectedJob.job_identity
+        || result.snapshot_hash !== expectedJob.snapshot_hash)
+    ) {
+      throw new ApplicationsApiError(
+        409,
+        "material_context_conflict",
+        "当前可信岗位快照与投递详情不一致，请重新加载投递详情后再操作。",
+      );
     }
-    return sessionId;
+    return result.session_id;
   }
 
-  async function resolveApprovalSession(applicationId: string): Promise<string> {
-    const title = applicationSessionTitle("投递审批", applicationId);
-    const sessions = await assistantApi.listSessions();
-    const existing = sessions.find((session) => session.title === title);
-    return existing ? existing.id : (await assistantApi.createSession(title)).id;
+  async function ensureMaterialSession(
+    applicationId: string,
+    expectedJob: ApplicationTrustedJobRef | null | undefined,
+  ): Promise<string> {
+    return resolveApplicationSession(applicationId, "materials", expectedJob);
   }
 
   function isMaterialConflict(err: unknown): boolean {
@@ -290,7 +267,7 @@ export function useRealApplications(): ApplicationsController {
     materialBusy.value = true;
     try {
       try {
-        const sessionId = await ensureMaterialSession(applicationId);
+        const sessionId = await ensureMaterialSession(applicationId, seenTrustedJob);
         await applicationsApi.generateMaterial({
           session_id: sessionId,
           application_id: applicationId,
@@ -332,6 +309,12 @@ export function useRealApplications(): ApplicationsController {
       error.value = "材料正文不能为空，未保存修改。";
       return false;
     }
+    const seenTrustedJob = detail.value?.trusted_job;
+    if (!seenTrustedJob || seenTrustedJob.matches_application_snapshot !== true) {
+      detailStale.value = true;
+      error.value = "可信岗位快照尚未就绪或已变化，请先重新加载投递详情核对后再保存。";
+      return false;
+    }
     error.value = "";
     notice.value = "";
     materialConflict.value = false;
@@ -339,7 +322,7 @@ export function useRealApplications(): ApplicationsController {
     materialBusy.value = true;
     try {
       try {
-        const sessionId = await ensureMaterialSession(applicationId);
+        const sessionId = await ensureMaterialSession(applicationId, seenTrustedJob);
         await applicationsApi.updateMaterialDraft(materialId, {
           session_id: sessionId,
           expected_confirmed_at: expectedConfirmedAt,
@@ -351,6 +334,9 @@ export function useRealApplications(): ApplicationsController {
           materialConflict.value = true;
           detailStale.value = true;
           error.value = materialConflictError(err as ApplicationsApiError);
+        } else if (isMaterialContextConflict(err)) {
+          detailStale.value = true;
+          error.value = `岗位快照或会话绑定已变化（${messageOf(err)}）当前投递详情已过期；请先点击「重新加载投递详情」核对后再保存。`;
         } else {
           error.value = `保存材料修改失败：${messageOf(err)}`;
         }
@@ -422,9 +408,17 @@ export function useRealApplications(): ApplicationsController {
     try {
       let result: Awaited<ReturnType<typeof assistantApi.createApproval>>;
       try {
-        const sessionId = await resolveApprovalSession(applicationId);
+        const expectedJob = detail.value?.trusted_job ?? null;
+        if (!expectedJob || expectedJob.matches_application_snapshot !== true) {
+          detailStale.value = true;
+          throw new Error("可信岗位快照尚未就绪或已变化，请重新加载投递详情后再发起审批。");
+        }
+        const sessionId = await resolveApplicationSession(applicationId, "approval", expectedJob);
         result = await assistantApi.createApproval(sessionId, applicationId, materialId);
       } catch (err: unknown) {
+        if (err instanceof ApplicationsApiError && err.status === 409) {
+          detailStale.value = true;
+        }
         error.value = `发起模拟投递审批失败：${messageOf(err)}`;
         return false;
       }
@@ -514,25 +508,14 @@ export function useRealApplications(): ApplicationsController {
     mutating.value = true;
     error.value = "";
     notice.value = "";
-    let createdId: string | null = null;
     try {
-      const prefix = purpose === "materials" ? "投递材料" : "投递分析";
-      const created = await assistantApi.createSession(applicationSessionTitle(prefix, applicationId));
-      createdId = created.id;
-      const result = await applicationsApi.handoffToAssistant(applicationId, created.id);
-      if (result.session_id !== created.id) {
-        throw new Error("服务端返回的会话与本次绑定不一致");
-      }
       const expectedJob = detail.value?.application.application_id === applicationId
         ? detail.value.trusted_job
         : null;
-      if (expectedJob && (result.job_identity !== expectedJob.job_identity || result.snapshot_hash !== expectedJob.snapshot_hash)) {
-        throw new Error("服务端绑定的岗位上下文与当前投递不一致");
-      }
+      const sessionId = await resolveApplicationSession(applicationId, purpose, expectedJob);
       notice.value = "已绑定服务端投递与可信岗位上下文；发送由你在 AI 助手中确认。";
-      return result.session_id;
+      return sessionId;
     } catch (err: unknown) {
-      if (createdId) void assistantApi.deleteSession(createdId).catch(() => {});
       error.value = `交接投递上下文到 AI 助手失败：${messageOf(err)}`;
       return null;
     } finally {

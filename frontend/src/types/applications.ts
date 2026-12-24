@@ -245,9 +245,13 @@ export interface MaterialConfirmPayload {
   acknowledged: boolean;
 }
 
+export type ApplicationAssistantPurpose = "analysis" | "materials" | "approval";
+
 export interface ApplicationHandoffResult {
   session_id: string;
   application_id: string;
+  purpose: ApplicationAssistantPurpose;
+  reused: boolean;
   job_identity: string;
   snapshot_hash: string;
   stored_count: number;

@@ -610,6 +610,21 @@ class ApprovalApiTests(AssistantApiTestBase):
         )
         self.assertEqual(application_response.status_code, 201, application_response.text)
         application_id = application_response.json()["application_id"]
+        job = make_job()
+        assistant = client.app.state.assistant_service
+        assistant.bind_application_session(
+            application_id=application_id,
+            purpose="analysis",
+            session_id=session_id,
+            job_identity=job.identity,
+            snapshot_hash=job_snapshot_hash(job),
+        )
+        assistant.bind_handoff_target(
+            session_id,
+            job.identity,
+            job_snapshot_hash(job),
+            is_current=lambda _identity, _hash: True,
+        )
         material_response = client.post(
             "/api/materials/generate",
             json={
@@ -618,7 +633,7 @@ class ApprovalApiTests(AssistantApiTestBase):
                 "material_type": "cover_letter",
                 "consented": True,
                 "expected_resume_confirmed_at": make_resume().confirmed_at.isoformat(),
-                "expected_job_snapshot_hash": job_snapshot_hash(make_job()),
+                "expected_job_snapshot_hash": job_snapshot_hash(job),
             },
         )
         self.assertEqual(material_response.status_code, 201, material_response.text)

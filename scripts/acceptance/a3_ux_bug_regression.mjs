@@ -412,7 +412,11 @@ try {
     await card.click()
     await page.getByRole('button', { name: /AI 深度分析/ }).click()
     await page.waitForURL((url) => url.pathname === '/assistant')
-    await page.waitForFunction(() => !document.body.innerText.includes('正在打开目标会话'))
+    await page.waitForFunction(
+      (expected) => document.querySelector('.chat-topbar__title')?.textContent?.trim() === expected,
+      `岗位分析 · ${job.item.job.company} · ${job.item.job.title}`.slice(0, 40),
+      { timeout: 10000 },
+    )
   }
 
   const expectedJobATitle = `岗位分析 · 青禾甲科技 · 后端实习生甲`
@@ -447,7 +451,7 @@ try {
   // =========================================================================
   // 5. Bug2：投递交接精确打开绑定会话 + 交替分析 + 失败明确提示
   // =========================================================================
-  async function openAppAndHandoff(app, buttonName) {
+  async function openAppAndHandoff(app, buttonName, expectedTitle) {
     await nav('投递管理').click()
     await page.waitForURL((url) => url.pathname === '/applications')
     const row = page.getByRole('row', { name: new RegExp(`查看 ${app.job.company} ${app.job.title} 的投递详情`) }).first()
@@ -459,23 +463,43 @@ try {
     await button.waitFor({ state: 'visible' })
     await button.click()
     await page.waitForURL((url) => url.pathname === '/assistant')
-    await page.waitForFunction(() => !document.body.innerText.includes('正在打开目标会话'))
+    await page.waitForFunction(
+      (expected) => {
+        const title = document.querySelector('.chat-topbar__title')?.textContent?.trim()
+        const text = document.body.innerText
+        return !text.includes('正在打开目标会话') && (title === expected || text.includes('无法打开投递绑定的会话'))
+      },
+      expectedTitle,
+      { timeout: 10000 },
+    )
   }
-  const expectedAppA = `投递分析 · 青禾甲科技 · 后端实习生甲 · ${appA.application_id.slice(0, 6)}`
-  const expectedAppB = `投递材料 · 青禾乙科技 · 数据实习生乙 · ${appB.application_id.slice(0, 6)}`
+  const expectedAppA = '投递分析 · 青禾甲科技 · 后端实习生甲'
+  const expectedAppB = '投递材料 · 青禾乙科技 · 数据实习生乙'
+  const expectedAppBAnalysis = '投递分析 · 青禾乙科技 · 数据实习生乙'
 
-  await openAppAndHandoff(appA, '分析投递进展')
+  await openAppAndHandoff(appA, '分析投递进展', expectedAppA)
   const appTitleA = (await page.locator('.chat-topbar__title').innerText()).trim()
   check(appTitleA === expectedAppA, `投递 A 交接打开其绑定会话（实际：${appTitleA}）`)
   check((await page.getByLabel('输入消息').inputValue()).includes('青禾甲科技'), '投递 A 提示词与绑定投递一致')
 
-  await openAppAndHandoff(appB, '准备材料草稿')
+  await openAppAndHandoff(appB, '准备材料草稿', expectedAppB)
   const appTitleB = (await page.locator('.chat-topbar__title').innerText()).trim()
   check(appTitleB === expectedAppB, `投递 B 交接打开其绑定会话而非沿用 A（实际：${appTitleB}）`)
   check((await page.getByLabel('输入消息').inputValue()).includes('青禾乙科技'), '投递 B 提示词与绑定投递一致')
 
-  await openAppAndHandoff(appA, '分析投递进展')
+  await openAppAndHandoff(appA, '分析投递进展', expectedAppA)
   check((await page.locator('.chat-topbar__title').innerText()).trim() === expectedAppA, '交替再次交接投递 A 仍打开 A 的会话')
+  // 重命名投递绑定会话后，重复进入仍按投递 ID 复用该会话（不依赖标题）。
+  const sessionsForRename = await api('/api/assistant/sessions')
+  const boundA = sessionsForRename.find((item) => item.title === expectedAppA)
+  check(Boolean(boundA?.id), '投递 A 的绑定会话可通过服务端标题检索到用于重命名验证')
+  const renamed = await api(`/api/assistant/sessions/${boundA.id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ title: '用户改名后的投递分析会话' }),
+  })
+  check(renamed.title === '用户改名后的投递分析会话', '投递 A 绑定会话重命名成功')
+  await openAppAndHandoff(appA, '分析投递进展', '用户改名后的投递分析会话')
+  check((await page.locator('.chat-topbar__title').innerText()).trim() === '用户改名后的投递分析会话', '重命名后重复进入仍精确复用投递 A 的绑定会话')
 
   // 模拟目标会话加载失败：必须明确提示，不得静默展示其他会话内容
   let failNextSessionGet = true
@@ -491,7 +515,7 @@ try {
     }
     await route.continue()
   })
-  await openAppAndHandoff(appB, '分析投递进展')
+  await openAppAndHandoff(appB, '分析投递进展', expectedAppBAnalysis)
   await page.getByText(/无法打开投递绑定的会话/).waitFor({ state: 'visible' })
   check((await page.locator('.chat-topbar__title').innerText()).trim() !== expectedAppA && (await page.locator('.chat-topbar__title').innerText()).trim() !== expectedAppB, '目标会话加载失败时不静默切到其他已存在会话')
   check((await page.getByLabel('输入消息').inputValue()).includes('青禾乙科技'), '目标会话失败时仍保留本次交接提示词供用户重试')
