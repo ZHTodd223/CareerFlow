@@ -97,6 +97,7 @@ export function useMockApplications(): ApplicationsController {
   const mutating = ref(false);
   const materialBusy = ref(false);
   const materialConflict = ref(false);
+  const detailStale = ref(false);
   const error = ref("");
   const notice = ref("");
   const workspace = ref<ApplicationWorkspace | null>(null);
@@ -161,6 +162,7 @@ export function useMockApplications(): ApplicationsController {
     const seq = ++detailRequestSeq;
     detailLoading.value = true;
     detailError.value = "";
+    detailStale.value = true;
     await Promise.resolve();
     if (seq !== detailRequestSeq) return null;
     const found = details[applicationId];
@@ -170,6 +172,7 @@ export function useMockApplications(): ApplicationsController {
       detailError.value = "Mock 演示中不存在该投递记录。";
       return null;
     }
+    detailStale.value = false;
     detail.value = cloneMock(found);
     detailLoading.value = false;
     return cloneMock(found);
@@ -180,6 +183,7 @@ export function useMockApplications(): ApplicationsController {
     detailLoading.value = false;
     detailError.value = "";
     materialConflict.value = false;
+    detailStale.value = false;
     detail.value = null;
   }
 
@@ -698,6 +702,7 @@ export function useMockApplications(): ApplicationsController {
     mutating,
     materialBusy,
     materialConflict,
+    detailStale,
     error,
     notice,
     workspace,
