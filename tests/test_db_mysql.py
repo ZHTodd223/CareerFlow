@@ -15,6 +15,8 @@ from unittest import TestCase, skipUnless
 
 from pydantic import ValidationError
 
+from tests._test_env import require_mysql_test_database
+
 from career.db import (
     ApplicationDuplicateError,
     ApplicationNotFoundError,
@@ -142,8 +144,7 @@ class MySQLRepositoryTests(TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         config = MySQLConfig.from_env()
-        if not config.database.endswith("_test"):
-            raise RuntimeError("真实 MySQL 测试库名必须以 _test 结尾，拒绝清空其他数据库")
+        require_mysql_test_database(config)
         cls.database = MySQLDatabase(config)
         cls.schema = _schema_statements()
 

@@ -434,6 +434,44 @@ class ListMailEventsToolTests(MailToolsTestBase):
         self.assertEqual(denied_folder["status"], ToolStatus.DENIED.value)
         self.assertEqual(denied_folder["data"], {"reason": ToolReason.CONSENT_REQUIRED.value})
 
+    def test_scope_a_b_a_never_reuses_old_consent_and_password_digest_not_exposed(self):
+        scope_a = mail_source_scope(self.settings)
+        settings_b = SettingsStub(self.db_path, account_id="secondary")
+        scope_b = mail_source_scope(settings_b)
+        self.assertNotEqual(scope_a, scope_b)
+        self.switch_settings(settings_b, authorize=False)
+        settings_a_again = SettingsStub(self.db_path, account_id="primary")
+        scope_a_again = mail_source_scope(settings_a_again)
+        # A→B→A 后旧 A 作用域不能复用；未重新授权仍必须拒绝。
+        self.assertNotEqual(scope_a, scope_a_again)
+        self.switch_settings(settings_a_again, authorize=False)
+        tool = self.make_tool()
+        denied = invoke_tool(tool, session_id="mail-agent-session")
+        self.assertEqual(denied["status"], ToolStatus.DENIED.value)
+        self.assertEqual(denied["data"], {"reason": ToolReason.CONSENT_REQUIRED.value})
+        self.state.grant_mail_event_consent(scope_a_again)
+        allowed = invoke_tool(tool, session_id="mail-agent-session")
+        self.assertEqual(allowed["status"], ToolStatus.EMPTY.value)
+
+        import hashlib
+
+        secret_settings = SimpleNamespace(
+            database_path=str(self.db_path),
+            mail_account_id="primary",
+            mail_mailbox="INBOX",
+            mail_imap_host="imap.example.invalid",
+            mail_imap_port=993,
+            mail_username="synthetic@example.invalid",
+            mail_password="guessable-secret-password",
+        )
+        exposed_scope = mail_source_scope(secret_settings)
+        digest = hashlib.sha256(b"guessable-secret-password").hexdigest()
+        self.assertNotIn("guessable-secret-password", exposed_scope)
+        self.assertNotIn(digest[:16], exposed_scope)
+        self.assertNotIn(digest, exposed_scope)
+        changed_password = SimpleNamespace(**{**vars(secret_settings), "mail_password": "another-secret-password"})
+        self.assertNotEqual(exposed_scope, mail_source_scope(changed_password))
+
     def test_mail_page_and_agent_query_same_sqlite_and_see_latest_event(self):
         # 预置一条较旧的待核对截止事件；页面识别的新事件应能立即被工具看到。
         old_message = make_message("<older@example.invalid>", uid=1)

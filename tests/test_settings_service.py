@@ -19,7 +19,7 @@ from unittest.mock import MagicMock, patch
 from config import Settings
 from career.mail.models import MailboxKey, MailCursor
 from career.mail.repository import SqliteMailRepository
-from career.mail.settings import MailSettings
+from career.mail.settings import MailSettings, mail_source_version
 from career.settings.errors import (
     SettingsConnectionRejected,
     SettingsRevisionConflict,
@@ -600,6 +600,48 @@ class MailIdentityIsolationTests(SettingsServiceTestBase):
         self.assertEqual(repository.get_cursor(old_mailbox).last_uid, 5)
         self.assertIn("mail", callbacks)
         self.assertIn("独立保存", third["result"]["message"])
+
+    def test_saved_mail_generation_never_reuses_a_b_a_and_never_exposes_password_digest(self):
+        import hashlib
+
+        settings = self.make_settings()
+        service = self.make_service(settings, mail_settings_factory=self.mail_factory)
+        first = service.save_mail(MailSave(
+            username="first@example.invalid", host="imap.example.invalid", port=993,
+            mailbox="INBOX", password="", expected_revision=0,
+        ))
+        mail_a = self.mail_factory()
+        version_a = mail_source_version(mail_a)
+        self.assertTrue(version_a)
+        # 先切到 B 再切回 A，每次保存都必须产生全新代次，不能复用旧 A 版本。
+        service.save_mail(MailSave(
+            username="second@example.invalid", host="imap.example.invalid", port=993,
+            mailbox="INBOX", password="", confirm_secret_reuse=True, expected_revision=1,
+        ))
+        mail_b = self.mail_factory()
+        version_b = mail_source_version(mail_b)
+        service.save_mail(MailSave(
+            username="first@example.invalid", host="imap.example.invalid", port=993,
+            mailbox="INBOX", password="", confirm_secret_reuse=True, expected_revision=2,
+        ))
+        mail_a2 = self.mail_factory()
+        version_a2 = mail_source_version(mail_a2)
+        self.assertEqual(len({version_a, version_b, version_a2}), 3)
+        self.assertNotEqual(version_a, version_a2)
+        self.assertEqual(version_a, mail_a.mail_source_generation)
+        # 对外版本只是不可复用随机代次，不暴露密码或其确定性摘要。
+        password = "synthetic-mail-password"
+        password_digest = hashlib.sha256(password.encode("utf-8")).hexdigest()
+        for surface in (version_a, version_b, version_a2, json.dumps(first, ensure_ascii=False)):
+            self.assertNotIn(password, surface)
+            self.assertNotIn(password_digest[:16], surface)
+            self.assertNotIn(password_digest, surface)
+        # 同一代次内，助手作用域与工作区/逐封提取读到一致来源版本。
+        from career.mail.settings import mail_source_scope
+        self.assertEqual(
+            mail_source_scope(mail_a2),
+            f"{mail_a2.mail_account_id}|{mail_a2.mail_mailbox}|{version_a2}",
+        )
 
 
 class EmbeddingIndexCompatibilityTests(SettingsServiceTestBase):

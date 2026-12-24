@@ -533,6 +533,76 @@ class MaterialApiTests(ApiTestBase):
         self.assertEqual(generated.status_code, 201, generated.text)
         self.assertEqual(self.model.calls, 1)
 
+    def test_resume_confirmed_at_timezone_boundary_never_skips_version_check(self):
+        application = self.create_application()
+        application_id = application["application_id"]
+        job = make_job("api-job-1")
+        job_hash = job_snapshot_hash(job)
+
+        naive_resume = make_resume().model_copy(
+            update={"confirmed_at": NOW.replace(tzinfo=None)}
+        )
+        self.trust_session(resume=naive_resume, job=job)
+        # 直接验证依赖层不会因缺少时区跳过版本一致性校验。
+        from career.api.deps import get_trusted_material_context
+        from career.api.schemas import MaterialGenerateRequest
+        from career.materials.service import MaterialInputError
+
+        dependency_payload = MaterialGenerateRequest(
+            **self.material_payload(
+                application_id,
+                expected_resume_confirmed_at=NOW.isoformat(),
+                expected_job_snapshot_hash=job_hash,
+            )
+        )
+        with self.assertRaises(MaterialInputError):
+            get_trusted_material_context(
+                dependency_payload,
+                applications=self.services.applications,
+                provider=self.trusted_provider,
+            )
+        rejected = self.generate(
+            application_id,
+            expected_resume_confirmed_at=NOW.isoformat(),
+            expected_job_snapshot_hash=job_hash,
+        )
+        self.assert_error(rejected, 400, "material_input_invalid")
+        self.assertEqual(self.model.calls, 0)
+
+        # 非法时间必须被拒绝，不能因为缺少时区就跳过版本一致性校验后继续生成。
+        naive_mismatch = self.generate(
+            application_id,
+            expected_resume_confirmed_at=(NOW + timedelta(hours=1)).isoformat(),
+            expected_job_snapshot_hash=job_hash,
+        )
+        self.assert_error(naive_mismatch, 400, "material_input_invalid")
+        self.assertEqual(self.model.calls, 0)
+
+        # 带时区的同一时刻按时刻比较（不同偏移表示同一版本）可正常生成。
+        same_instant_beijing = (NOW + timedelta(hours=8)).replace(
+            tzinfo=timezone(timedelta(hours=8))
+        )
+        aware_resume = make_resume().model_copy(
+            update={"confirmed_at": same_instant_beijing}
+        )
+        self.trust_session(resume=aware_resume, job=job)
+        accepted = self.generate(
+            application_id,
+            expected_resume_confirmed_at="2026-12-18T13:00:00+08:00",
+            expected_job_snapshot_hash=job_hash,
+        )
+        self.assertEqual(accepted.status_code, 201, accepted.text)
+        self.assertEqual(self.model.calls, 1)
+
+        # 带时区但时刻不同仍必须判定版本冲突。
+        stale = self.generate(
+            application_id,
+            expected_resume_confirmed_at=(NOW + timedelta(hours=1)).isoformat(),
+            expected_job_snapshot_hash=job_hash,
+        )
+        self.assert_error(stale, 409, "material_context_conflict")
+        self.assertEqual(self.model.calls, 1)
+
     def test_generate_get_and_confirm_happy_path(self):
         application = self.create_application()
         self.trust_session()

@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import threading
 from typing import Any, Callable
+from uuid import uuid4
 
 from pydantic import SecretStr
 
@@ -687,6 +688,9 @@ class SettingsService:
         updated["updated_at"] = utc_now_iso()
         if identities is not None:
             updated["mail_identities"] = dict(identities)
+        if group == "mail":
+            # 每次保存邮箱配置都产生不可复用的新代次，A→B→A 也不会回到旧版本。
+            updated["mail_generation"] = uuid4().hex
         try:
             write_payload(self._store_path, updated)
         except OSError:

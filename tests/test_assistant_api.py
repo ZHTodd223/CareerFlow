@@ -961,6 +961,18 @@ class TrustedContextBoundaryTests(AssistantApiTestBase):
             self.last_app.state.trusted_host_token = saved_token
         self.trust(client, session_id)
 
+    def test_trusted_resume_rejects_naive_confirmed_at(self):
+        client = self.make_client([AIMessage(content="unused")])
+        session_id = self.create_session(client)
+        naive_resume = make_resume().model_copy(
+            update={"confirmed_at": datetime(2026, 12, 21, 8, 0, 0)}
+        )
+        rejected = client.put(
+            f"/api/assistant/sessions/{session_id}/trusted-resume",
+            json={"resume": naive_resume.model_dump(mode="json")},
+        )
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+
     @staticmethod
     def _wait_active(assistant, request_id: str) -> None:
         deadline = monotonic() + 3.0

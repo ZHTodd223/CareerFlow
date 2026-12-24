@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from career.jobs.models import Job
 from career.schemas import ConfirmedResume
@@ -53,6 +53,14 @@ class TrustedResumeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     resume: ConfirmedResume
+
+    @field_validator("resume")
+    @classmethod
+    def _require_aware_confirmed_at(cls, resume: ConfirmedResume) -> ConfirmedResume:
+        confirmed_at = resume.confirmed_at
+        if confirmed_at.tzinfo is None or confirmed_at.utcoffset() is None:
+            raise ValueError("已确认简历 confirmed_at 必须包含时区信息")
+        return resume
 
 
 class TrustedJobsRequest(BaseModel):

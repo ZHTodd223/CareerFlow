@@ -6,16 +6,16 @@
 
 | 验收项 | 命令/范围 | 结果 |
 |---|---|---|
-| 离线后端全量测试 | `python -m unittest discover -s tests -q`（`tests/_test_env.py` 自动隔离配置与全部运行数据路径到 `.test-runtime/run-<pid>/`；无真实密钥/外部服务） | **通过**：Ran 1145 tests，OK（skipped=43，且全部为真实模型/真实 IMAP/MySQL 等显式 opt-in 用例）；默认 `.runtime` 目录 mtime 与默认运行库文件前后一致，未被访问/创建/修改 |
-| MySQL 集成测试 | 7 个套件分别在独立重置的 `careerflow_audit_test`（`*_test`）库运行 schema.sql 基线；另运行 3 个 MySQL 开关套件，全部实际执行 | **通过**：25 tests + 20 tests（`test_i2_integration` 4、`test_l4c_approval` 7、`test_l5c_planning` 9）全部 OK，无跳过 |
+| 离线后端全量测试 | `python -m unittest discover -s tests -q`（`tests/_test_env.py` 自动隔离配置与全部运行数据路径到 `.test-runtime/run-<pid>/`；无真实密钥/外部服务） | **通过**：Ran 1154 tests，OK（skipped=43，且全部为真实模型/真实 IMAP/MySQL 等显式 opt-in 用例）；默认 `.runtime` 目录 mtime 与默认运行库文件前后一致，未被访问/创建/修改；新增继承运行目录隔离/目录安全/预设变量负向回归 |
+| MySQL 集成测试 | 10 个套件分别在独立重置的 `careerflow_audit_test`（`*_test`）库运行 schema.sql 基线，所有入口经统一测试库守卫拒绝正式库 | **通过**：全部 45 tests OK，无跳过（`test_db_mysql` 9、`test_application_management_mysql` 1、`test_job_exploration_mysql` 3、`test_course_import_mysql` 7、`test_p6c7_review_mysql` 1、`test_p6c8_dashboard_mysql` 1、`test_settings_mysql` 3、`test_i2_integration` 4、`test_l4c_approval` 7、`test_l5c_planning` 9） |
 | 前端类型检查与构建 | `npm run typecheck && npm run build && npm run build:mock` | **通过**；仅 Vite 提示构建 chunk >500 kB（非错误） |
 | Web 主线浏览器验收（memory） | `node scripts/acceptance/a2_web_mainline_acceptance.mjs --backend memory --runtime-dir .test-runtime/acceptance-final` | **通过**：173/173 断言 PASS，`ok=true`、`error=null` |
-| Web 主线浏览器验收（MySQL） | 未在本轮重复执行；上一轮 main 基线 173/173 通过（本轮仅修改服务端 API 契约与测试隔离，已由 memory 浏览器验收 + MySQL 后端 45 项覆盖） | 未执行（不夸大） |
-| 七个核心页面冒烟（真实模式 + 受控 Fake 模型） | 工作台/助手/简历/岗位/投递/日程/复盘 | 未在本轮单独重跑（浏览器主线覆盖投递/材料/审批核心链路；不虚报 7/7） |
+| Web 主线浏览器验收（MySQL） | `node scripts/acceptance/a2_web_mainline_acceptance.mjs --backend mysql --reset-mysql`（隔离库 `careerflow_a2_web_test`，运行目录 `.test-runtime/acceptance-mysql`） | **通过**：173/173 断言 PASS，`ok=true`、`error=null` |
+| 七个核心页面冒烟（真实模式 + 受控 Fake 模型） | 工作台/助手/简历/岗位/投递/日程/复盘（真实 Vite 模式 + 隔离后端受控 Fake 简历/材料模型） | **通过**：7/7 页面 PASS，`consoleErrors=0`、API 异常 0，报告 `.test-runtime/acceptance-pages/screenshots/seven-pages-report.json` |
 
 说明：
 
-- 离线全量中的 43 项跳过均为需外部条件用例（真实模型、真实 IMAP、`RUN_MYSQL_TESTS` 外部开关等），未删减或弱化任何既有测试；测试新增回归 13 项（含 1 项 MySQL 并发用例）。
+- 离线全量中的 43 项跳过均为需外部条件用例（真实模型、真实 IMAP、`RUN_MYSQL_TESTS` 外部开关等），未删减或弱化任何既有测试；本轮针对性新增回归覆盖邮箱 A→B→A 及旧逐封请求拒绝/密码摘要不外露、继承运行目录隔离与预设变量/正式库拒绝、简历 `confirmed_at` 时区边界。
 - MySQL 集成套件：`test_db_mysql`(9)、`test_application_management_mysql`(1)、`test_job_exploration_mysql`(3)、`test_course_import_mysql`(7，含 memory/MySQL 日程同版本并发)、`test_p6c7_review_mysql`(1)、`test_p6c8_dashboard_mysql`(1)、`test_settings_mysql`(3)；另 `test_i2_integration`(4)、`test_l4c_approval`(7)、`test_l5c_planning`(9) 在 `RUN_MYSQL_TESTS=1` 下全部实际执行通过。数据库 `careerflow_audit_test` 为本轮专用隔离 `*_test` 库，未触碰正式业务库。
 - 浏览器验收报告写入隔离目录 `.test-runtime/acceptance-final/screenshots/acceptance-report.json`（未写默认 `.runtime`）；`consoleErrors` 7 条全部来自脚本主动模拟真实接口失败（502/503 等）的负向分支，不影响断言结果。浏览器脚本只验证页面操作与详情刷新幂等，不等同于服务重建或跨进程重启。
 
@@ -63,8 +63,8 @@
 - 前端生产构建存在 >500 kB 单 chunk 警告，属于可优化项，不影响功能验收。
 - 若本机全局设置 `PYTHONUTF8=1` 且 Git Bash 路径优先，Windows 权限探测相关单测（`test_settings_*`）可能因 `whoami/icacls` 输出编码/命令解析差异失败；属于测试运行环境影响，建议在默认系统编码与系统 PATH 下运行。
 - 历史证据截图中的合成数据仅用于验收，不代表真实业务记录或当前最新 UI 文案。
-- 本轮（审计 P1/P2 修复）验证结论：材料授权绑定所见简历版本/可信岗位快照（409 模型零调用）；邮箱作用域授权与逐封提取绑定、切换后授权/历史/在途失效、同 message_id 跨账户隔离；日程同版本并发在 memory 写锁与 MySQL 事务行锁内仅一个成功、失败 409、成功版本标识可靠变化；离线测试入口统一隔离配置与全部运行数据路径，默认 `.runtime` 未访问；已确认手动岗位禁止重复提取、revision 并发校验与失败重试保留；普通业务状态转换禁止进入 submitted；正式文档失效引用已清理。
-- 未验证/保留风险：MySQL 模式浏览器验收与七个核心页面独立冒烟未在本轮重复执行；真实模型/真实 IMAP/在线招聘服务仍未验证；MySQL 首次建库仍需运维显式执行 `career/schema.sql` 基线（应用不自动 DDL）。
+- 本轮（审计 P1/P2 修复）验证结论：材料授权绑定所见简历版本/可信岗位快照（409 模型零调用）；邮箱配置来源版本使用不可复用生效代次/随机标识，A→B→A 永久失效且不暴露密码或可离线校验摘要，助手作用域、邮件工作区与逐封提取版本一致；简历 `confirmed_at` 缺失时区在可信入口与材料依赖层均被拒绝，不跳过版本一致性校验；测试环境继承运行目录时仍强制隔离并校验目录安全，所有 MySQL 集成入口统一拒绝正式库/自动默认测试库；日程同版本并发在 memory 写锁与 MySQL 事务行锁内仅一个成功、失败 409、成功版本标识可靠变化；已确认手动岗位禁止重复提取、revision 并发校验与失败重试保留；普通业务状态转换禁止进入 submitted；正式文档失效引用已清理。
+- 未验证/保留风险：真实模型、真实 IMAP、在线招聘/OfferDao 服务仍未验证；MySQL 首次建库仍需运维显式执行 `career/schema.sql` 基线（应用不自动 DDL）。
 
 ## 6. 回退方式
 

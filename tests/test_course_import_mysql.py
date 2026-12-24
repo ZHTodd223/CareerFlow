@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+from tests._test_env import require_mysql_test_database
 from career.db.session import MySQLConfig, MySQLDatabase
 from career.schedule.course_models import (
     CourseDraftPatch,
@@ -69,8 +70,7 @@ class MySQLCourseImportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         config = MySQLConfig.from_env()
-        if not config.database.endswith("_test"):
-            raise RuntimeError("真实 MySQL 测试库名必须以 _test 结尾")
+        require_mysql_test_database(config)
         cls.config = config
         cls.database = MySQLDatabase(config)
         cls.schema = _statements(ROOT / "career" / "db" / "planning_schema.sql") + _statements(ROOT / "career" / "db" / "course_schema.sql")

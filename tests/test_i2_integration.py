@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from tests._test_env import TEST_TMP_ROOT
+from tests._test_env import TEST_TMP_ROOT, require_mysql_test_database
 import builtins
 import os
 import tempfile
@@ -260,8 +260,7 @@ class I2MySQLIntegrationTests(TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         config = MySQLConfig.from_env()
-        if not config.database.endswith("_test"):
-            raise RuntimeError("真实 MySQL 测试库名必须以 _test 结尾，拒绝清空其他数据库")
+        require_mysql_test_database(config)
         cls.mysql_config = config
         cls.database = MySQLDatabase(config)
         cls.schema = _schema_statements()

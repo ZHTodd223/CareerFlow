@@ -25,6 +25,7 @@ from career.db.models import JobSnapshot
 from career.db.service import ApplicationService, MaterialRecordService
 from career.db.errors import ApplicationNotFoundError, MaterialNotFoundError
 from career.jobs.exploration_models import job_snapshot_hash
+from career.materials.service import MaterialInputError
 from career.resume_workspace import ResumeWorkspaceService
 
 
@@ -138,11 +139,9 @@ def get_trusted_material_context(
         )
     # 模型调用前的授权与快照一致性校验：用户所见版本必须与可信上下文及投递快照完全一致。
     resume_confirmed_at = context.resume.confirmed_at
-    if (
-        resume_confirmed_at.tzinfo is not None
-        and resume_confirmed_at.utcoffset() is not None
-        and resume_confirmed_at != payload.expected_resume_confirmed_at
-    ):
+    if resume_confirmed_at.tzinfo is None or resume_confirmed_at.utcoffset() is None:
+        raise MaterialInputError("已确认简历缺少带时区的确认时间，无法校验版本一致性；请重新确认简历后再授权生成。")
+    if resume_confirmed_at != payload.expected_resume_confirmed_at:
         raise TrustedMaterialContextConflictError(
             "已确认简历版本已变化，请重新查看当前简历与岗位快照并重新授权生成。"
         )

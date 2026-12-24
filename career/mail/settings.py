@@ -3,7 +3,8 @@
 凭据字段使用 SecretStr，默认不会出现在模型 repr/日志中。公共 config.py 属负责人，
 本模块不改它；变量名与任务书建议的 MAIL_* 名称一致。
 """
-import hashlib
+import secrets
+import threading
 from pathlib import Path
 
 from pydantic import Field, SecretStr, field_validator
@@ -35,6 +36,8 @@ class MailSettings(BaseSettings):
     mail_db_path: str = Field(default=".runtime/mail.db", min_length=1)
     mail_live_expected_subject: str = ""
     mail_live_expected_body_marker: str = ""
+    # 每次保存邮箱配置时由设置存储层生成新的随机代次；不包含密码或其摘要。
+    mail_source_generation: str = ""
 
     @classmethod
     def settings_customise_sources(
@@ -91,16 +94,36 @@ class MailSettings(BaseSettings):
         return str(path)
 
 
+_LOCAL_GENERATION_LOCK = threading.Lock()
+_LOCAL_GENERATION_SIGNATURE: str | None = None
+_LOCAL_GENERATION_VERSION: str = ""
+
+
+def _local_source_generation(signature: str) -> str:
+    """无持久化代次（测试替身/纯环境变量）时，为当前配置分配进程内随机代次。
+
+    配置发生任何切换（包括 A→B→A）都会重新生成随机标识，旧代次永久失效；
+    返回给前端的只是随机标识，不包含密码或其可离线校验的摘要。
+    """
+    global _LOCAL_GENERATION_SIGNATURE, _LOCAL_GENERATION_VERSION
+    with _LOCAL_GENERATION_LOCK:
+        if signature != _LOCAL_GENERATION_SIGNATURE:
+            _LOCAL_GENERATION_SIGNATURE = signature
+            _LOCAL_GENERATION_VERSION = secrets.token_hex(16)
+        return _LOCAL_GENERATION_VERSION
+
+
 def mail_source_version(
     settings: object,
     *,
     account_id: str | None = None,
     mailbox: str | None = None,
 ) -> str:
-    """邮箱配置来源版本：账户、文件夹与连接/存储配置的确定性指纹。
+    """邮箱配置来源版本：不可复用的配置生效代次/随机标识。
 
-    只要账户、文件夹、服务器、用户名、密码或本地数据库路径发生变化，版本就会变化，
-    旧授权与旧逐封提取请求随之失效。指纹只包含摘要，不会暴露密码明文。
+    持久化设置每次保存邮箱配置都会生成新一代次；没有持久化代次的场景由进程内随机
+    标识代替。账户、文件夹或连接/存储配置切换后旧授权与旧逐封提取请求永久失效，
+    返回值不包含密码或任何可用于离线猜测密码的摘要。
     """
     resolved_account = (
         account_id
@@ -121,12 +144,16 @@ def mail_source_version(
         password_text = password.get_secret_value()
     else:
         password_text = str(password or "")
+    explicit_generation = str(getattr(settings, "mail_source_generation", "") or "").strip()
+    if explicit_generation:
+        return explicit_generation
     if not resolved_account and not resolved_mailbox and not host and not database_path:
         return ""
-    raw = "\n".join(
+    # 仅用于进程内识别配置切换，不对外返回；真正返回的是随机代次。
+    signature = tuple(
         [resolved_account, resolved_mailbox, host, port, username, database_path, password_text]
-    )
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+    ).__repr__()
+    return _local_source_generation(signature)
 
 
 def mail_source_scope(

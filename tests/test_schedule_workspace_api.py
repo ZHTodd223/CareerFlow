@@ -304,6 +304,65 @@ class ScheduleWorkspaceApiTests(unittest.TestCase):
             self.assertEqual(response.json()["detail"]["code"], "mail_source_scope_conflict")
         self.assertEqual(self.h.recognition.calls, 0)
 
+    def test_mail_scope_a_b_a_rejects_old_extract_request_and_matches_assistant_scope(self):
+        import hashlib
+        from career.mail.settings import mail_source_scope, mail_source_version
+
+        sync = self.client.post("/api/schedule/mail/sync")
+        self.assertEqual(sync.status_code, 200, sync.text)
+        old_payload = self.h.mail_extract_payload(self.h.message.message_id, True)
+        old_version = old_payload["source_version"]
+        self.assertTrue(old_version)
+        password_digest = hashlib.sha256(b"synthetic").hexdigest()
+        workspace_a = self.client.get("/api/schedule/workspace", params=self.h.range_params()).json()
+        status_a = workspace_a["mail"]["status"]
+        self.assertEqual(status_a["source_version"], old_version)
+        self.assertNotIn(password_digest[:16], old_version)
+        self.assertNotIn(password_digest, str(status_a))
+
+        settings_b = MailSettings(
+            mail_imap_host="imap-b.example.invalid",
+            mail_username="synthetic-b",
+            mail_password="synthetic-b",
+            mail_account_id=ACCOUNT,
+            mail_mailbox=MAILBOX,
+        )
+        self.h.mail_service._settings = settings_b
+        version_b = self.h.mail_service.workspace().status.source_version
+        self.assertNotEqual(old_version, version_b)
+        rejected_b = self.client.post("/api/schedule/mail/extract", json=old_payload)
+        self.assertEqual(rejected_b.status_code, 409, rejected_b.text)
+        self.assertEqual(rejected_b.json()["detail"]["code"], "mail_source_scope_conflict")
+
+        # 切回相同连接配置 A：每次生效都必须是新随机代次，旧逐封请求永久失效。
+        settings_a_again = MailSettings(
+            mail_imap_host="imap.example.invalid",
+            mail_username="synthetic",
+            mail_password="synthetic",
+            mail_account_id=ACCOUNT,
+            mail_mailbox=MAILBOX,
+        )
+        self.h.mail_service._settings = settings_a_again
+        status_a_again = self.h.mail_service.workspace().status
+        self.assertNotIn(status_a_again.source_version, {old_version, version_b})
+        rejected_a_again = self.client.post("/api/schedule/mail/extract", json=old_payload)
+        self.assertEqual(rejected_a_again.status_code, 409, rejected_a_again.text)
+        self.assertEqual(rejected_a_again.json()["detail"]["code"], "mail_source_scope_conflict")
+        self.assertEqual(self.h.recognition.calls, 0)
+
+        # 助手授权作用域、邮件工作区与逐封提取使用一致来源版本。
+        current_version = mail_source_version(settings_a_again)
+        self.assertEqual(status_a_again.source_version, current_version)
+        self.assertEqual(
+            mail_source_scope(settings_a_again),
+            f"{ACCOUNT}|{MAILBOX}|{current_version}",
+        )
+        fresh_payload = self.h.mail_extract_payload(self.h.message.message_id, True)
+        self.assertEqual(fresh_payload["source_version"], current_version)
+        accepted = self.client.post("/api/schedule/mail/extract", json=fresh_payload)
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.assertEqual(self.h.recognition.calls, 1)
+
     def test_real_workspace_course_conflict_free_slots_mail_and_registration(self):
         response = self.client.get("/api/schedule/workspace", params=self.h.range_params())
         self.assertEqual(response.status_code, 200, response.text)
