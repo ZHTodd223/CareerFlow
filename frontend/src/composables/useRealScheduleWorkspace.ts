@@ -142,6 +142,8 @@ export function useRealScheduleWorkspace(timeZone: string): ScheduleWorkspaceCon
       if (!loaded) return result
       if (result.status === 'failed' || result.status === 'unavailable') {
         error.value = `邮件同步失败：${result.message || '邮箱服务当前不可用。'}`
+      } else if (result.status === 'partial') {
+        error.value = `邮件同步部分成功（解析失败/待重试 ${result.parse_failed} 封）：${result.message || '请稍后重试失败邮件。'}`
       } else {
         notice.value = result.message || `只读同步完成：新增 ${result.new_messages} 封邮件。`
       }

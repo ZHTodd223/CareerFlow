@@ -133,6 +133,7 @@ const mailStatusLabel = computed(() => MAIL_STATUS_LABELS[mailStatus.value.statu
 const mailStatusClass = computed(() => {
   const value = mailStatus.value.status
   if (value === 'failed') return 'is-failed'
+  if (value === 'partial') return 'is-partial'
   if (value === 'ok') return 'is-ok'
   if (value === 'unconfigured') return 'is-unconfigured'
   return 'is-ready'
@@ -197,6 +198,7 @@ function canPlanEvent(event: JobMailEvent): boolean {
 
 function syncResultClass(status: string): string {
   if (status === 'failed' || status === 'unavailable') return 'is-failed'
+  if (status === 'partial') return 'is-partial'
   if (status === 'empty') return 'is-empty'
   return 'is-ok'
 }
@@ -296,6 +298,9 @@ void formatInstantDate
       </div>
       <p v-if="lastSyncResult && (lastSyncResult.status === 'failed' || lastSyncResult.status === 'unavailable')" class="sched-error" role="alert">
         <TriangleAlert :size="13" class="mt-0.5 shrink-0" /><span>邮件同步失败，未伪造成功结果。请查看状态或稍后重试。</span>
+      </p>
+      <p v-else-if="lastSyncResult && lastSyncResult.status === 'partial'" class="sched-warning" role="alert" data-testid="mail-sync-partial-alert">
+        <TriangleAlert :size="13" class="mt-0.5 shrink-0" /><span>本次同步仅部分成功：存在解析失败或待重试邮件，失败记录已保留，未按完全成功处理。</span>
       </p>
 
       <div class="sub-head">
@@ -517,11 +522,13 @@ void formatInstantDate
 
 .mail-status { display: grid; gap: 3px; padding: 8px 10px; border: 1px solid #e3e6f2; border-radius: 9px; background: #fbfbfe; }
 .mail-status.is-failed { border-color: #f0cdcb; background: #fff6f5; }
+.mail-status.is-partial { border-color: #efdfc0; background: #fffaf0; }
 .mail-status.is-ok { border-color: #cae8d8; background: #f4fbf7; }
 .mail-status.is-unconfigured { border-color: #efdfc0; background: #fffaf0; }
 .mail-status-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px; }
 .mail-status-head strong { color: #353850; font-size: 11.5px; font-weight: 600; }
 .mail-status.is-failed .mail-status-head strong { color: #a1443d; }
+.mail-status.is-partial .mail-status-head strong { color: #8a5a12; }
 .mail-status.is-ok .mail-status-head strong { color: #22754c; }
 .mail-status.is-unconfigured .mail-status-head strong { color: #8a5a12; }
 .mail-account { color: #8a8ea4; font-size: 9.5px; overflow-wrap: anywhere; }
@@ -529,14 +536,17 @@ void formatInstantDate
 .mail-status .mail-status-meta { color: #8a8ea4; font-size: 9.5px; }
 .sync-result { display: grid; gap: 2px; padding: 7px 9px; border: 1px solid #cae8d8; border-radius: 8px; background: #f5fcf8; }
 .sync-result.is-failed { border-color: #f0cdcb; background: #fff6f5; }
+.sync-result.is-partial { border-color: #efdfc0; background: #fffaf0; }
 .sync-result.is-empty { border-color: #e3e6f2; background: #fbfbfe; }
 .sync-result-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; }
 .sync-result-head strong { color: #22754c; font-size: 10.5px; font-weight: 600; }
 .sync-result.is-failed .sync-result-head strong { color: #a1443d; }
+.sync-result.is-partial .sync-result-head strong { color: #8a5a12; }
 .sync-result.is-empty .sync-result-head strong { color: #5c6079; }
 .sync-result-head span { color: #7d8198; font-size: 9.5px; line-height: 1.5; }
 .sync-result p { margin: 0; color: #626781; font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
 .sync-result .sync-result-meta { color: #8a8ea4; font-size: 9.5px; }
+.sched-warning { display: flex; align-items: flex-start; gap: 5px; margin: 0; color: #8a5a12; font-size: 10px; line-height: 1.6; }
 .sub-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; margin-top: 2px; }
 .sub-head h4 { margin: 0; color: #50546f; font-size: 10.5px; font-weight: 600; }
 .sub-hint { color: #9a9eb3; font-size: 9.5px; }

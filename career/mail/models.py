@@ -37,10 +37,11 @@ class MailCursorError(MailError):
 
 
 class MailFetchStatus(StrEnum):
-    """一次读取的四态结果，与既有岗位来源的失败语义一致。"""
+    """一次读取的结果状态；PARTIAL 表示部分邮件成功、部分失败且已保留失败记录。"""
 
     OK = "ok"
     EMPTY = "empty"
+    PARTIAL = "partial"
     FAILED = "failed"
     UNAVAILABLE = "unavailable"
 
@@ -112,6 +113,20 @@ class MailMessage(BaseModel):
         default_factory=list,
         description="解析提示（如正文截断）；B1 的附加字段，不改变原有契约字段",
     )
+
+
+class MailSyncFailure(BaseModel):
+    """单封邮件解析失败的持久化记录；不阻塞游标，后续同步会按 UID 重试。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mailbox: MailboxKey
+    uid: int = Field(ge=1, description="解析失败的 IMAP UID")
+    uid_validity: int = Field(ge=1, description="失败 UID 所属的 UIDVALIDITY")
+    error: str = Field(default="邮件解析失败", description="最近一次失败原因摘要")
+    attempts: int = Field(default=1, ge=1, description="已尝试失败次数")
+    first_failed_at: AwareDatetime
+    last_failed_at: AwareDatetime
 
 
 class MailFetchResult(BaseModel):
@@ -203,7 +218,7 @@ class MailSyncResult(BaseModel):
     cursor_advanced_to: int = Field(ge=0, description="本次结束后游标的 last_uid")
     cursor_blocked_by_uid: int | None = Field(
         default=None,
-        description="导致游标无法继续推进的最小失败 UID；None 表示无阻塞",
+        description="兼容字段：解析失败不再阻塞游标，失败记录单独持久化重试；通常为 None",
     )
     rescan_triggered: bool = Field(default=False, description="本次是否因 UIDVALIDITY 变化触发重扫")
     message: str = Field(default="")

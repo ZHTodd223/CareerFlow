@@ -363,6 +363,51 @@ class ImapProviderTests(unittest.TestCase):
         self.assertTrue(result.scope.truncated)
         self.assertEqual(result.scope.uid_validity, 7)
 
+    def test_fetch_uids_is_read_only_and_returns_parse_failures_and_validity_errors(self):
+        connection = FakeImapConnection(
+            {
+                10: (raw_plain(10, subject="重试邮件"), ""),
+                11: (raw_plain(11), ""),
+            },
+            uid_validity=7,
+        )
+        provider = self.provider(connection)
+        result = provider.fetch_uids(MAILBOX, 7, [10, 12])
+        self.assertIs(result.status, MailFetchStatus.OK)
+        self.assertEqual([message.uid for message in result.messages], [10])
+        self.assertEqual(result.parse_failed_uids, [12])
+        self.assertIn(("select", "INBOX", True), connection.calls)
+        forbidden = {"STORE", "COPY", "MOVE", "EXPUNGE", "APPEND"}
+        used_commands = {
+            call[1].upper() for call in connection.calls if call[0] == "uid"
+        }
+        self.assertTrue(used_commands.isdisjoint(forbidden))
+        self.assertEqual(connection.calls.count(("logout",)), 1)
+
+        fetch_calls_before = [
+            call for call in connection.calls if call[:2] == ("uid", "FETCH")
+        ]
+        self.assertEqual(len(fetch_calls_before), 2)
+        mismatch = provider.fetch_uids(MAILBOX, 99, [10])
+        self.assertIs(mismatch.status, MailFetchStatus.FAILED)
+        self.assertEqual(mismatch.uid_validity, 7)
+        self.assertIn("UIDVALIDITY", mismatch.message)
+        fetch_calls_after = [
+            call for call in connection.calls if call[:2] == ("uid", "FETCH")
+        ]
+        self.assertEqual(len(fetch_calls_after), len(fetch_calls_before))
+
+        class OfflineFetchConnection(FakeImapConnection):
+            def uid(self, command, *args):
+                if command.upper() == "FETCH":
+                    raise OSError("synthetic network interruption")
+                return super().uid(command, *args)
+
+        offline_connection = OfflineFetchConnection({10: (raw_plain(10), "")})
+        offline = self.provider(offline_connection).fetch_uids(MAILBOX, 7, [10])
+        self.assertIs(offline.status, MailFetchStatus.FAILED)
+        self.assertIn("OSError", offline.message)
+
     def test_empty_mailbox_still_returns_uidvalidity(self):
         result = self.provider(FakeImapConnection({})).fetch_since(MAILBOX, None)
         self.assertIs(result.status, MailFetchStatus.EMPTY)
@@ -581,27 +626,179 @@ class MailSyncTests(unittest.TestCase):
         self.assertEqual((result.new_messages, self.repository.count_messages()), (0, 1))
         self.assertEqual(self.repository.get_cursor(MAILBOX).last_uid, 1)
 
-    def test_parse_failure_blocks_cursor_but_retry_stores_all_without_duplicates(self):
+    def test_parse_failure_does_not_block_cursor_and_retry_recovers_without_duplicates(self):
         provider = FakeMailProvider([make_mail_message(uid) for uid in range(1, 5)])
         service = self.service(provider)
         service.sync_once(MAILBOX)
         provider.messages.extend(make_mail_message(uid) for uid in (5, 6, 7))
         provider.parse_failed_uids = {5}
         partial = service.sync_once(MAILBOX)
-        self.assertIs(partial.status, MailFetchStatus.OK)
+        self.assertIs(partial.status, MailFetchStatus.PARTIAL)
         self.assertEqual((partial.fetched, partial.new_messages, partial.duplicates), (3, 2, 0))
-        self.assertEqual((partial.parse_failed, partial.cursor_advanced_to), (1, 4))
-        self.assertEqual(partial.cursor_blocked_by_uid, 5)
+        self.assertEqual((partial.parse_failed, partial.cursor_advanced_to), (1, 7))
+        self.assertIsNone(partial.cursor_blocked_by_uid)
+        self.assertIn("UID 5", partial.message)
         self.assertEqual([item.uid for item in self.repository.list_messages()], [1, 2, 3, 4, 6, 7])
-        self.assertEqual(self.repository.get_cursor(MAILBOX).last_uid, 4)
+        cursor = self.repository.get_cursor(MAILBOX)
+        self.assertEqual(cursor.last_uid, 7)
+        failures = self.repository.list_failures(MAILBOX)
+        self.assertEqual([(f.uid, f.uid_validity, f.attempts) for f in failures], [(5, 1, 1)])
+        self.assertEqual(failures[0].first_failed_at, CLOCK)
+        self.assertEqual(failures[0].last_failed_at, CLOCK)
 
         provider.parse_failed_uids.clear()
         recovered = service.sync_once(MAILBOX)
-        self.assertEqual((recovered.fetched, recovered.new_messages, recovered.duplicates), (3, 1, 2))
+        self.assertIs(recovered.status, MailFetchStatus.OK)
+        self.assertEqual((recovered.fetched, recovered.new_messages, recovered.duplicates), (1, 1, 0))
         self.assertEqual((recovered.parse_failed, recovered.cursor_advanced_to), (0, 7))
         self.assertIsNone(recovered.cursor_blocked_by_uid)
+        self.assertIn("已重试恢复历史失败邮件 UID 5", recovered.message)
+        self.assertEqual(provider.retry_calls[-1], (MAILBOX, 1, [5]))
         self.assertEqual([item.uid for item in self.repository.list_messages()], [1, 2, 3, 4, 5, 6, 7])
         self.assertEqual(self.repository.get_cursor(MAILBOX).last_uid, 7)
+        self.assertEqual(self.repository.list_failures(MAILBOX), [])
+
+    def test_persistent_parse_failure_never_blocks_new_mail_and_retries_each_sync(self):
+        provider = FakeMailProvider([make_mail_message(1), make_mail_message(2)])
+        service = self.service(provider)
+        service.sync_once(MAILBOX)
+        provider.messages.extend(make_mail_message(uid) for uid in (3, 4, 5))
+        provider.parse_failed_uids = {3}
+        first = service.sync_once(MAILBOX)
+        self.assertIs(first.status, MailFetchStatus.PARTIAL)
+        self.assertEqual((first.fetched, first.new_messages, first.cursor_advanced_to), (3, 2, 5))
+        self.assertEqual([item.uid for item in self.repository.list_messages()], [1, 2, 4, 5])
+        self.assertEqual(provider.retry_calls, [])
+
+        provider.messages.append(make_mail_message(6))
+        second = service.sync_once(MAILBOX)
+        self.assertIs(second.status, MailFetchStatus.PARTIAL)
+        self.assertEqual((second.fetched, second.new_messages, second.duplicates), (2, 1, 0))
+        self.assertEqual((second.parse_failed, second.cursor_advanced_to), (1, 6))
+        self.assertEqual(provider.retry_calls[-1], (MAILBOX, 1, [3]))
+        self.assertEqual([item.uid for item in self.repository.list_messages()], [1, 2, 4, 5, 6])
+        failure = self.repository.list_failures(MAILBOX)[0]
+        self.assertEqual((failure.uid, failure.attempts), (3, 2))
+
+        repeated = service.sync_once(MAILBOX)
+        self.assertIs(repeated.status, MailFetchStatus.PARTIAL)
+        self.assertEqual((repeated.fetched, repeated.new_messages, repeated.duplicates), (1, 0, 0))
+        self.assertEqual(repeated.cursor_advanced_to, 6)
+        self.assertEqual(self.repository.list_failures(MAILBOX)[0].attempts, 3)
+        self.assertEqual(
+            [item.uid for item in self.repository.list_messages()],
+            [1, 2, 4, 5, 6],
+        )
+
+        provider.parse_failed_uids.clear()
+        recovered = service.sync_once(MAILBOX)
+        self.assertIs(recovered.status, MailFetchStatus.OK)
+        self.assertEqual((recovered.fetched, recovered.new_messages, recovered.duplicates), (1, 1, 0))
+        self.assertEqual((recovered.parse_failed, recovered.cursor_advanced_to), (0, 6))
+        self.assertEqual([item.uid for item in self.repository.list_messages()], [1, 2, 3, 4, 5, 6])
+        self.assertEqual(self.repository.list_failures(MAILBOX), [])
+
+        settled = service.sync_once(MAILBOX)
+        self.assertIs(settled.status, MailFetchStatus.EMPTY)
+        self.assertEqual((settled.fetched, settled.new_messages, settled.duplicates), (0, 0, 0))
+        self.assertEqual(self.repository.count_messages(MAILBOX), 6)
+
+    def test_failed_mail_retries_after_restart_and_failure_records_are_folder_isolated(self):
+        provider = FakeMailProvider([make_mail_message(1)])
+        service = self.service(provider)
+        service.sync_once(MAILBOX)
+        provider.messages.append(make_mail_message(2))
+        provider.parse_failed_uids = {2}
+        partial = service.sync_once(MAILBOX)
+        self.assertIs(partial.status, MailFetchStatus.PARTIAL)
+        self.assertEqual(partial.cursor_advanced_to, 2)
+        self.repository.close()
+
+        reopened = SqliteMailRepository(self.db_path)
+        self.addCleanup(reopened.close)
+        restarted_provider = FakeMailProvider(
+            [make_mail_message(uid) for uid in (1, 2, 3)]
+        )
+        restarted = self.service(restarted_provider, reopened).sync_once(MAILBOX)
+        self.assertIs(restarted.status, MailFetchStatus.OK)
+        self.assertEqual((restarted.fetched, restarted.new_messages, restarted.cursor_advanced_to), (2, 2, 3))
+        self.assertEqual(restarted_provider.retry_calls, [(MAILBOX, 1, [2])])
+        self.assertEqual([item.uid for item in reopened.list_messages(MAILBOX)], [1, 2, 3])
+        self.assertEqual(reopened.list_failures(MAILBOX), [])
+
+        archive_provider = FakeMailProvider(
+            [make_mail_message(1, uid_validity=8, mailbox=ARCHIVE)],
+            uid_validity=8,
+        )
+        archive_provider.messages.append(
+            make_mail_message(2, uid_validity=8, mailbox=ARCHIVE)
+        )
+        archive_provider.parse_failed_uids = {2}
+        archive_service = self.service(archive_provider, reopened)
+        archive_partial = archive_service.sync_once(ARCHIVE)
+        self.assertIs(archive_partial.status, MailFetchStatus.PARTIAL)
+        self.assertEqual(
+            [(f.mailbox, f.uid) for f in reopened.list_failures()],
+            [(ARCHIVE, 2)],
+        )
+        # 同步 INBOX 时不读取、不重试 Archive 的失败记录。
+        inbox_provider = FakeMailProvider([make_mail_message(uid) for uid in (1, 2, 3)])
+        inbox_result = self.service(inbox_provider, reopened).sync_once(MAILBOX)
+        self.assertIs(inbox_result.status, MailFetchStatus.EMPTY)
+        self.assertEqual(inbox_provider.retry_calls, [])
+        self.assertEqual(
+            [(f.mailbox, f.uid) for f in reopened.list_failures()],
+            [(ARCHIVE, 2)],
+        )
+
+    def test_uidvalidity_change_clears_stale_failure_records(self):
+        provider = FakeMailProvider([make_mail_message(1)])
+        service = self.service(provider)
+        service.sync_once(MAILBOX)
+        provider.messages.append(make_mail_message(2))
+        provider.parse_failed_uids = {2}
+        partial = service.sync_once(MAILBOX)
+        self.assertIs(partial.status, MailFetchStatus.PARTIAL)
+        self.assertEqual(len(self.repository.list_failures(MAILBOX)), 1)
+
+        provider.uid_validity = 20
+        provider.parse_failed_uids.clear()
+        provider.messages = [
+            make_mail_message(1, uid_validity=20, message_id="<rescan-1@example.invalid>"),
+            make_mail_message(2, uid_validity=20, message_id="<rescan-2@example.invalid>"),
+        ]
+        rescanned = service.sync_once(MAILBOX)
+        self.assertIs(rescanned.status, MailFetchStatus.OK)
+        self.assertTrue(rescanned.rescan_triggered)
+        self.assertEqual((rescanned.cursor_advanced_to, rescanned.uid_validity), (2, 20))
+        self.assertEqual(self.repository.list_failures(MAILBOX), [])
+        self.assertEqual(provider.retry_calls, [])
+
+    def test_retry_network_failure_keeps_failure_record_without_incrementing_attempts(self):
+        provider = FakeMailProvider([make_mail_message(1), make_mail_message(2)])
+        service = self.service(provider)
+        service.sync_once(MAILBOX)
+        provider.messages.extend(make_mail_message(uid) for uid in (3, 4))
+        provider.parse_failed_uids = {3}
+        first = service.sync_once(MAILBOX)
+        self.assertIs(first.status, MailFetchStatus.PARTIAL)
+        provider.messages.append(make_mail_message(5))
+        provider.retry_error = OSError("synthetic retry offline")
+        offline = service.sync_once(MAILBOX)
+        self.assertIs(offline.status, MailFetchStatus.PARTIAL)
+        self.assertEqual((offline.new_messages, offline.cursor_advanced_to), (1, 5))
+        self.assertIn("读取邮箱失败（OSError）", offline.message)
+        failure = self.repository.list_failures(MAILBOX)[0]
+        self.assertEqual((failure.uid, failure.attempts), (3, 1))
+        self.assertEqual([item.uid for item in self.repository.list_messages()], [1, 2, 4, 5])
+
+        provider.retry_error = None
+        provider.parse_failed_uids.clear()
+        recovered = service.sync_once(MAILBOX)
+        self.assertIs(recovered.status, MailFetchStatus.OK)
+        self.assertEqual((recovered.new_messages, recovered.cursor_advanced_to), (1, 5))
+        self.assertEqual([item.uid for item in self.repository.list_messages()], [1, 2, 3, 4, 5])
+        self.assertEqual(self.repository.list_failures(MAILBOX), [])
 
     def test_storage_failure_rolls_back_then_retry_recovers_message(self):
         class FlakyRepository(MailRepository):
@@ -612,10 +809,13 @@ class MailSyncTests(unittest.TestCase):
             def get_cursor(self, mailbox):
                 return self.inner.get_cursor(mailbox)
 
-            def commit_sync(self, messages, cursor):
+            def list_failures(self, mailbox=None, *, uid_validity=None):
+                return self.inner.list_failures(mailbox, uid_validity=uid_validity)
+
+            def commit_sync(self, messages, cursor, **kwargs):
                 if self.fail_commit:
                     raise MailStorageError("synthetic storage unavailable")
-                return self.inner.commit_sync(messages, cursor)
+                return self.inner.commit_sync(messages, cursor, **kwargs)
 
             def list_messages(self, mailbox=None, *, limit=None, offset=0):
                 return self.inner.list_messages(mailbox, limit=limit, offset=offset)
@@ -637,6 +837,48 @@ class MailSyncTests(unittest.TestCase):
         self.assertIs(recovered.status, MailFetchStatus.OK)
         self.assertEqual((recovered.new_messages, recovered.cursor_advanced_to), (1, 2))
         self.assertEqual([item.uid for item in self.repository.list_messages()], [1, 2])
+
+    def test_storage_failure_rolls_back_cursor_and_failure_records_atomically(self):
+        class FlakyRepository(MailRepository):
+            def __init__(self, inner):
+                self.inner = inner
+                self.fail_commit = False
+
+            def get_cursor(self, mailbox):
+                return self.inner.get_cursor(mailbox)
+
+            def list_failures(self, mailbox=None, *, uid_validity=None):
+                return self.inner.list_failures(mailbox, uid_validity=uid_validity)
+
+            def commit_sync(self, messages, cursor, **kwargs):
+                if self.fail_commit:
+                    raise MailStorageError("synthetic storage unavailable")
+                return self.inner.commit_sync(messages, cursor, **kwargs)
+
+            def list_messages(self, mailbox=None, *, limit=None, offset=0):
+                return self.inner.list_messages(mailbox, limit=limit, offset=offset)
+
+        flaky = FlakyRepository(self.repository)
+        provider = FakeMailProvider([make_mail_message(1)])
+        service = self.service(provider, flaky)
+        service.sync_once(MAILBOX)
+        provider.messages.extend(make_mail_message(uid) for uid in (2, 3))
+        provider.parse_failed_uids = {2}
+        flaky.fail_commit = True
+        failed = service.sync_once(MAILBOX)
+        self.assertIs(failed.status, MailFetchStatus.FAILED)
+        self.assertEqual((failed.new_messages, failed.cursor_advanced_to), (0, 1))
+        self.assertEqual(self.repository.get_cursor(MAILBOX).last_uid, 1)
+        self.assertEqual(self.repository.list_failures(MAILBOX), [])
+        self.assertEqual([item.uid for item in self.repository.list_messages()], [1])
+
+        flaky.fail_commit = False
+        provider.parse_failed_uids.clear()
+        recovered = service.sync_once(MAILBOX)
+        self.assertIs(recovered.status, MailFetchStatus.OK)
+        self.assertEqual((recovered.new_messages, recovered.cursor_advanced_to), (2, 3))
+        self.assertEqual([item.uid for item in self.repository.list_messages()], [1, 2, 3])
+        self.assertEqual(self.repository.list_failures(MAILBOX), [])
 
     def test_uidvalidity_change_rescans_explicitly_and_truncation_continues(self):
         provider = FakeMailProvider(

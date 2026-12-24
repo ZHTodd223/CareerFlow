@@ -208,6 +208,7 @@ class MailScheduleService:
             status_value = {
                 MailFetchStatus.OK: "ok",
                 MailFetchStatus.EMPTY: "ok",
+                MailFetchStatus.PARTIAL: "partial",
             }.get(self._last_result.status, "failed")
             message = self._last_result.message or "最近一次只读同步已完成。"
         elif self._last_error:

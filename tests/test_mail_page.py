@@ -348,6 +348,38 @@ class MailPageTests(unittest.TestCase):
         self.assertNotIn(SCHEDULE_DRAFT_KEY, at.session_state)
         self.assertEqual(len(model.calls), 2)
 
+    def test_partial_sync_is_shown_as_partial_and_recovers_on_next_sync(self):
+        provider = FakeMailProvider(
+            [
+                synthetic_message(1, "面试邀请 - 部分同步", "合成正文一"),
+                synthetic_message(2, "笔试通知 - 待重试", "合成正文二"),
+            ],
+            parse_failed_uids={2},
+        )
+        self._make_page(configured=True)
+        provider_patch = patch(
+            "career.mail_page.ImapMailProvider", side_effect=lambda *args, **kwargs: provider
+        )
+        provider_patch.start()
+        self.addCleanup(provider_patch.stop)
+
+        at = AppTest.from_string(MAIL_PAGE).run(timeout=30)
+        button(at, "立即同步邮箱（只读）").click().run(timeout=30)
+        self.assertEqual(list(at.exception), [])
+        text = visible_text(at)
+        self.assertIn("同步部分成功", text)
+        self.assertIn("UID 2", text)
+        self.assertIn(md("面试邀请 - 部分同步"), text)
+        self.assertNotIn(md("笔试通知 - 待重试"), text)
+        self.assertNotIn("同步完成：本次读取", text)
+
+        provider.parse_failed_uids.clear()
+        button(at, "立即同步邮箱（只读）").click().run(timeout=30)
+        self.assertEqual(list(at.exception), [])
+        recovered_text = visible_text(at)
+        self.assertIn("同步完成：本次读取 1 封，新入库 1 封", recovered_text)
+        self.assertIn(md("笔试通知 - 待重试"), recovered_text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -122,12 +122,14 @@ export const MAIL_STATUS_LABELS: Record<string, string> = {
   unconfigured: '未配置邮箱',
   ready: '已配置 · 可同步',
   ok: '同步完成',
+  partial: '同步部分成功',
   failed: '同步失败',
 }
 
 export const MAIL_FETCH_STATUS_LABELS: Record<string, string> = {
   ok: '同步成功',
   empty: '同步成功（无新邮件）',
+  partial: '部分成功（有邮件失败）',
   failed: '同步失败',
   unavailable: '邮箱不可用',
 }

@@ -14,6 +14,7 @@ from career.mail.models import (
     MailCursor,
     MailCursorError,
     MailMessage,
+    MailSyncFailure,
 )
 
 
@@ -30,9 +31,14 @@ class MailRepository(ABC):
 
     @abstractmethod
     def commit_sync(
-        self, messages: list[MailMessage], cursor: MailCursor | None
+        self,
+        messages: list[MailMessage],
+        cursor: MailCursor | None,
+        *,
+        failure_updates: list[MailSyncFailure] | None = None,
+        resolved_failure_uids: list[int] | None = None,
     ) -> int:
-        """同一事务写入新邮件并更新游标，返回实际新插入的邮件数。"""
+        """同一事务写入新邮件、更新游标与失败记录，返回实际新插入的邮件数。"""
 
     @abstractmethod
     def list_messages(
@@ -43,6 +49,15 @@ class MailRepository(ABC):
         offset: int = 0,
     ) -> list[MailMessage]:
         """供 B2/调用方读取已落库邮件；可按文件夹过滤，按账户/文件夹/UID 排序。"""
+
+    def list_failures(
+        self,
+        mailbox: MailboxKey | None = None,
+        *,
+        uid_validity: int | None = None,
+    ) -> list[MailSyncFailure]:
+        """读取待重试的解析失败记录；旧的自定义仓储默认无持久化失败记录。"""
+        return []
 
 
 class SqliteMailRepository(MailRepository):
@@ -90,6 +105,17 @@ class SqliteMailRepository(MailRepository):
                 );
                 CREATE INDEX IF NOT EXISTS idx_mail_messages_scope_uid
                 ON mail_messages (account_id, mailbox, uid);
+                CREATE TABLE IF NOT EXISTS mail_sync_failures (
+                    account_id TEXT NOT NULL,
+                    mailbox TEXT NOT NULL,
+                    uid_validity INTEGER NOT NULL,
+                    uid INTEGER NOT NULL,
+                    error TEXT NOT NULL,
+                    attempts INTEGER NOT NULL,
+                    first_failed_at TEXT NOT NULL,
+                    last_failed_at TEXT NOT NULL,
+                    PRIMARY KEY (account_id, mailbox, uid_validity, uid)
+                );
                 """
             )
         except sqlite3.Error as exc:
@@ -132,7 +158,12 @@ class SqliteMailRepository(MailRepository):
             raise MailCursorError("持久化的邮件游标已损坏") from exc
 
     def commit_sync(
-        self, messages: list[MailMessage], cursor: MailCursor | None
+        self,
+        messages: list[MailMessage],
+        cursor: MailCursor | None,
+        *,
+        failure_updates: list[MailSyncFailure] | None = None,
+        resolved_failure_uids: list[int] | None = None,
     ) -> int:
         inserted = 0
         with self._lock:
@@ -165,6 +196,60 @@ class SqliteMailRepository(MailRepository):
                         if result.rowcount > 0:
                             inserted += 1
                     if cursor is not None:
+                        # 旧 UIDVALIDITY 的失败记录不再可解释，随新游标一起清理。
+                        self._connection.execute(
+                            """
+                            DELETE FROM mail_sync_failures
+                            WHERE account_id = ? AND mailbox = ? AND uid_validity != ?
+                            """,
+                            (
+                                cursor.mailbox.account_id,
+                                cursor.mailbox.mailbox,
+                                cursor.uid_validity,
+                            ),
+                        )
+                        resolved = sorted(set(resolved_failure_uids or ()))
+                        if resolved:
+                            placeholders = ",".join("?" for _ in resolved)
+                            self._connection.execute(
+                                f"""
+                                DELETE FROM mail_sync_failures
+                                WHERE account_id = ? AND mailbox = ?
+                                  AND uid_validity = ? AND uid IN ({placeholders})
+                                """,
+                                (
+                                    cursor.mailbox.account_id,
+                                    cursor.mailbox.mailbox,
+                                    cursor.uid_validity,
+                                    *resolved,
+                                ),
+                            )
+                    for failure in failure_updates or []:
+                        self._connection.execute(
+                            """
+                            INSERT INTO mail_sync_failures (
+                                account_id, mailbox, uid_validity, uid, error,
+                                attempts, first_failed_at, last_failed_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(account_id, mailbox, uid_validity, uid)
+                            DO UPDATE SET
+                                error = excluded.error,
+                                attempts = excluded.attempts,
+                                first_failed_at = excluded.first_failed_at,
+                                last_failed_at = excluded.last_failed_at
+                            """,
+                            (
+                                failure.mailbox.account_id,
+                                failure.mailbox.mailbox,
+                                failure.uid_validity,
+                                failure.uid,
+                                failure.error,
+                                failure.attempts,
+                                failure.first_failed_at.isoformat(),
+                                failure.last_failed_at.isoformat(),
+                            ),
+                        )
+                    if cursor is not None:
                         self._connection.execute(
                             """
                             INSERT INTO mail_cursors (
@@ -186,6 +271,58 @@ class SqliteMailRepository(MailRepository):
             except sqlite3.Error as exc:
                 raise MailStorageError("写入邮件或处理进度失败") from exc
         return inserted
+
+    def list_failures(
+        self,
+        mailbox: MailboxKey | None = None,
+        *,
+        uid_validity: int | None = None,
+    ) -> list[MailSyncFailure]:
+        if uid_validity is not None and (
+            isinstance(uid_validity, bool)
+            or not isinstance(uid_validity, int)
+            or uid_validity < 1
+        ):
+            raise ValueError("uid_validity 必须是正整数或 None")
+        clauses: list[str] = []
+        params: list[object] = []
+        if mailbox is not None:
+            clauses.append("account_id = ? AND mailbox = ?")
+            params.extend((mailbox.account_id, mailbox.mailbox))
+        if uid_validity is not None:
+            clauses.append("uid_validity = ?")
+            params.append(uid_validity)
+        sql = (
+            "SELECT account_id, mailbox, uid_validity, uid, error, attempts, "
+            "first_failed_at, last_failed_at FROM mail_sync_failures"
+        )
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY account_id, mailbox, uid_validity, uid"
+        with self._lock:
+            try:
+                rows = self._connection.execute(sql, params).fetchall()
+            except sqlite3.Error as exc:
+                raise MailStorageError("读取邮件失败记录失败") from exc
+        failures: list[MailSyncFailure] = []
+        for row in rows:
+            try:
+                failures.append(
+                    MailSyncFailure(
+                        mailbox=MailboxKey(
+                            account_id=row["account_id"], mailbox=row["mailbox"]
+                        ),
+                        uid=row["uid"],
+                        uid_validity=row["uid_validity"],
+                        error=row["error"],
+                        attempts=row["attempts"],
+                        first_failed_at=row["first_failed_at"],
+                        last_failed_at=row["last_failed_at"],
+                    )
+                )
+            except (ValueError, TypeError) as exc:
+                raise MailStorageError("已保存邮件失败记录无法读取") from exc
+        return failures
 
     def list_messages(
         self,

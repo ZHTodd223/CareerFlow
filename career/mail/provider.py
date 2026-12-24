@@ -1,7 +1,12 @@
 """只读邮件来源的最小抽象。"""
 from abc import ABC, abstractmethod
 
-from career.mail.models import MailboxKey, MailCursor, MailFetchResult
+from career.mail.models import (
+    MailboxKey,
+    MailCursor,
+    MailFetchError,
+    MailFetchResult,
+)
 
 
 class MailProvider(ABC):
@@ -21,3 +26,17 @@ class MailProvider(ABC):
         cursor 非 None 但 UIDVALIDITY 与文件夹当前值不一致时，必须返回
         uid_validity_changed=True 并给出重扫 scope，不得沿用旧 UID。
         """
+
+    def fetch_uids(
+        self,
+        mailbox: MailboxKey,
+        uid_validity: int,
+        uids: list[int],
+    ) -> MailFetchResult:
+        """按显式 UID 列表重试读取历史失败邮件；只读，不改变游标。
+
+        逐封解析失败放入 parse_failed_uids；网络/协议整体失败返回 failed/unavailable。
+        若当前 UIDVALIDITY 与请求不一致，应返回 failed 并回显新观测到的 UIDVALIDITY。
+        旧的自定义来源可继承此默认实现：不重试但保留失败记录，不静默丢弃。
+        """
+        raise MailFetchError("邮件来源不支持按 UID 重试历史失败邮件")
