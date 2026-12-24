@@ -36,8 +36,10 @@ const scheduleError = computed(() => {
   return error.value || '所选月份的日程暂不可用，请稍后重试。'
 })
 
-const pendingCount = computed(() => {
-  return overview.value?.metrics.find((metric) => metric.id === 'pending')?.value ?? null
+const pendingCount = computed<number | null>(() => {
+  const pending = overview.value?.pending
+  if (!pending || !pending.available) return null
+  return pending.items.length
 })
 
 const issues = computed<string[]>(() => {
@@ -137,9 +139,6 @@ watch(todayKey, (nextKey, previousKey) => {
       <section class="surface-card error-card" role="alert">
         <h2 class="m-0 text-[16px] font-semibold text-[#2c2e46]">暂时无法加载工作台数据</h2>
         <p class="mt-1.5 text-[12.5px] leading-relaxed text-[#686C83]">{{ error }}</p>
-        <p class="mt-1 text-[11.5px] leading-relaxed text-[#8A8EA4]">
-          真实模式不会回退 Mock 或内存数据；页面未执行任何业务操作。
-        </p>
         <Button variant="outline" class="mt-4" @click="loadSnapshot">
           <RefreshCw :size="13" :stroke-width="1.9" aria-hidden="true" />重新加载
         </Button>

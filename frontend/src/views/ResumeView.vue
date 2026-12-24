@@ -340,7 +340,7 @@ onBeforeUnmount(() => {
   <main class="resume-page">
     <div v-if="isMock" class="mock-mode-banner" role="status">
       <span class="mock-pill">{{ RESUME_MODE_LABEL }}</span>
-      <span>当前使用合成演示简历，编辑与版本确认只保存在本页面内存；不调用外部模型，不与真实模式共享数据。</span>
+      <span>当前使用合成演示简历，编辑与版本确认仅保存在本页面；不调用外部模型，不与真实数据共享。</span>
     </div>
 
     <div v-if="loading && !workspace" class="surface-card page-state">
@@ -353,7 +353,6 @@ onBeforeUnmount(() => {
       <strong>无法读取简历工作区</strong>
       <p>{{ error }}</p>
       <Button variant="outline" size="sm" @click="loadWorkspace"><RefreshCw :size="13" />重试</Button>
-      <p class="page-state-hint">真实模式不会在接口失败时自动降级为 Mock。</p>
     </div>
 
     <template v-else-if="workspace">

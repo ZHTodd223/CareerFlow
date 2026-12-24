@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from 'vue'
-import { ArrowDown, CircleAlert, FlaskConical, LoaderCircle, PanelLeftOpen, RotateCcw, ShieldCheck, Sparkles } from 'lucide-vue-next'
+import { ArrowDown, CircleAlert, FlaskConical, LoaderCircle, PanelLeftOpen, RotateCcw, ShieldCheck } from 'lucide-vue-next'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { takePendingAssistantContext, takePendingAssistantPrompt } from '@/composables/useAssistantHandoff'
 import { useAssistantSession } from '@/composables/useAssistantSession'
@@ -257,9 +257,8 @@ onMounted(async () => {
             <h2 class="chat-topbar__title">{{ activeConversation?.title ?? '新对话' }}</h2>
           </div>
           <div class="chat-topbar__right">
-            <span class="demo-badge" :class="{ 'is-real': !IS_MOCK_ASSISTANT }">
-              <FlaskConical v-if="IS_MOCK_ASSISTANT" :size="12" :stroke-width="1.8" aria-hidden="true" />
-              <Sparkles v-else :size="12" :stroke-width="1.8" aria-hidden="true" />
+            <span v-if="IS_MOCK_ASSISTANT" class="demo-badge">
+              <FlaskConical :size="12" :stroke-width="1.8" aria-hidden="true" />
               <span>{{ ASSISTANT_MODE_LABEL }}</span>
             </span>
             <button
@@ -280,7 +279,7 @@ onMounted(async () => {
           <div v-if="loadError" class="assistant-banner is-error" role="alert">
             <CircleAlert :size="15" :stroke-width="1.9" aria-hidden="true" />
             <div class="min-w-0 flex-1">
-              <p class="assistant-banner__title">无法加载真实会话</p>
+              <p class="assistant-banner__title">无法加载会话</p>
               <p class="assistant-banner__text">{{ loadError }}</p>
             </div>
             <button type="button" class="assistant-banner__action" @click="retryInitialization">

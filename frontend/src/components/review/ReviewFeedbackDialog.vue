@@ -61,7 +61,7 @@ function submit(): void {
     return
   }
   if (!content.value.trim()) {
-    localError.value = '反馈内容不能为空；没有真实反馈时可以留空，不必编造原因。'
+    localError.value = '反馈内容不能为空。'
     return
   }
   if (content.value.trim().length > 2000) {
@@ -114,7 +114,7 @@ function submit(): void {
         </div>
 
         <fieldset class="field">
-          <legend class="label">反馈来源（请如实选择，不把个人推测标成招聘方结论）</legend>
+          <legend class="label">反馈来源（请如实选择）</legend>
           <div class="source-grid">
             <label
               v-for="item in SOURCE_ORDER"
@@ -145,7 +145,7 @@ function submit(): void {
             data-testid="review-feedback-content"
           />
           <div class="field-row">
-            <span class="hint">没有真实反馈时可以留空；不要编造招聘方的拒绝原因。</span>
+            <span class="hint">无真实反馈可不填，请勿编造。</span>
             <span class="counter">{{ contentLength }} / 2000</span>
           </div>
         </div>
