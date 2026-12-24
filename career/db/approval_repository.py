@@ -15,7 +15,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from career.db.memory_repository import ALLOWED_TRANSITIONS, MemoryDatabase
+from career.applications.rules import ALLOWED_TRANSITIONS
+from career.db.memory_repository import MemoryDatabase
 from career.db.models import (
     Application,
     ApplicationStatus,

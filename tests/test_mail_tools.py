@@ -531,13 +531,13 @@ class ListMailEventsToolTests(MailToolsTestBase):
         )
         real_service = MailEventService
         page_script = (
-            "from career.mail_page import render_mail_page\n"
+            "from career.pages.mail import render_mail_page\n"
             "render_mail_page()\n"
         )
-        with patch("career.mail_page.MailSettings", side_effect=lambda: settings), patch(
-            "career.mail_page.ImapMailProvider", side_effect=lambda *a, **k: provider
+        with patch("career.pages.mail.MailSettings", side_effect=lambda: settings), patch(
+            "career.pages.mail.ImapMailProvider", side_effect=lambda *a, **k: provider
         ), patch(
-            "career.mail_page.MailEventService",
+            "career.pages.mail.MailEventService",
             side_effect=lambda *, event_repository: real_service(
                 model=model, event_repository=event_repository
             ),

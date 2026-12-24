@@ -1,7 +1,7 @@
 """多个页面共用的展示工具与标签映射。
 
 这里的函数与常量只做纯展示转换：不读配置、不访问数据源、不持有会话状态。
-原先定义在 ``career/job_search_page.py``，被 ``career/job_import_page.py`` 跨模块
+原先定义在 ``career/pages/job_search.py``，被 ``career/pages/job_import.py`` 跨模块
 import（其中包含下划线私有名）。抽取到本模块后统一使用公开名，两个页面都从这里
 import，不再互相依赖。
 

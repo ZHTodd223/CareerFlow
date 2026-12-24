@@ -24,12 +24,12 @@ from career.mail.event_repository import SqliteMailEventRepository
 from career.mail.imap_provider import ImapMailProvider
 from career.mail.models import MailboxKey, MailFetchStatus, MailSyncResult
 from career.mail.repository import SqliteMailRepository
-from career.mail_recognition_service import (
+from career.mail.recognition_service import (
     MailEventRecognitionService,
     MailRecognitionConsentRequired,
 )
 from career.mail.settings import MailSettings
-from career.planning_page import (
+from career.pages.planning import (
     PLANNING_SELECTED_EVENT_KEY,
     get_direct_schedule_source_for_event,
     get_planning_run_for_event,

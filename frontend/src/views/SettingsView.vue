@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { BookOpen, CircleAlert, Globe, Mail, RefreshCw, Server, ShieldCheck, Sparkles, TriangleAlert } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { formatDateTimeCn } from '@/lib/applications'
 import SettingsAiPanel from '@/components/settings/SettingsAiPanel.vue'
-import SettingsKnowledgePanel from '@/components/settings/SettingsKnowledgePanel.vue'
-import SettingsMailPanel from '@/components/settings/SettingsMailPanel.vue'
-import SettingsSourcesPanel from '@/components/settings/SettingsSourcesPanel.vue'
-import SettingsSystemPanel from '@/components/settings/SettingsSystemPanel.vue'
 import SettingsUnsavedDialog from '@/components/settings/SettingsUnsavedDialog.vue'
 import { useSettingsWorkspace } from '@/composables/useSettingsWorkspace'
 import type { SettingsGroup, SettingsSectionKey } from '@/types/settings'
+
+const SettingsKnowledgePanel = defineAsyncComponent(() => import('@/components/settings/SettingsKnowledgePanel.vue'))
+const SettingsMailPanel = defineAsyncComponent(() => import('@/components/settings/SettingsMailPanel.vue'))
+const SettingsSourcesPanel = defineAsyncComponent(() => import('@/components/settings/SettingsSourcesPanel.vue'))
+const SettingsSystemPanel = defineAsyncComponent(() => import('@/components/settings/SettingsSystemPanel.vue'))
 
 const controller = useSettingsWorkspace()
 const state = controller.state
@@ -197,19 +198,19 @@ onBeforeRouteLeave(async () => {
         </div>
 
         <template v-else-if="overview">
-          <div v-show="activeSection === 'ai'" id="settings-panel-ai" role="tabpanel">
-            <SettingsAiPanel v-if="overview" :controller="controller" />
+          <div v-if="activeSection === 'ai'" id="settings-panel-ai" role="tabpanel">
+            <SettingsAiPanel :controller="controller" />
           </div>
-          <div v-show="activeSection === 'mail'" id="settings-panel-mail" role="tabpanel">
+          <div v-if="activeSection === 'mail'" id="settings-panel-mail" role="tabpanel">
             <SettingsMailPanel :controller="controller" />
           </div>
-          <div v-show="activeSection === 'sources'" id="settings-panel-sources" role="tabpanel">
+          <div v-if="activeSection === 'sources'" id="settings-panel-sources" role="tabpanel">
             <SettingsSourcesPanel :controller="controller" />
           </div>
-          <div v-show="activeSection === 'knowledge'" id="settings-panel-knowledge" role="tabpanel">
+          <div v-if="activeSection === 'knowledge'" id="settings-panel-knowledge" role="tabpanel">
             <SettingsKnowledgePanel :controller="controller" />
           </div>
-          <div v-show="activeSection === 'system'" id="settings-panel-system" role="tabpanel">
+          <div v-if="activeSection === 'system'" id="settings-panel-system" role="tabpanel">
             <SettingsSystemPanel :controller="controller" />
           </div>
         </template>

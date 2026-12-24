@@ -22,14 +22,14 @@ from career.mail.events import MailEventDraft, MailEventExtraction
 from career.mail.fake_provider import FakeMailProvider
 from career.mail.models import MailAccountConfig, MailboxKey
 from career.mail.repository import SqliteMailRepository
-from career.mail_page import SCHEDULE_DRAFT_KEY
-from career.mail_recognition_service import (
+from career.pages.mail import SCHEDULE_DRAFT_KEY
+from career.mail.recognition_service import (
     MailEventRecognitionService,
     MailRecognitionConsentRequired,
 )
 from career.schedule.models import ScheduleKind
 from career.schedule.repository import MemoryScheduleRepository
-from career.schedule_page import SCHEDULE_REPO_KEY
+from career.pages.schedule import SCHEDULE_REPO_KEY
 from career.ui import md
 
 BEIJING = timezone(timedelta(hours=8))
@@ -37,13 +37,13 @@ CLOCK = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
 MAILBOX = MailboxKey(account_id="primary", mailbox="INBOX")
 MAIL_PAGE = (
     "import streamlit as st\n"
-    "from career.mail_page import render_mail_page\n"
+    "from career.pages.mail import render_mail_page\n"
     "render_mail_page()\n"
 )
 FLOW_PAGE = (
     "import streamlit as st\n"
-    "from career.mail_page import render_mail_page\n"
-    "from career.schedule_page import render_schedule_page\n"
+    "from career.pages.mail import render_mail_page\n"
+    "from career.pages.schedule import render_schedule_page\n"
     "render_mail_page()\n"
     "st.divider()\n"
     "render_schedule_page()\n"
@@ -128,7 +128,7 @@ class MailPageTests(unittest.TestCase):
 
     def _make_page(self, configured: bool) -> AppTest:
         settings = FakeMailSettings(self.db_path, configured=configured)
-        settings_patch = patch("career.mail_page.MailSettings", side_effect=lambda: settings)
+        settings_patch = patch("career.pages.mail.MailSettings", side_effect=lambda: settings)
         settings_patch.start()
         self.addCleanup(settings_patch.stop)
         return settings_patch
@@ -245,13 +245,13 @@ class MailPageTests(unittest.TestCase):
         )
         self._make_page(configured=True)
         provider_patch = patch(
-            "career.mail_page.ImapMailProvider", side_effect=lambda *args, **kwargs: provider
+            "career.pages.mail.ImapMailProvider", side_effect=lambda *args, **kwargs: provider
         )
         provider_patch.start()
         self.addCleanup(provider_patch.stop)
         real_service = MailEventService
         service_patch = patch(
-            "career.mail_page.MailEventService",
+            "career.pages.mail.MailEventService",
             side_effect=lambda *, event_repository: real_service(
                 model=model, event_repository=event_repository
             ),
@@ -359,7 +359,7 @@ class MailPageTests(unittest.TestCase):
         )
         self._make_page(configured=True)
         provider_patch = patch(
-            "career.mail_page.ImapMailProvider", side_effect=lambda *args, **kwargs: provider
+            "career.pages.mail.ImapMailProvider", side_effect=lambda *args, **kwargs: provider
         )
         provider_patch.start()
         self.addCleanup(provider_patch.stop)

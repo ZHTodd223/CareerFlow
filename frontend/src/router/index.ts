@@ -1,13 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
-import AssistantView from '@/views/AssistantView.vue'
-import ApplicationsView from '@/views/ApplicationsView.vue'
-import DashboardView from '@/views/DashboardView.vue'
-import ResumeView from '@/views/ResumeView.vue'
-import JobsView from '@/views/JobsView.vue'
-import ScheduleView from '@/views/ScheduleView.vue'
-import ReviewView from '@/views/ReviewView.vue'
-import SettingsView from '@/views/SettingsView.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -17,49 +9,49 @@ const routes: RouteRecordRaw[] = [
       {
         path: '',
         name: 'dashboard',
-        component: DashboardView,
+        component: () => import('@/views/DashboardView.vue'),
         meta: { title: '求职工作台', code: 'Overview / 01' },
       },
       {
         path: 'assistant',
         name: 'assistant',
-        component: AssistantView,
+        component: () => import('@/views/AssistantView.vue'),
         meta: { title: 'AI 助手', code: 'Assistant / 02', fullHeight: true },
       },
       {
-       path: 'resume',
-       name: 'resume',
-       component: ResumeView,
-       meta: { title: '我的简历', code: 'Resume / 03' },
-     },
+        path: 'resume',
+        name: 'resume',
+        component: () => import('@/views/ResumeView.vue'),
+        meta: { title: '我的简历', code: 'Resume / 03' },
+      },
       {
         path: 'jobs',
         name: 'jobs',
-        component: JobsView,
+        component: () => import('@/views/JobsView.vue'),
         meta: { title: '岗位探索', code: 'Jobs / 04', fullHeight: true },
       },
       {
         path: 'applications',
         name: 'applications',
-        component: ApplicationsView,
+        component: () => import('@/views/ApplicationsView.vue'),
         meta: { title: '投递管理', code: 'Applications / 05' },
       },
       {
         path: 'schedule',
         name: 'schedule',
-        component: ScheduleView,
+        component: () => import('@/views/ScheduleView.vue'),
         meta: { title: '智能日程', code: 'Schedule / 06' },
       },
       {
         path: 'review',
         name: 'review',
-        component: ReviewView,
+        component: () => import('@/views/ReviewView.vue'),
         meta: { title: '求职复盘', code: 'Review / 07' },
       },
       {
         path: 'settings',
         name: 'settings',
-        component: SettingsView,
+        component: () => import('@/views/SettingsView.vue'),
         meta: { title: '系统设置', code: 'Settings / 08' },
       },
     ],

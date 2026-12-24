@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from threading import RLock
 from typing import Callable, Literal
 
-from career.application_contracts import (
+from career.applications.contracts import (
     ApplicationActionResponse,
     ApplicationAssistantHandoffRequest,
     ApplicationAssistantHandoffResponse,
@@ -24,9 +24,10 @@ from career.application_contracts import (
 )
 from career.assistant.errors import AssistantApplicationBindingConflictError
 from career.db.errors import ApplicationNotFoundError
-from career.db.memory_repository import ALLOWED_TRANSITIONS
+from career.applications.rules import ALLOWED_TRANSITIONS
 from career.db.models import Application, ApplicationStatus, JobSnapshot
-from career.db.service import ApplicationService, MaterialRecordService
+from career.applications.service import ApplicationService
+from career.materials.records import MaterialRecordService
 from career.feedback.service import ApplicationFeedbackService
 from career.jobs.exploration_errors import JobReferenceNotFoundError, JobSnapshotStaleError
 from career.jobs.exploration_models import TrustedJobHandoffRequest, TrustedJobRecord

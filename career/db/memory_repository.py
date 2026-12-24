@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from threading import RLock
 from uuid import uuid4
 
+from career.applications.rules import ALLOWED_TRANSITIONS
 from career.db.errors import (
     ApplicationDuplicateError,
     ApplicationNotFoundError,
@@ -35,19 +36,6 @@ from career.db.repositories import (
     ensure_material_expected_state,
 )
 from career.materials.models import MaterialRecord
-
-ALLOWED_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] = {
-    ApplicationStatus.DRAFT: frozenset({ApplicationStatus.SUBMITTED, ApplicationStatus.CANCELLED}),
-    ApplicationStatus.SUBMITTED: frozenset(
-        {ApplicationStatus.INTERVIEWING, ApplicationStatus.REJECTED, ApplicationStatus.CANCELLED}
-    ),
-    ApplicationStatus.INTERVIEWING: frozenset(
-        {ApplicationStatus.OFFERED, ApplicationStatus.REJECTED, ApplicationStatus.CANCELLED}
-    ),
-    ApplicationStatus.OFFERED: frozenset(),
-    ApplicationStatus.REJECTED: frozenset(),
-    ApplicationStatus.CANCELLED: frozenset(),
-}
 
 class MemoryDatabase:
     """A2 内存库；多个 Repository 共用同一实例即可模拟同一关系库。"""

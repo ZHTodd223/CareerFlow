@@ -22,10 +22,10 @@ from career.api.schemas import (
     ApplicationWorkspaceResponse,
 )
 from career.api.review_schemas import FeedbackCreateRequest
-from career.application_workspace import ApplicationManagementService
+from career.applications.workspace import ApplicationManagementService
 from career.db.errors import ApplicationNotFoundError
 from career.db.models import ApplicationStatus
-from career.db.service import ApplicationService
+from career.applications.service import ApplicationService
 from career.workflows.errors import ApplicationApprovalRequiredError
 
 router = APIRouter(

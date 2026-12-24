@@ -18,7 +18,7 @@ from typing import Callable, Iterator
 from uuid import uuid4
 
 from config import ROOT
-from career.resume_service import (
+from career.resume.service import (
     ResumeConflictError,
     ResumeNotFoundError,
     ResumePersistenceError,

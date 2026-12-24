@@ -8,7 +8,7 @@ from unittest import TestCase
 
 from streamlit.testing.v1 import AppTest
 
-from career.business_state import BUSINESS_SERVICES_KEY
+from career.pages.state import BUSINESS_SERVICES_KEY
 from career.db.models import ApplicationStatus
 from career.materials.models import MaterialType
 from tests.test_materials_page import (
@@ -50,7 +50,7 @@ def application_page_script(checkpoint_path) -> str:
     return (
         "from tests.test_application_page import seed_application_scene\n"
         f"seed_application_scene(approval_checkpoint_path={str(checkpoint_path)!r})\n"
-        "from career.application_page import render_application_page\n"
+        "from career.pages.application import render_application_page\n"
         "render_application_page()\n"
     )
 

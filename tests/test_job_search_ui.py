@@ -18,11 +18,11 @@ from career.jobs import (
     RecruitType,
 )
 from career.jobs.snapshot_update import SnapshotStatus, UpdateResult
-from career.job_search_page import SubmittedJobSearch, parse_cities
+from career.pages.job_search import SubmittedJobSearch, parse_cities
 
 PAGE_SCRIPT = (
     "import streamlit as st\n"
-    "from career.job_search_page import render_job_search_page\n"
+    "from career.pages.job_search import render_job_search_page\n"
     "render_job_search_page()\n"
 )
 
@@ -179,14 +179,14 @@ class JobSearchPageTests(unittest.TestCase):
         self.radar = PagedRadarSource()
         self.offer = PagedOfferSource()
         patcher = patch(
-            "career.job_search_page.JobService",
+            "career.pages.job_search.JobService",
             side_effect=lambda: JobService({"job_radar": self.radar, "offerdao": self.offer}),
         )
         self.patcher = patcher.start()
         self.addCleanup(patcher.stop)
         # 既有 D 页面回归不依赖机器上的 .env / JOBRADAR_HOME 或真实快照。
         status_patch = patch(
-            "career.job_search_page.read_snapshot_status",
+            "career.pages.job_search.read_snapshot_status",
             return_value=self.status(),
         )
         self.status_reader = status_patch.start()
@@ -506,7 +506,7 @@ class JobSearchPageTests(unittest.TestCase):
 
     def test_request_factory_failure_shows_readable_error_not_raw_exception(self):
         self.submit(keyword="旧查询", limit=2)
-        with patch("career.job_search_page.JobService", side_effect=RuntimeError("synthetic factory detail")):
+        with patch("career.pages.job_search.JobService", side_effect=RuntimeError("synthetic factory detail")):
             self.at.text_input[0].set_value("新查询")
             self.at.number_input[0].set_value(2)
             button(self.at, "搜索").click().run()

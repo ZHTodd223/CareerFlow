@@ -1,7 +1,7 @@
 """A4 投递记录页面：本地模拟投递的创建、筛选列表、状态推进与关联材料查看。
 
 页面只读会话中的岗位/简历对象并调用 A2 Service；材料列表调用 A2 MaterialRecordService。
-与材料页共用 ``career.business_state.get_business_services()`` 的同一份业务仓储。
+与材料页共用 ``career.pages.state.get_business_services()`` 的同一份业务仓储。
 """
 from __future__ import annotations
 
@@ -9,13 +9,13 @@ from datetime import datetime
 
 import streamlit as st
 
-from career.business_state import (
+from career.pages.state import (
     collect_session_jobs,
     get_business_services,
     session_confirmed_resume,
 )
 from career.db.errors import RepositoryError
-from career.db.memory_repository import ALLOWED_TRANSITIONS
+from career.applications.rules import ALLOWED_TRANSITIONS
 from career.db.models import ApplicationSource, ApplicationStatus
 from career.feedback.models import (
     MAX_FEEDBACK_CONTENT_CHARS,
@@ -25,7 +25,7 @@ from career.feedback.models import (
 from career.feedback.service import TimelineKind
 from career.jobs.models import Job
 from career.materials.models import MaterialType
-from career.reminders_page import render_reminder_summary
+from career.pages.reminders import render_reminder_summary
 from career.ui import md
 from career.workflows.state import ApprovalDecision, RunStage, WorkflowOutcome
 

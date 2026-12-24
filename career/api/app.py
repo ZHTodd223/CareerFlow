@@ -1,6 +1,7 @@
 """A3 FastAPI 应用工厂。"""
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -8,7 +9,7 @@ from fastapi import FastAPI
 from career.api.deps import ApiServices, build_services
 from career.api.errors import register_exception_handlers
 from career.api.routers import applications, approvals, assistant, dashboard as dashboard_router, favorites, health, jobs_exploration, materials, resumes, review as review_router, schedule as schedule_router, settings as settings_router
-from career.application_workspace import ApplicationManagementService
+from career.applications.workspace import ApplicationManagementService
 from career.business_services import (
     build_course_schedule_service,
     build_planning_store,
@@ -19,9 +20,9 @@ from career.jobs.exploration_service import JobExplorationService
 from career.jobs.snapshot_update import read_snapshot_status
 from career.assistant.service import AssistantService
 from career.assistant.store import AssistantStore
-from career.resume_service import ResumeService
-from career.resume_store import ResumeStore
-from career.resume_workspace import ResumeWorkspaceService
+from career.resume.service import ResumeService
+from career.resume.store import ResumeStore
+from career.resume.workspace import ResumeWorkspaceService
 from career.review.service import JobSearchReviewService
 from career.review.workspace_service import ReviewWorkspaceService
 from career.reminders.service import ReminderService
@@ -77,6 +78,8 @@ def create_app(
     async def lifespan(_app):
         # 重启后按持久化确认记录恢复各会话可信简历；不会恢复授权。
         assistant_service.sync_confirmed_resume()
+        # 首次导入向量库较慢，放到后台，不阻塞 API 启动。
+        asyncio.get_running_loop().run_in_executor(None, settings_service.preload_vector_library)
         try:
             yield
         finally:

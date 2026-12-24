@@ -21,7 +21,7 @@ from career.schedule.models import (
     ScheduleKind,
 )
 from career.schedule.mail_models import ScheduleMailSource
-from career.business_state import (
+from career.pages.state import (
     SCHEDULE_REPO_KEY,
     get_planning_store,
     get_schedule_repository,

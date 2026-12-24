@@ -5,7 +5,7 @@ from typing import Annotated
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
-from career.application_contracts import (
+from career.applications.contracts import (
     ApplicationActionResponse,
     ApplicationAssistantHandoffRequest,
     ApplicationAssistantHandoffResponse,

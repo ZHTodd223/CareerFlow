@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from streamlit.testing.v1 import AppTest
 
-from career.business_state import (
+from career.pages.state import (
     BUSINESS_SERVICES_KEY,
     build_business_services,
     collect_session_jobs,
@@ -221,7 +221,7 @@ def visible_text(at: AppTest) -> str:
 MATERIALS_PAGE_SCRIPT = (
     "from tests.test_materials_page import seed_materials_scene\n"
     "seed_materials_scene(include_claim={include_claim}, create_application={create_application})\n"
-    "from career.materials_page import render_materials_page\n"
+    "from career.pages.materials import render_materials_page\n"
     "render_materials_page()\n"
 )
 

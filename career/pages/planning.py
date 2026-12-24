@@ -27,7 +27,7 @@ from career.mail.models import MailboxKey
 from career.mail.settings import MailSettings
 from career.planning import ConflictDecisionService, TargetSchedule
 from career.db.errors import RepositoryError
-from career.business_state import (
+from career.pages.state import (
     PLANNING_STORE_KEY,
     get_planning_store,
     get_schedule_repository,

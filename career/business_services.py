@@ -32,7 +32,8 @@ from career.db.repositories import (
     FavoriteRepository,
     MaterialRepository,
 )
-from career.db.service import ApplicationService, MaterialRecordService
+from career.applications.service import ApplicationService
+from career.materials.records import MaterialRecordService
 from career.feedback.repository import (
     FeedbackRepository,
     MemoryFeedbackRepository,

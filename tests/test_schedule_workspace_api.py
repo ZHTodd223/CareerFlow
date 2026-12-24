@@ -32,7 +32,7 @@ from career.workflows.planning_state import (
     PlanningTask,
     RecruiterReplyType,
 )
-from career.mail_recognition_service import MailRecognitionConsentRequired, MailEventRecognitionService
+from career.mail.recognition_service import MailRecognitionConsentRequired, MailEventRecognitionService
 from career.schedule.course_parser import build_template_xlsx
 from career.schedule.planning_workspace_service import SchedulePlanningWorkspaceService
 from career.schedule.repository import MemoryScheduleRepository

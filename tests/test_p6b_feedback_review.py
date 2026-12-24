@@ -22,7 +22,7 @@ from unittest.mock import patch
 from streamlit.testing.v1 import AppTest
 
 from career.business_services import build_business_services
-from career.business_state import BUSINESS_SERVICES_KEY
+from career.pages.state import BUSINESS_SERVICES_KEY
 from career.db.memory_repository import ALLOWED_TRANSITIONS
 from career.db.models import ApplicationStatus
 from career.feedback.models import FeedbackSource, FeedbackValidationError
@@ -802,10 +802,10 @@ class SearchPrefillTests(unittest.TestCase):
             "if not st.session_state.get('_p6b_prefill_seeded'):\n"
             f"    st.session_state[{JOB_SEARCH_PREFILL_KEY!r}] = {prefill!r}\n"
             "    st.session_state['_p6b_prefill_seeded'] = True\n"
-            "from career.job_search_page import render_job_search_page\n"
+            "from career.pages.job_search import render_job_search_page\n"
             "render_job_search_page()\n"
         )
-        with patch("career.job_search_page.JobService", side_effect=FakeJobService):
+        with patch("career.pages.job_search.JobService", side_effect=FakeJobService):
             at = AppTest.from_string(script).run(timeout=30)
             self.assertEqual(list(at.exception), [])
             # 预填生效，且没有发起任何查询。
@@ -855,7 +855,7 @@ class FeedbackPageTests(unittest.TestCase):
         script = (
             "from tests.test_application_page import seed_application_scene\n"
             f"seed_application_scene(approval_checkpoint_path={str(checkpoint)!r})\n"
-            "from career.application_page import render_application_page\n"
+            "from career.pages.application import render_application_page\n"
             "render_application_page()\n"
         )
         at = AppTest.from_string(script).run(timeout=30)
@@ -938,7 +938,7 @@ class ReviewPageTests(unittest.TestCase):
         script = (
             "from tests.test_application_page import seed_application_scene\n"
             f"seed_application_scene(approval_checkpoint_path={str(checkpoint)!r})\n"
-            "from career.review_page import render_review_page\n"
+            "from career.pages.review import render_review_page\n"
             "render_review_page()\n"
         )
         at = AppTest.from_string(script).run(timeout=30)

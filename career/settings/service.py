@@ -8,6 +8,7 @@ from __future__ import annotations
 from copy import deepcopy
 from datetime import datetime, timezone
 from hashlib import sha256
+from importlib import import_module
 import logging
 import os
 from pathlib import Path
@@ -153,6 +154,16 @@ class SettingsService:
         self._started_at = utc_now_iso()
 
     # ---- 读取与运行时快照 ------------------------------------------------
+
+    def preload_vector_library(self) -> None:
+        """已有本地索引时仅预加载依赖，不开库、不读取向量、不缓存配置。"""
+        try:
+            if (self._chroma_directory / "chroma.sqlite3").is_file():
+                # 本地 PersistentClient 首次启动时还会延迟导入 Rust 后端。
+                import_module("chromadb.api.rust")
+        except Exception as exc:
+            # 可选预加载失败时，仍由原有的状态查询按需重试。
+            log.warning("Chroma preload failed: %s", type(exc).__name__)
 
     def _load_strict(self) -> dict[str, Any]:
         try:

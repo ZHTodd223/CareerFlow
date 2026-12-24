@@ -14,7 +14,7 @@ from career.db.session import MySQLConfig, MySQLDatabase
 from career.feedback.models import FeedbackSource
 from career.feedback.repository import MySQLFeedbackRepository
 from career.feedback.service import ApplicationFeedbackService
-from career.resume_store import StoredResumeVersion, confirmed_resume_fingerprint
+from career.resume.store import StoredResumeVersion, confirmed_resume_fingerprint
 from career.review.models import (
     ReviewAnalysis,
     ReviewEvidenceRef,

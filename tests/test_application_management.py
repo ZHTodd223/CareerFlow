@@ -14,8 +14,8 @@ from fastapi.testclient import TestClient
 from career.api.app import create_app
 from career.api.trusted_inputs import ToolSessionMaterialContextProvider
 from career.agent_tools.job_tools import SESSION_CONFIG_KEY, make_match_jobs_tool
-from career.application_contracts import ApplicationAssistantHandoffRequest
-from career.application_workspace import ApplicationManagementService
+from career.applications.contracts import ApplicationAssistantHandoffRequest
+from career.applications.workspace import ApplicationManagementService
 from career.business_services import build_business_services
 from career.db.errors import RepositoryUnavailableError
 from career.db.models import ApplicationStatus

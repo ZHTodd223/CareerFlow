@@ -23,7 +23,7 @@ from career.db.models import Application, ApplicationStatus
 from career.db.repositories import ApplicationRepository
 from career.feedback.models import ApplicationFeedback, FeedbackSource
 from career.feedback.service import ApplicationFeedbackService
-from career.resume_store import StoredResumeVersion
+from career.resume.store import StoredResumeVersion
 from career.review.models import (
     JobSearchReview,
     ReviewEvidenceRef,

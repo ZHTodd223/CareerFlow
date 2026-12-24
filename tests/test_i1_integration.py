@@ -19,11 +19,11 @@ from career.agent_tools.session_state import ToolSessionStore
 from career.mail import MailEventService, MailEventType
 from career.mail.events import MailEventDraft, MailEventExtraction
 from career.mail.fake_provider import FakeMailProvider
-from career.mail_page import SCHEDULE_DRAFT_KEY
+from career.pages.mail import SCHEDULE_DRAFT_KEY
 from career.schedule.models import ScheduleKind
 from career.schedule.repository import MemoryScheduleRepository
 from career.schedule.service import ScheduleService
-from career.schedule_page import SCHEDULE_REPO_KEY
+from career.pages.schedule import SCHEDULE_REPO_KEY
 from tests.test_mail_page import (
     FakeMailSettings,
     SequenceFakeModel,
@@ -49,7 +49,7 @@ NAV_SCRIPT = (
 )
 SCHEDULE_SCRIPT = (
     "import streamlit as st\n"
-    "from career.schedule_page import get_schedule_repository, render_schedule_page\n"
+    "from career.pages.schedule import get_schedule_repository, render_schedule_page\n"
     "st.session_state.i1_helper_repo = get_schedule_repository()\n"
     "render_schedule_page()\n"
 )
@@ -161,7 +161,7 @@ class I1IntegrationTests(unittest.TestCase):
         mail_settings = FakeMailSettings(Path(folder.name) / "mail.db", configured=False)
 
         # 从应用入口通过真实导航页哈希打开「邮件」页（只读、未配置模型，不连邮箱）。
-        with patch("career.mail_page.MailSettings", side_effect=lambda: mail_settings):
+        with patch("career.pages.mail.MailSettings", side_effect=lambda: mail_settings):
             mail_at = AppTest.from_file(app_path, default_timeout=30)
             mail_at._page_hash = hashes["邮件"]
             mail_at.run()
@@ -373,17 +373,17 @@ class I1IntegrationTests(unittest.TestCase):
         real_event_service = MailEventService
         script = (
             "import streamlit as st\n"
-            "from career.mail_page import render_mail_page\n"
-            "from career.schedule_page import get_schedule_repository, render_schedule_page\n"
+            "from career.pages.mail import render_mail_page\n"
+            "from career.pages.schedule import get_schedule_repository, render_schedule_page\n"
             "st.session_state.i1_repo = get_schedule_repository()\n"
             "render_mail_page()\n"
             "st.divider()\n"
             "render_schedule_page()\n"
         )
-        with patch("career.mail_page.MailSettings", side_effect=lambda: settings), patch(
-            "career.mail_page.ImapMailProvider", side_effect=lambda *a, **k: provider
+        with patch("career.pages.mail.MailSettings", side_effect=lambda: settings), patch(
+            "career.pages.mail.ImapMailProvider", side_effect=lambda *a, **k: provider
         ), patch(
-            "career.mail_page.MailEventService",
+            "career.pages.mail.MailEventService",
             side_effect=lambda *, event_repository: real_event_service(
                 model=model, event_repository=event_repository
             ),

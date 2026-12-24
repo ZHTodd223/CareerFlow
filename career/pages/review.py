@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from career.business_state import get_business_services, session_confirmed_resume
+from career.pages.state import get_business_services, session_confirmed_resume
 from career.db.errors import RepositoryError
 from career.jobs.models import RecruitType
 from career.review.models import (

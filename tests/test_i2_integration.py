@@ -25,7 +25,7 @@ from career.business_services import (
     BusinessServices,
     build_business_services,
 )
-from career.business_state import BUSINESS_SERVICES_KEY
+from career.pages.state import BUSINESS_SERVICES_KEY
 from career.db.models import ApplicationStatus
 from career.db.session import MySQLConfig, MySQLDatabase
 from career.jobs.exploration_models import job_snapshot_hash
@@ -69,7 +69,7 @@ def _approval_schema_statements() -> list[str]:
 NAV_SCRIPT = (
     "import streamlit as st\n"
     "import app\n"
-    "from career.business_state import BUSINESS_SERVICES_KEY, get_business_services\n"
+    "from career.pages.state import BUSINESS_SERVICES_KEY, get_business_services\n"
     "pages = app.build_app_pages()\n"
     "st.session_state.i2_titles = [page.title for page in pages]\n"
     "st.session_state.i2_hashes = {page.title: page._script_hash for page in pages}\n"
@@ -86,8 +86,8 @@ _MYSQL_SCENE_ATTR = "_careerflow_i2_mysql_scene"
 COMBINED_MYSQL_PAGE = (
     "from tests.test_i2_integration import seed_i2_mysql_scene\n"
     "seed_i2_mysql_scene()\n"
-    "from career.application_page import render_application_page\n"
-    "from career.materials_page import render_materials_page\n"
+    "from career.pages.application import render_application_page\n"
+    "from career.pages.materials import render_materials_page\n"
     "render_application_page()\n"
     "render_materials_page()\n"
 )

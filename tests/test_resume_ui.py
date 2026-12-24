@@ -4,14 +4,14 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
-from career.resume_page import render_resume_page
-from career.resume_service import ResumeService
+from career.pages.resume import render_resume_page
+from career.resume.service import ResumeService
 from career.schemas import EvidenceFact, JobPreferences, Skill
 from tests.test_resume import EXTRACTION_TEXT, FIXTURES, FakeStructuredModel, extraction_with
 
 PAGE_SCRIPT = (
     "import streamlit as st\n"
-    "from career.resume_page import render_resume_page\n"
+    "from career.pages.resume import render_resume_page\n"
     "render_resume_page()\n"
 )
 
@@ -34,7 +34,7 @@ class ResumePageTests(unittest.TestCase):
     def setUp(self):
         self.model = FakeStructuredModel()
         patcher = patch(
-            "career.resume_page.ResumeService",
+            "career.pages.resume.ResumeService",
             side_effect=lambda: ResumeService(model=self.model),
         )
         self.factory = patcher.start()

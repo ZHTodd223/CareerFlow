@@ -17,7 +17,7 @@ from career.db.errors import (
     MaterialNotFoundError,
     RepositoryError,
 )
-from career.db.memory_repository import ALLOWED_TRANSITIONS
+from career.applications.rules import ALLOWED_TRANSITIONS
 from career.db.models import (
     Application,
     ApplicationSource,

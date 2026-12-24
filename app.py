@@ -4,18 +4,18 @@ from uuid import uuid4
 import streamlit as st
 
 from agent.react_agent import ReactAgent
-from career.application_page import render_application_page
-from career.business_state import get_business_services
-from career.business_state import collect_session_jobs
-from career.business_state import get_schedule_repository, get_schedule_service
-from career.job_import_page import render_job_import_page
-from career.job_search_page import render_job_search_page
-from career.mail_page import render_mail_page
-from career.materials_page import render_materials_page
-from career.planning_page import planning_page
-from career.resume_page import render_resume_page
-from career.review_page import render_review_page
-from career.schedule_page import render_schedule_page
+from career.pages.application import render_application_page
+from career.pages.state import get_business_services
+from career.pages.state import collect_session_jobs
+from career.pages.state import get_schedule_repository, get_schedule_service
+from career.pages.job_import import render_job_import_page
+from career.pages.job_search import render_job_search_page
+from career.pages.mail import render_mail_page
+from career.pages.materials import render_materials_page
+from career.pages.planning import planning_page
+from career.pages.resume import render_resume_page
+from career.pages.review import render_review_page
+from career.pages.schedule import render_schedule_page
 from config import settings
 from memory.conversation import Conversation
 

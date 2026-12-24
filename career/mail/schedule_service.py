@@ -15,7 +15,7 @@ from career.mail.events import JobMailEvent
 from career.mail.models import MailFetchStatus, MailboxKey, MailMessage, MailSyncResult
 from career.mail.repository import MailRepository, SqliteMailRepository
 from career.mail.settings import MailSettings, mail_source_version
-from career.mail_recognition_service import MailEventRecognitionService, MailRecognitionConsentRequired
+from career.mail.recognition_service import MailEventRecognitionService, MailRecognitionConsentRequired
 
 
 class MailNotConfiguredError(ValueError):
