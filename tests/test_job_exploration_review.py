@@ -290,6 +290,23 @@ class ReviewApiTests(unittest.TestCase):
         self.assertEqual(response.json()["detail"]["code"], "job_registry_unavailable")
         self.assertEqual(broken_path.read_text(encoding="utf-8"), broken)
 
+    def test_favorite_delete_route_clears_trusted_binding(self):
+        job = make_job(source_job_id="api-delete-favorite")
+        self.registry.record_jobs(
+            [job], origin="search", source_label="Job Radar",
+            snapshot_kind="historical_snapshot",
+        )
+        ref = JobReference(job_identity=job.identity, snapshot_hash=job_snapshot_hash(job))
+        added = self.client.post("/api/jobs/favorites", json={
+            "job_identity": ref.job_identity, "snapshot_hash": ref.snapshot_hash,
+        })
+        self.assertEqual(added.status_code, 200, added.text)
+        self.assertEqual(self.registry.favorite_snapshot_hash(job.identity), ref.snapshot_hash)
+        deleted = self.client.delete(f"/api/favorites/{job.identity}")
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertTrue(deleted.json()["removed"])
+        self.assertIsNone(self.registry.favorite_snapshot_hash(job.identity))
+
 
 class FavoriteSnapshotConsistencyTests(unittest.TestCase):
     """同岗位重复收藏、正文变化、标题变化、旧收藏缺摘要四种情况响应与刷新一致。"""
@@ -399,6 +416,180 @@ class FavoriteSnapshotConsistencyTests(unittest.TestCase):
         rebound = self.service.add_favorite_by_reference(ref)
         self.assertTrue(rebound.trusted)
         self.assertEqual(rebound.snapshot_hash, ref.snapshot_hash)
+
+    def test_concurrent_favorite_add_only_binds_digest_of_actually_inserted_body_version(self):
+        import threading
+        import time
+
+        job_a = make_job(source_job_id="concurrent-body", description="版本 A 正文")
+        ref_a = self.register(job_a)
+        job_b = job_a.model_copy(update={"description": "版本 B 正文"})
+        ref_b = JobReference(job_identity=job_b.identity, snapshot_hash=job_snapshot_hash(job_b))
+        original_add = self.services.favorites.add
+        entered_a = threading.Event()
+        release_a = threading.Event()
+        inserted_versions = []
+        lock = threading.Lock()
+
+        def guarded_add(job):
+            if job.description == job_a.description:
+                entered_a.set()
+                if not release_a.wait(5):
+                    raise RuntimeError("等待并发释放超时")
+            snapshot = self.services.favorites.get(job.identity)
+            was_missing = snapshot is None
+            stored = original_add(job)
+            if was_missing:
+                with lock:
+                    inserted_versions.append(job.description)
+            return stored
+
+        self.services.favorites.add = guarded_add
+        results = {}
+        errors = []
+
+        def call(name, ref):
+            try:
+                results[name] = self.service.add_favorite_by_reference(ref)
+            except Exception as exc:  # pragma: no cover - 失败时供断言输出
+                errors.append((name, exc))
+
+        first = threading.Thread(target=call, args=("a", ref_a))
+        first.start()
+        self.assertTrue(entered_a.wait(5))
+        # 在首个收藏持锁写仓储期间切换岗位版本，并并发发起第二版本收藏。
+        self.register(job_b)
+        second = threading.Thread(target=call, args=("b", ref_b))
+        second.start()
+        time.sleep(0.15)
+        release_a.set()
+        first.join(5)
+        second.join(5)
+        self.assertFalse(first.is_alive() or second.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(len(inserted_versions), 1)
+        inserted = job_a if inserted_versions[0] == job_a.description else job_b
+        binding = self.registry.favorite_snapshot_hash(job_a.identity)
+        self.assertEqual(binding, job_snapshot_hash(inserted))
+        # 当前登记表已是版本 B：收藏若实际保存的也是 B 才可信，否则保持历史收藏。
+        refreshed = self.service.list_favorites()[0]
+        if inserted.description == job_b.description:
+            self.assertTrue(refreshed.trusted)
+        else:
+            self.assertFalse(refreshed.trusted)
+
+    def test_cancel_favorite_clears_binding_pending_and_capacity_protection(self):
+        job = make_job(source_job_id="cancel-favorite")
+        ref = self.register(job)
+        self.assertTrue(self.service.add_favorite_by_reference(ref).trusted)
+        self.assertTrue(self.service.remove_favorite(job.identity))
+        self.assertIsNone(self.registry.favorite_snapshot_hash(job.identity))
+        self.assertNotIn(job.identity, self.service._pending_favorite_bindings)
+        self.assertEqual(self.service.list_favorites(), [])
+        # 取消收藏后不再占用容量保护，老记录可被后续搜索缓存淘汰。
+        with patch("career.jobs.exploration_service.MAX_TRUSTED_RECORDS", 2):
+            self.register(make_job(source_job_id="capacity-1"))
+            self.register(make_job(source_job_id="capacity-2"))
+        self.assertIsNone(self.registry.get(job.identity))
+
+    def test_cancel_favorite_clears_failed_retry_binding_and_forget_can_retry(self):
+        from career.jobs.exploration_errors import JobRegistryPersistenceError
+
+        job = make_job(source_job_id="cancel-pending")
+        ref = self.register(job)
+        with patch("career.jobs.exploration_service.os.replace", side_effect=OSError("disk full")):
+            with self.assertRaises(JobRegistryPersistenceError):
+                self.service.add_favorite_by_reference(ref)
+        self.assertIn(job.identity, self.service._pending_favorite_bindings)
+        self.assertTrue(self.service.remove_favorite(job.identity))
+        self.assertNotIn(job.identity, self.service._pending_favorite_bindings)
+        self.assertIsNone(self.services.favorites.get(job.identity))
+
+        job2 = make_job(source_job_id="cancel-forget-retry")
+        ref2 = self.register(job2)
+        self.assertTrue(self.service.add_favorite_by_reference(ref2).trusted)
+        with patch("career.jobs.exploration_service.os.replace", side_effect=OSError("disk full")):
+            with self.assertRaises(JobRegistryPersistenceError) as caught:
+                self.service.remove_favorite(job2.identity)
+        self.assertIn("重试移除", str(caught.exception))
+        self.assertIsNone(self.services.favorites.get(job2.identity))
+        self.assertEqual(self.registry.favorite_snapshot_hash(job2.identity), ref2.snapshot_hash)
+        self.assertFalse(self.service.remove_favorite(job2.identity))
+        self.assertIsNone(self.registry.favorite_snapshot_hash(job2.identity))
+
+
+class ConfirmImportRetryTests(unittest.TestCase):
+    def setUp(self):
+        from career.jobs.exploration_models import ManualImportDraftRequest
+        from career.jobs.exploration_models import ManualImportLocalDraftRequest
+        from career.jobs.manual_job_models import JobDraft
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.registry = TrustedJobRegistry(Path(self.tmp.name) / "trusted.json")
+        services = build_business_services(storage_backend="memory")
+        self.service = JobExplorationService(
+            job_service=JobService({"job_radar": FakeProvider("job_radar", JobSearchResult(
+                source="job_radar", status=JobSearchStatus.EMPTY,
+            ))}),
+            favorite_service=services.favorites,
+            matching_service=MatchingService(),
+            confirmed_resume_provider=lambda: make_resume(),
+            registry=self.registry,
+        )
+        prepared = self.service.prepare_import(ManualImportDraftRequest(
+            raw_text="岗位：Java 实习生\n公司：合成科技\n要求 Java、MySQL",
+            title="Java 实习生", company="合成科技",
+        ))
+        self.record_id = prepared.record_id
+        draft = self.service.local_draft_import(ManualImportLocalDraftRequest(
+            record_id=prepared.record_id,
+            draft=JobDraft(
+                title="Java 实习生", company="合成科技", cities=["杭州"],
+                recruit_types=[RecruitType.INTERN], description="岗位：Java 实习生",
+                requirements="要求 Java、MySQL",
+            ),
+        ))
+        self.draft = draft.draft
+
+    def confirm_payload(self, **draft_overrides):
+        from career.jobs.exploration_models import ManualImportConfirmRequest
+
+        draft = self.draft.model_copy(update=draft_overrides) if draft_overrides else self.draft
+        return ManualImportConfirmRequest(
+            record_id=self.record_id, draft=draft, acknowledged=True,
+        )
+
+    def test_failed_confirm_original_request_retry_succeeds(self):
+        from career.jobs.exploration_errors import JobRegistryPersistenceError
+
+        payload = self.confirm_payload()
+        with patch("career.jobs.exploration_service.os.replace", side_effect=OSError("disk full")):
+            with self.assertRaises(JobRegistryPersistenceError):
+                self.service.confirm_import(payload)
+        self.assertIn(self.record_id, self.service._pending_import_confirmations)
+        retried = self.service.confirm_import(self.confirm_payload())
+        self.assertIsNotNone(retried.confirmed_item)
+        self.assertEqual(retried.confirmed_item.job.title, "Java 实习生")
+        self.assertIsNotNone(self.registry.get(retried.confirmed_item.job.identity))
+        self.assertNotIn(self.record_id, self.service._pending_import_confirmations)
+
+    def test_failed_confirm_modified_request_is_processed_not_ignored(self):
+        from career.jobs.exploration_errors import JobRegistryPersistenceError
+
+        with patch("career.jobs.exploration_service.os.replace", side_effect=OSError("disk full")):
+            with self.assertRaises(JobRegistryPersistenceError):
+                self.service.confirm_import(self.confirm_payload())
+        modified = self.confirm_payload(title="Java 后端实习生（已修改）")
+        response = self.service.confirm_import(modified)
+        self.assertIsNotNone(response.confirmed_item)
+        self.assertEqual(response.confirmed_item.job.title, "Java 后端实习生（已修改）")
+        recorded = self.registry.get(response.confirmed_item.job.identity)
+        self.assertIsNotNone(recorded)
+        self.assertEqual(recorded.job.title, "Java 后端实习生（已修改）")
+        self.assertNotIn(self.record_id, self.service._pending_import_confirmations)
+        refreshed = self.service._get_import_record(self.record_id)
+        self.assertEqual(refreshed.draft.title, "Java 后端实习生（已修改）")
 
 
 class TrustedJobRegistryReliabilityTests(unittest.TestCase):

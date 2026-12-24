@@ -393,6 +393,17 @@ class TrustedJobRegistry:
             self._persist(self._records, refs)
             self._favorite_refs = refs
 
+    def forget_favorite_reference(self, identity: str) -> None:
+        """取消收藏后清理绑定摘要，避免残留摘要继续占用容量保护或影响重新收藏。"""
+        with self._lock:
+            self._ensure_usable()
+            if identity not in self._favorite_refs:
+                return
+            refs = dict(self._favorite_refs)
+            refs.pop(identity, None)
+            self._persist(self._records, refs)
+            self._favorite_refs = refs
+
     def favorite_snapshot_hash(self, identity: str) -> str | None:
         """该岗位的收藏在保存时绑定的快照摘要；没有可信引用收藏时返回 None。"""
         with self._lock:
@@ -457,7 +468,10 @@ class JobExplorationService:
         self._match_batches: OrderedDict[str, tuple[MatchBatchResponse, dict[str, str]]] = OrderedDict()
         # 收藏仓储已写入、但可信引用摘要保存失败时的待重试绑定；不落盘，重启后需重新收藏。
         self._pending_favorite_bindings: dict[str, str] = {}
-        self._pending_import_registrations: set[str] = set()
+        # 手动确认已保存、但可信登记失败时的原始确认请求；用于区分原请求重试与新输入。
+        self._pending_import_confirmations: dict[str, ManualImportConfirmRequest] = {}
+        # 收藏完整业务操作（检查旧收藏/写入仓储/记录绑定/取消）采用单进程单实例锁。
+        self._favorite_lock = RLock()
 
     def _active_resume(self) -> ConfirmedResume:
         if self.confirmed_resume_provider is None:
@@ -631,43 +645,60 @@ class JobExplorationService:
         """新页面收藏只接受可信岗位引用；重复收藏保留旧快照，不静默升级旧引用。"""
         if self.favorite_service is None:
             raise JobExplorationInvalidRequestError("收藏服务未装配。")
-        record = self.registry.require(ref.job_identity, ref.snapshot_hash)
-        existing = self.favorite_service.get(record.identity)
-        if existing is not None:
-            if self._favorite_is_trusted(existing, record):
-                self._pending_favorite_bindings.pop(record.identity, None)
-                return self.registry.to_item(record, source_status="saved")
-            pending_hash = self._pending_favorite_bindings.get(record.identity)
-            if pending_hash == record.snapshot_hash and existing.job == JobSnapshot.from_job(record.job):
-                try:
-                    self.registry.remember_favorite_reference(record.identity, record.snapshot_hash)
-                except JobRegistryPersistenceError as exc:
-                    raise JobRegistryPersistenceError(
-                        "收藏已保存，但可信岗位引用未能保存；请重试收藏操作以补全可信绑定。"
-                    ) from exc
-                self._pending_favorite_bindings.pop(record.identity, None)
-                return self.registry.to_item(record, source_status="saved")
-            # 已有收藏（含缺少摘要或岗位已变化）保留原快照，与刷新后收藏列表保持同一结果。
-            return self._favorite_item(existing, record)
-        stored = self.favorite_service.add(record.job)
-        if stored.job != JobSnapshot.from_job(record.job):
-            return self._favorite_item(stored, record)
-        try:
-            self.registry.remember_favorite_reference(record.identity, record.snapshot_hash)
-        except JobRegistryPersistenceError as exc:
-            self._pending_favorite_bindings[record.identity] = record.snapshot_hash
-            raise JobRegistryPersistenceError(
-                "收藏已保存，但可信岗位引用未能保存；请重试收藏操作以补全可信绑定。"
-            ) from exc
-        self._pending_favorite_bindings.pop(record.identity, None)
-        return self.registry.to_item(record, source_status="saved")
+        with self._favorite_lock:
+            record = self.registry.require(ref.job_identity, ref.snapshot_hash)
+            existing = self.favorite_service.get(record.identity)
+            if existing is not None:
+                if self._favorite_is_trusted(existing, record):
+                    self._pending_favorite_bindings.pop(record.identity, None)
+                    return self.registry.to_item(record, source_status="saved")
+                pending_hash = self._pending_favorite_bindings.get(record.identity)
+                if pending_hash == record.snapshot_hash and existing.job == JobSnapshot.from_job(record.job):
+                    try:
+                        self.registry.remember_favorite_reference(record.identity, record.snapshot_hash)
+                    except JobRegistryPersistenceError as exc:
+                        raise JobRegistryPersistenceError(
+                            "收藏已保存，但可信岗位引用未能保存；请重试收藏操作以补全可信绑定。"
+                        ) from exc
+                    self._pending_favorite_bindings.pop(record.identity, None)
+                    return self.registry.to_item(record, source_status="saved")
+                # 已有收藏（含缺少摘要或岗位已变化）保留原快照，与刷新后收藏列表保持同一结果。
+                return self._favorite_item(existing, record)
+            stored = self.favorite_service.add(record.job)
+            if stored.job != JobSnapshot.from_job(record.job):
+                return self._favorite_item(stored, record)
+            try:
+                self.registry.remember_favorite_reference(record.identity, record.snapshot_hash)
+            except JobRegistryPersistenceError as exc:
+                self._pending_favorite_bindings[record.identity] = record.snapshot_hash
+                raise JobRegistryPersistenceError(
+                    "收藏已保存，但可信岗位引用未能保存；请重试收藏操作以补全可信绑定。"
+                ) from exc
+            self._pending_favorite_bindings.pop(record.identity, None)
+            return self.registry.to_item(record, source_status="saved")
+
+    def remove_favorite(self, job_identity: str) -> bool:
+        """取消收藏并同步清理待重试绑定与可信引用；失败可幂等重试清理。"""
+        if self.favorite_service is None:
+            raise JobExplorationInvalidRequestError("收藏服务未装配。")
+        with self._favorite_lock:
+            removed = self.favorite_service.remove(job_identity)
+            self._pending_favorite_bindings.pop(job_identity, None)
+            try:
+                self.registry.forget_favorite_reference(job_identity)
+            except JobRegistryPersistenceError as exc:
+                raise JobRegistryPersistenceError(
+                    "收藏已移除，但可信岗位引用状态未能清理；请重试移除操作。"
+                ) from exc
+            return removed
 
     def list_favorites(self, limit: int = 100) -> list[JobExplorationItem]:
         """历史收藏仍可查看；缺少可信来源记录时绝不自动升级为可信岗位。"""
         if self.favorite_service is None:
             raise JobExplorationInvalidRequestError("收藏服务未装配。")
-        favorites = self.favorite_service.list_by_user(limit=limit)
-        return [self._favorite_item(favorite) for favorite in favorites]
+        with self._favorite_lock:
+            favorites = self.favorite_service.list_by_user(limit=limit)
+            return [self._favorite_item(favorite) for favorite in favorites]
 
     def list_trusted(self, limit: int = 100) -> list[JobExplorationItem]:
         """只读列出服务端已登记的可信岗位记录。"""
@@ -874,13 +905,14 @@ class JobExplorationService:
         record = self._get_import_record(payload.record_id)
         if payload.acknowledged is not True:
             raise JobImportError("请勾选人工核验确认后再导入。")
-        if (
-            record.record_id in self._pending_import_registrations
-            and record.confirmed is not None
-        ):
-            self._register_confirmed_import(record)
-            self._pending_import_registrations.discard(record.record_id)
-            return self._import_response(record)
+        pending_payload = self._pending_import_confirmations.get(record.record_id)
+        if pending_payload is not None and record.confirmed is not None:
+            if payload.model_dump() == pending_payload.model_dump():
+                # 原请求重试：不重复确认，只补写可信岗位登记。
+                self._register_confirmed_import(record)
+                self._pending_import_confirmations.pop(record.record_id, None)
+                return self._import_response(record)
+            # 用户已修改输入：按新确认请求继续处理，绝不返回旧待重试结果。
         try:
             updated = self.manual_import_service.confirm(
                 record,
@@ -898,11 +930,12 @@ class JobExplorationService:
             try:
                 self._register_confirmed_import(updated)
             except JobRegistryPersistenceError as exc:
-                self._pending_import_registrations.add(updated.record_id)
+                self._pending_import_confirmations[updated.record_id] = payload.model_copy(deep=True)
                 raise JobRegistryPersistenceError(
-                    "手动岗位已确认并保存在会话中，但可信岗位登记未能保存；请重试确认操作。"
+                    "手动岗位已确认并保存在会话中，但可信岗位登记未能保存；"
+                    "请重试原确认请求，或修改草稿后提交新的确认请求。"
                 ) from exc
-            self._pending_import_registrations.discard(updated.record_id)
+            self._pending_import_confirmations.pop(updated.record_id, None)
         return self._import_response(updated)
 
     def _register_confirmed_import(self, record: ImportRecord) -> None:
