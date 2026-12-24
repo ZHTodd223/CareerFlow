@@ -2,11 +2,15 @@
 import type {
   ApplicationDetail,
   ApplicationHandoffResult,
+  ApplicationMaterial,
   ApplicationRecord,
   ApplicationStatus,
   ApplicationWorkspace,
   ApplicationWorkspaceQuery,
   CreateApplicationPayload,
+  MaterialConfirmPayload,
+  MaterialDraftUpdatePayload,
+  MaterialType,
 } from "@/types/applications";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
@@ -118,6 +122,38 @@ export const applicationsApi = {
     return requestJson<ApplicationHandoffResult>(
       `/api/applications/${encodeURIComponent(applicationId)}/assistant-handoff`,
       { method: "POST", body: JSON.stringify({ session_id: sessionId }) },
+    );
+  },
+
+  async generateMaterial(payload: {
+    session_id: string;
+    application_id: string;
+    material_type: MaterialType;
+    consented: boolean;
+  }): Promise<ApplicationMaterial> {
+    return requestJson<ApplicationMaterial>("/api/materials/generate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateMaterialDraft(
+    materialId: string,
+    payload: MaterialDraftUpdatePayload,
+  ): Promise<ApplicationMaterial> {
+    return requestJson<ApplicationMaterial>(
+      `/api/materials/${encodeURIComponent(materialId)}/draft`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+    );
+  },
+
+  async confirmMaterial(
+    materialId: string,
+    payload: MaterialConfirmPayload,
+  ): Promise<ApplicationMaterial> {
+    return requestJson<ApplicationMaterial>(
+      `/api/materials/${encodeURIComponent(materialId)}/confirm`,
+      { method: "POST", body: JSON.stringify(payload) },
     );
   },
 }

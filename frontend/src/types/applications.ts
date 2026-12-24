@@ -232,6 +232,19 @@ export interface CreateApplicationPayload {
   note: string;
 }
 
+export interface MaterialDraftUpdatePayload {
+  session_id: string;
+  expected_confirmed_at: string | null;
+  expected_revision: number;
+  content: string;
+}
+
+export interface MaterialConfirmPayload {
+  expected_revision: number;
+  expected_confirmed_at: string | null;
+  acknowledged: boolean;
+}
+
 export interface ApplicationHandoffResult {
   session_id: string;
   application_id: string;
@@ -247,6 +260,8 @@ export interface ApplicationsController {
   loading: boolean;
   detailLoading: boolean;
   mutating: boolean;
+  materialBusy: boolean;
+  materialConflict: boolean;
   error: string;
   notice: string;
   workspace: ApplicationWorkspace | null;
@@ -259,6 +274,23 @@ export interface ApplicationsController {
   clearDetail: () => void;
   createApplication: (payload: CreateApplicationPayload) => Promise<ApplicationRecord | null>;
   transitionStatus: (applicationId: string, status: ApplicationStatus, reason: string) => Promise<boolean>;
+  generateMaterial: (
+    applicationId: string,
+    materialType: MaterialType,
+    consented: boolean,
+  ) => Promise<boolean>;
+  updateMaterialDraft: (
+    materialId: string,
+    content: string,
+    expectedRevision: number,
+    expectedConfirmedAt: string | null,
+  ) => Promise<boolean>;
+  confirmMaterial: (
+    materialId: string,
+    expectedRevision: number,
+    expectedConfirmedAt: string | null,
+    acknowledged: boolean,
+  ) => Promise<boolean>;
   createApproval: (applicationId: string, materialId: string) => Promise<boolean>;
   decideApproval: (taskId: string, decision: "approved" | "rejected") => Promise<boolean>;
   resumeApproval: (taskId: string) => Promise<boolean>;

@@ -11,6 +11,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from career.api.app import create_app
+from career.api.trusted_inputs import ToolSessionMaterialContextProvider
 from career.agent_tools.job_tools import SESSION_CONFIG_KEY, make_match_jobs_tool
 from career.application_workspace import ApplicationManagementService
 from career.business_services import build_business_services
@@ -541,6 +542,144 @@ class ApplicationManagementApiTests(unittest.TestCase):
         self.assertEqual(
             final_workspace["items"][0]["application"]["status"], "offered"
         )
+
+    def test_web_material_workflow_from_handoff_to_single_simulated_submission(self):
+        """A2 Web 主线：可信岗位交接→授权生成→编辑核验→人工确认→选材审批→一次模拟提交。"""
+        job = make_job("c5-web-loop-1", title="Web 材料闭环实习生", company="闭环合成科技")
+        application = self.create_application(job)
+        application_id = application["application_id"]
+        # Web 端可信材料 provider 与本测试的已确认简历和共享会话存储一致。
+        self.app.state.trusted_material_provider = ToolSessionMaterialContextProvider(
+            self.app.state.assistant_service.session_store,
+            confirmed_resume_provider=lambda: self.current_resume,
+        )
+        session_id = self.new_session("投递材料工作区")
+
+        # 未交接受信岗位时，生成材料被拒且不落任何记录（无同步、无伪造）。
+        denied_context = self.client.post(
+            "/api/materials/generate",
+            json={
+                "session_id": session_id,
+                "application_id": application_id,
+                "material_type": "cover_letter",
+                "consented": True,
+            },
+        )
+        self.assertEqual(denied_context.status_code, 409, denied_context.text)
+        self.assertEqual(denied_context.json()["detail"]["code"], "trusted_material_context_missing")
+        handoff = self.client.post(
+            f"/api/applications/{application_id}/assistant-handoff",
+            json={"session_id": session_id},
+        )
+        self.assertEqual(handoff.status_code, 200, handoff.text)
+
+        # 显式授权缺失时拒绝生成，模型不被调用。
+        no_consent = self.client.post(
+            "/api/materials/generate",
+            json={
+                "session_id": session_id,
+                "application_id": application_id,
+                "material_type": "cover_letter",
+                "consented": False,
+            },
+        )
+        self.assertEqual(no_consent.status_code, 403, no_consent.text)
+        self.assertEqual(self.client.get(f"/api/applications/{application_id}/detail").json()["materials"], [])
+
+        generated = self.client.post(
+            "/api/materials/generate",
+            json={
+                "session_id": session_id,
+                "application_id": application_id,
+                "material_type": "cover_letter",
+                "consented": True,
+            },
+        )
+        self.assertEqual(generated.status_code, 201, generated.text)
+        generated_body = generated.json()
+        material_id = generated_body["material_id"]
+        self.assertEqual(generated_body["revision"], 0)
+        self.assertIsNone(generated_body["confirmed"])
+        self.assertEqual(
+            generated_body["draft"]["resume_confirmed_at"],
+            iso_z(self.current_resume.confirmed_at),
+        )
+
+        edited = self.client.patch(
+            f"/api/materials/{material_id}/draft",
+            json={
+                "session_id": session_id,
+                "expected_revision": 0,
+                "expected_confirmed_at": None,
+                "content": "您好！\n\n这是经我修改并重新核验的合成求职信。",
+            },
+        )
+        self.assertEqual(edited.status_code, 200, edited.text)
+        self.assertEqual(edited.json()["revision"], 1)
+        self.assertIn("经我修改", edited.json()["draft"]["content"])
+        stale_edit = self.client.patch(
+            f"/api/materials/{material_id}/draft",
+            json={
+                "session_id": session_id,
+                "expected_revision": 0,
+                "expected_confirmed_at": None,
+                "content": "旧窗口覆盖正文",
+            },
+        )
+        self.assertEqual(stale_edit.status_code, 409, stale_edit.text)
+        self.assertEqual(stale_edit.json()["detail"]["code"], "material_conflict")
+        self.assertIn("经我修改", self.client.get(f"/api/materials/{material_id}").json()["draft"]["content"])
+
+        confirmed = self.client.post(
+            f"/api/materials/{material_id}/confirm",
+            json={
+                "acknowledged": True,
+                "expected_revision": 1,
+                "expected_confirmed_at": None,
+            },
+        )
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        confirmed_at = confirmed.json()["confirmed"]["confirmed_at"]
+        repeated_confirm = self.client.post(
+            f"/api/materials/{material_id}/confirm",
+            json={
+                "acknowledged": True,
+                "expected_revision": 1,
+                "expected_confirmed_at": None,
+            },
+        )
+        self.assertEqual(repeated_confirm.status_code, 200, repeated_confirm.text)
+        self.assertEqual(repeated_confirm.json()["confirmed"]["confirmed_at"], confirmed_at)
+
+        approval = self.client.post(
+            f"/api/assistant/sessions/{session_id}/approvals",
+            json={"application_id": application_id, "material_id": material_id},
+        )
+        self.assertEqual(approval.status_code, 200, approval.text)
+        task_id = approval.json()["approval"]["taskId"]
+        waiting = self.client.get(f"/api/applications/{application_id}/detail").json()
+        self.assertEqual(waiting["application"]["status"], "draft")
+        self.assertEqual(waiting["status_events"], [])
+        self.assertEqual(len(waiting["approvals"]), 1)
+        self.assertEqual(waiting["approvals"][0]["executionStatus"], "awaiting_decision")
+        self.assertIsNone(waiting["approvals"][0].get("receipt"))
+
+        approved = self.client.post(f"/api/approvals/{task_id}/decision", json={"decision": "approved"})
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.assertEqual(approved.json()["executionStatus"], "executed")
+        self.assertEqual(approved.json()["receipt"]["channel"], "simulated")
+        submitted_at = approved.json()["receipt"]["submitted_at"]
+        repeated_decision = self.client.post(
+            f"/api/approvals/{task_id}/decision", json={"decision": "approved"}
+        )
+        self.assertEqual(repeated_decision.status_code, 200, repeated_decision.text)
+        self.assertEqual(repeated_decision.json()["receipt"]["submitted_at"], submitted_at)
+        reloaded = self.client.get(f"/api/applications/{application_id}/detail").json()
+        self.assertEqual(reloaded["application"]["status"], "submitted")
+        self.assertEqual(len(reloaded["status_events"]), 1)
+        self.assertEqual(reloaded["status_events"][0]["to_status"], "submitted")
+        self.assertEqual(len(reloaded["approvals"]), 1)
+        self.assertEqual(reloaded["approvals"][0]["receipt"]["channel"], "simulated")
 
     def test_rejected_approval_does_not_change_application_or_fake_a_receipt(self):
         job = make_job("c5-reject-1", title="测试开发实习生", company="拒绝合成公司")

@@ -7,18 +7,20 @@ import {
   MOCK_APPLICATION_JOB_CATALOG,
   MOCK_APPLICATIONS_WARNING,
 } from "@/mocks/applications";
-import { APPLICATION_STATUS_META } from "@/lib/applications";
+import { APPLICATION_STATUS_META, MATERIAL_TYPE_LABELS } from "@/lib/applications";
 import type { JobItem, JobSnapshot } from "@/types/jobs";
 import type {
   ApplicationAction,
   ApplicationApprovalView,
   ApplicationDetail,
+  ApplicationMaterial,
   ApplicationRecord,
   ApplicationStatus,
   ApplicationsController,
   ApplicationWorkspace,
   ApplicationWorkspaceQuery,
   CreateApplicationPayload,
+  MaterialType,
 } from "@/types/applications";
 
 const DIRECT_TRANSITIONS: Record<ApplicationStatus, ApplicationStatus[]> = {
@@ -93,6 +95,8 @@ export function useMockApplications(): ApplicationsController {
   const loading = ref(false);
   const detailLoading = ref(false);
   const mutating = ref(false);
+  const materialBusy = ref(false);
+  const materialConflict = ref(false);
   const error = ref("");
   const notice = ref("");
   const workspace = ref<ApplicationWorkspace | null>(null);
@@ -175,7 +179,194 @@ export function useMockApplications(): ApplicationsController {
     detailRequestSeq += 1;
     detailLoading.value = false;
     detailError.value = "";
+    materialConflict.value = false;
     detail.value = null;
+  }
+
+  function syncOpenDetail(target: ApplicationDetail): void {
+    target.generated_at = new Date().toISOString();
+    if (detail.value?.application.application_id === target.application.application_id) {
+      detail.value = cloneMock(target);
+    }
+  }
+
+  async function generateMaterial(
+    applicationId: string,
+    materialType: MaterialType,
+    consented: boolean,
+  ): Promise<boolean> {
+    if (mutating.value) return false;
+    error.value = "";
+    notice.value = "";
+    materialConflict.value = false;
+    if (consented !== true) {
+      error.value = "Mock 合成演示：请先勾选明确授权，再生成材料草稿。";
+      return false;
+    }
+    mutating.value = true;
+    materialBusy.value = true;
+    await Promise.resolve();
+    const target = details[applicationId];
+    if (!target) {
+      mutating.value = false;
+      materialBusy.value = false;
+      error.value = "Mock 演示中不存在该投递记录。";
+      return false;
+    }
+    const now = new Date().toISOString();
+    const typeLabel = MATERIAL_TYPE_LABELS[materialType] ?? materialType;
+    const content = `合成演示${typeLabel}草稿\n\n您好，我是林知夏，目标岗位为 ${target.application.job.title} · ${target.application.job.company}。\n\n本内容为 Mock 合成演示，仅保存在当前页面内存，不调用外部模型，也不会投递或发信。`;
+    const material: ApplicationMaterial = {
+      material_id: `mock-material-${applicationId}-${++sequence}`,
+      application_id: applicationId,
+      material_type: materialType,
+      job_identity: identityOf(target.application.job),
+      draft: {
+        material_type: materialType,
+        content,
+        facts: [{
+          statement: "林知夏",
+          resume_field: "profile.name",
+          evidence: "姓名：林知夏",
+          user_supplied: false,
+          is_placeholder: false,
+        }],
+        unsupported_claims: [],
+        resume_confirmed_at: MOCK_RESUME.confirmed_at,
+        revision: 0,
+      },
+      confirmed: null,
+      revision: 0,
+      created_at: now,
+      updated_at: now,
+    };
+    target.materials.unshift(material);
+    syncOpenDetail(target);
+    notice.value = "Mock 合成演示：已生成材料草稿（虚构）；请修改、核验并由你人工确认。";
+    mutating.value = false;
+    materialBusy.value = false;
+    return true;
+  }
+
+  async function updateMaterialDraft(
+    materialId: string,
+    content: string,
+    expectedRevision: number,
+    expectedConfirmedAt: string | null,
+  ): Promise<boolean> {
+    if (mutating.value) return false;
+    error.value = "";
+    notice.value = "";
+    materialConflict.value = false;
+    mutating.value = true;
+    materialBusy.value = true;
+    await Promise.resolve();
+    const currentId = detail.value?.application.application_id;
+    const target = currentId ? details[currentId] : undefined;
+    const material = target?.materials.find((item) => item.material_id === materialId);
+    if (!target || !material || !material.draft) {
+      mutating.value = false;
+      materialBusy.value = false;
+      error.value = "Mock 演示中不存在可编辑的材料草稿。";
+      return false;
+    }
+    const actualConfirmedAt = material.confirmed?.confirmed_at ?? null;
+    if (material.revision !== expectedRevision || actualConfirmedAt !== expectedConfirmedAt) {
+      materialConflict.value = true;
+      error.value = "材料版本或确认状态已变化（Mock 合成演示：版本不一致）你的未保存文本仍保留在输入框中；请先点击“重新加载投递详情”核对最新版本后再保存。";
+      mutating.value = false;
+      materialBusy.value = false;
+      return false;
+    }
+    if (!content.trim()) {
+      mutating.value = false;
+      materialBusy.value = false;
+      error.value = "Mock 合成演示：材料正文不能为空，未保存修改。";
+      return false;
+    }
+    const normalized = content.trim();
+    if (normalized !== material.draft.content) {
+      const now = new Date().toISOString();
+      material.draft = {
+        ...material.draft,
+        content: normalized,
+        unsupported_claims: [],
+        revision: material.draft.revision + 1,
+      };
+      material.confirmed = null;
+      material.revision += 1;
+      material.updated_at = now;
+      syncOpenDetail(target);
+      notice.value = "Mock 合成演示：已保存修改并重新核验（虚构）；旧确认快照已失效，请重新人工确认。";
+    } else {
+      notice.value = "Mock 合成演示：正文未变化，无需重新保存。";
+    }
+    mutating.value = false;
+    materialBusy.value = false;
+    return true;
+  }
+
+  async function confirmMaterial(
+    materialId: string,
+    expectedRevision: number,
+    expectedConfirmedAt: string | null,
+    acknowledged: boolean,
+  ): Promise<boolean> {
+    if (mutating.value) return false;
+    error.value = "";
+    notice.value = "";
+    materialConflict.value = false;
+    if (acknowledged !== true) {
+      error.value = "Mock 合成演示：请先勾选人工确认，再生成材料快照。";
+      return false;
+    }
+    mutating.value = true;
+    materialBusy.value = true;
+    await Promise.resolve();
+    const currentId = detail.value?.application.application_id;
+    const target = currentId ? details[currentId] : undefined;
+    const material = target?.materials.find((item) => item.material_id === materialId);
+    if (!target || !material || !material.draft) {
+      mutating.value = false;
+      materialBusy.value = false;
+      error.value = "Mock 演示中不存在可确认的材料草稿。";
+      return false;
+    }
+    const actualConfirmedAt = material.confirmed?.confirmed_at ?? null;
+    if (material.revision !== expectedRevision || actualConfirmedAt !== expectedConfirmedAt) {
+      materialConflict.value = true;
+      error.value = "材料版本或确认状态已变化（Mock 合成演示：版本不一致）你的未保存文本仍保留在输入框中；请先点击“重新加载投递详情”核对最新版本后再保存。";
+      mutating.value = false;
+      materialBusy.value = false;
+      return false;
+    }
+    if (material.draft.unsupported_claims.length) {
+      mutating.value = false;
+      materialBusy.value = false;
+      error.value = `Mock 合成演示：草稿仍有 ${material.draft.unsupported_claims.length} 条未解决断言，不能确认。`;
+      return false;
+    }
+    if (material.confirmed && material.confirmed.content === material.draft.content) {
+      notice.value = "Mock 合成演示：同一草稿重复确认保持幂等，返回同一快照。";
+      mutating.value = false;
+      materialBusy.value = false;
+      return true;
+    }
+    const now = new Date().toISOString();
+    material.confirmed = {
+      material_type: material.draft.material_type,
+      content: material.draft.content,
+      facts: cloneMock(material.draft.facts),
+      confirmed_at: now,
+      resume_confirmed_at: material.draft.resume_confirmed_at,
+      job_identity: material.job_identity,
+    };
+    material.updated_at = now;
+    syncOpenDetail(target);
+    notice.value = "Mock 合成演示：已由你人工确认并生成材料快照（虚构）。";
+    mutating.value = false;
+    materialBusy.value = false;
+    return true;
   }
 
   async function createApplication(payload: CreateApplicationPayload): Promise<ApplicationRecord | null> {
@@ -505,6 +696,8 @@ export function useMockApplications(): ApplicationsController {
     loading,
     detailLoading,
     mutating,
+    materialBusy,
+    materialConflict,
     error,
     notice,
     workspace,
@@ -517,6 +710,9 @@ export function useMockApplications(): ApplicationsController {
     clearDetail,
     createApplication,
     transitionStatus,
+    generateMaterial,
+    updateMaterialDraft,
+    confirmMaterial,
     createApproval,
     decideApproval,
     resumeApproval,
@@ -527,6 +723,7 @@ export function useMockApplications(): ApplicationsController {
       error.value = "";
       notice.value = "";
       detailError.value = "";
+      materialConflict.value = false;
     },
   }) as ApplicationsController;
 }
