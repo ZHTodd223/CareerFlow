@@ -88,7 +88,7 @@ function clearSelection(): void {
     <div class="selection-head">
       <div>
         <h3 class="selection-title">选择本次复盘涉及的投递记录</h3>
-        <p class="selection-sub" data-testid="review-selection-scope">可选复盘记录来自全部投递，不随上方统计时间范围筛选；可搜索、按状态筛选，未选中的投递不会发送给模型。</p>
+        <p class="selection-sub" data-testid="review-selection-scope">可选复盘记录来自服务端已读取的全部投递（达到读取上限时会明确提示），不随上方统计时间范围筛选；可搜索、按状态筛选，未选中的投递不会发送给模型。</p>
       </div>
       <span class="selected-count" data-testid="review-selection-count">已选择 {{ modelValue.length }} 条</span>
     </div>

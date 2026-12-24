@@ -36,7 +36,6 @@ export interface DashboardPendingItem {
   due_at: string | null
   reference_id: string
   source: string
-  audit_detail?: string
 }
 
 export interface DashboardPendingSource {

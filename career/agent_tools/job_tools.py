@@ -1,6 +1,6 @@
 """求职业务的三个 Agent 工具：搜索、匹配、单岗位解释。
 
-纪律（对应 ``docs/team/MODULE_CONTRACTS.md`` 契约六）：
+纪律（对应 ``docs/ARCHITECTURE.md`` 契约六）：
 
 1. 工具只做参数校验、可信对象读取、Service 调用、结果摘要与异常映射，
    **不重复实现业务逻辑**：搜索走 ``JobService``，硬条件判定走 ``MatchingService``，

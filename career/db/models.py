@@ -1,4 +1,4 @@
-"""A2 领域模型：按 MODULE_CONTRACTS 契约三实现，不修改 A1 的材料模型。"""
+"""A2 领域模型：按 docs/ARCHITECTURE.md 契约三实现，不修改 A1 的材料模型。"""
 from __future__ import annotations
 
 from datetime import datetime, timezone

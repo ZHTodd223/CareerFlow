@@ -511,21 +511,24 @@ class DashboardWorkspaceService:
         unavailable = [source for source in sources if not source.available]
         available = not unavailable
         incomplete = any(source.incomplete for source in sources)
+        message_parts: list[str] = []
         if unavailable:
-            message = _safe_message(
+            message_parts.append(
                 "部分待办数据源暂不可用：" + "；".join(
                     f"{source.label}：{source.message or '读取失败'}" for source in unavailable
                 )
             )
-        elif incomplete:
+        if incomplete:
             details = "；".join(
                 f"{source.label}：{source.message}"
                 for source in sources
                 if source.incomplete and source.message
             )
-            message = _safe_message(
-                "待办数量可能不完整：" + (details or "部分来源达到读取上限。"), 800
+            message_parts.append(
+                "待办数量可能不完整：" + (details or "部分来源达到读取上限。")
             )
+        if message_parts:
+            message = _safe_message("；".join(message_parts), 800)
         elif items:
             message = "汇总当前业务状态中的只读待办，不执行审批、登记或回复。"
         else:
@@ -653,8 +656,11 @@ class DashboardWorkspaceService:
             target=target,
             due_at=reminder.due_at,
             reference_id=reference,
-            source=_safe_message(reminder.source or "", 200),
-            audit_detail=_safe_message(reminder.detail or "", 800),
+            source=(
+                "投递管理"
+                if reminder.kind is ReminderKind.PENDING_APPROVAL
+                else "智能日程"
+            ),
         )
 
     @staticmethod
@@ -755,11 +761,7 @@ class DashboardWorkspaceService:
             target=_target("/schedule", mail_event_id=event.event_id),
             due_at=moment,
             reference_id=event.event_id,
-            source="招聘事件 / ScheduleWorkspaceService",
-            audit_detail=_safe_message(
-                "；".join(part for part in [state.category.value, state.reason, *event.warnings] if part),
-                800,
-            ),
+            source="智能日程 · 招聘事件",
         )
 
     @staticmethod

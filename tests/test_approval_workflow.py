@@ -7,7 +7,7 @@
 3. 拒绝与材料版本过期都不执行投递；
 4. 两个不同 thread_id 互不影响。
 
-合成数据命名遵循 ``DEVELOPMENT_GUIDE.md`` §7.5：任务/记录 ID 带 ``synthetic-`` 前缀。
+合成数据命名遵循 ``docs/DEVELOPMENT.md`` §7.5：任务/记录 ID 带 ``synthetic-`` 前缀。
 """
 import unittest
 

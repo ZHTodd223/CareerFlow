@@ -1,7 +1,7 @@
 """审批工作流的内存协作对象。
 
 本阶段 A2 的 ``ApplicationRepository``（MySQL）尚未实现，因此这里提供**显式标注的
-内存实现**，用于单测与最小演示。它们遵守 ``MODULE_CONTRACTS.md`` §5.5 的只读语义：
+内存实现**，用于单测与最小演示。它们遵守 ``docs/ARCHITECTURE.md`` §5.5 的只读语义：
 
 - ``MemoryApplicationStore.get`` 与契约里 ``ApplicationRepository.get`` 行为一致：
   找不到返回 ``None``，不抛异常。

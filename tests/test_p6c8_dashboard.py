@@ -620,13 +620,17 @@ class DashboardOverviewTests(unittest.TestCase):
         planning_query = parse_qs(urlparse(planning_item["target"]).query)
         self.assertEqual(planning_query.get("planning_task_id"), [planning.task_id])
 
-        # 首页默认展示面向用户的文案；真实 ID 留在 reference_id/深链，审计详情保留但不渲染。
+        # 首页默认展示面向用户的文案；内部 ID 仅保留在深链目标，不额外下发审计明细。
         self.assertEqual(
             approval_item["title"],
             "待审批的模拟投递：青禾合成科技有限公司 · 待审批岗位",
         )
         self.assertEqual(approval_item["detail"], "请确认投递材料后完成审批。")
-        self.assertIn(approval_view.task.application_id, approval_item["audit_detail"])
+        self.assertNotIn("audit_detail", approval_item)
+        for item in items:
+            self.assertNotIn("audit_detail", item)
+            self.assertNotIn("Service", item["source"])
+            self.assertNotIn("PlanningStore", item["source"])
         self.assertIn(approval_view.task.task_id, approval_item["target"])
 
         self.assertEqual(planning_item["title"], "待确认的日程规划：合成规划面试")
