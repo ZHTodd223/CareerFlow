@@ -3,22 +3,11 @@ import AppShell from '@/components/layout/AppShell.vue'
 import AssistantView from '@/views/AssistantView.vue'
 import ApplicationsView from '@/views/ApplicationsView.vue'
 import DashboardView from '@/views/DashboardView.vue'
-import PlaceholderView from '@/views/PlaceholderView.vue'
 import ResumeView from '@/views/ResumeView.vue'
 import JobsView from '@/views/JobsView.vue'
 import ScheduleView from '@/views/ScheduleView.vue'
 import ReviewView from '@/views/ReviewView.vue'
 import SettingsView from '@/views/SettingsView.vue'
-import { placeholderDefinitions } from '@/data/navigation'
-
-const placeholderRoutes: RouteRecordRaw[] = Object.values(placeholderDefinitions)
-  .filter((page) => !['resume', 'applications', 'schedule', 'review', 'settings'].includes(page.routeName))
-  .map((page) => ({
-  path: page.routeName,
-  name: page.routeName,
-  component: PlaceholderView,
-  meta: { title: page.title, code: page.code },
-  }))
 
 const routes: RouteRecordRaw[] = [
   {
@@ -73,7 +62,6 @@ const routes: RouteRecordRaw[] = [
         component: SettingsView,
         meta: { title: '系统设置', code: 'Settings / 08' },
       },
-      ...placeholderRoutes,
     ],
   },
   { path: '/:pathMatch(.*)*', redirect: '/' },

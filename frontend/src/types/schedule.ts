@@ -484,6 +484,7 @@ export interface ScheduleWorkspaceView {
   event_states: MailEventDispositionView[]
   planning: PlanningTaskView[]
   vision: VisionStatusView
+  notices: string[]
 }
 
 export interface ScheduleCreateRequest {

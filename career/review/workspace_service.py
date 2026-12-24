@@ -203,7 +203,8 @@ class ReviewWorkspaceService:
             user_id=self._user_id, limit=OVERVIEW_APPLICATION_LIMIT + 1
         )
         warnings: list[str] = []
-        if len(all_applications) > OVERVIEW_APPLICATION_LIMIT:
+        applications_truncated = len(all_applications) > OVERVIEW_APPLICATION_LIMIT
+        if applications_truncated:
             all_applications = all_applications[:OVERVIEW_APPLICATION_LIMIT]
             warnings.append(
                 f"投递记录超过 {OVERVIEW_APPLICATION_LIMIT} 条：统计与列表仅基于最近更新的 "
@@ -290,7 +291,8 @@ class ReviewWorkspaceService:
             key=lambda item: (item.occurred_at, item.created_at, item.feedback_id),
             reverse=True,
         )
-        if len(feedback_items) > FEEDBACK_LIST_LIMIT:
+        feedbacks_truncated = len(feedback_items) > FEEDBACK_LIST_LIMIT
+        if feedbacks_truncated:
             feedback_items = feedback_items[:FEEDBACK_LIST_LIMIT]
             warnings.append(
                 f"反馈记录超过 {FEEDBACK_LIST_LIMIT} 条，列表仅展示最近 {FEEDBACK_LIST_LIMIT} 条。"
@@ -306,6 +308,8 @@ class ReviewWorkspaceService:
             active_resume=_resume_summary(self._resumes.get_active_version()),
             total_application_count=len(all_applications),
             warnings=warnings,
+            applications_truncated=applications_truncated,
+            feedbacks_truncated=feedbacks_truncated,
         )
 
     # ---------- 授权准备 ----------

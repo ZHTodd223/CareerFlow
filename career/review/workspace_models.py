@@ -100,6 +100,8 @@ class ReviewOverview(BaseModel):
     active_resume: ReviewResumeSummary | None = None
     total_application_count: int = Field(ge=0)
     warnings: list[str] = Field(default_factory=list)
+    applications_truncated: bool = False
+    feedbacks_truncated: bool = False
 
 
 class ReviewSelectionItem(BaseModel):

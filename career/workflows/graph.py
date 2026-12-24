@@ -1,6 +1,6 @@
 """审批工作流的 StateGraph 装配。
 
-图的结构（与 ``docs/P3-01-L4-A.md`` 的流程图一致）::
+图的结构（与 ``docs/ARCHITECTURE.md`` 的流程图一致）::
 
     START
       │

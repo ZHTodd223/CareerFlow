@@ -76,6 +76,18 @@ CLAIM_SIGNAL_PATTERN = re.compile(
     r"我叫|名字|本人|岁|年龄|曾"
 )
 COMPOUND_CLAUSE_SPLITTER = re.compile(r"[，,；;]|(?:并且|而且|同时|以及|并|且)")
+STATEMENT_KEY_TRAILING_PUNCTUATION = re.compile(r"(?:[。．.!！?？;；…]+\s*)+$")
+
+
+def _statement_key(text: str) -> str:
+    """去重比较键：仅忽略首尾空白与句末标点。
+
+    保留数字小数点、版本号、技术名称及内部标点，避免把 GPA 3.5 与 GPA 35、
+    Python 3.10 与 Python 310 等语义不同的事实误合并。
+    """
+    return STATEMENT_KEY_TRAILING_PUNCTUATION.sub("", text.strip()).strip()
+
+
 def _strip_bullet(line: str) -> str:
     return BULLET_PREFIX_PATTERN.sub("", line.strip()).strip()
 
@@ -556,7 +568,13 @@ def validate_generated_facts(
     deduped_facts: list[MaterialFact] = []
     seen_facts: set[tuple[str, str, str, bool, bool]] = set()
     for fact in facts:
-        key = (fact.statement, fact.resume_field, fact.evidence, fact.user_supplied, fact.is_placeholder)
+        key = (
+            _statement_key(fact.statement),
+            fact.resume_field,
+            _statement_key(fact.evidence),
+            fact.user_supplied,
+            fact.is_placeholder,
+        )
         if key in seen_facts:
             continue
         seen_facts.add(key)
@@ -565,9 +583,10 @@ def validate_generated_facts(
     deduped_unsupported: list[MaterialFact] = []
     seen_unsupported: set[str] = set()
     for fact in unsupported:
-        if fact.statement in seen_unsupported:
+        key = _statement_key(fact.statement)
+        if key in seen_unsupported:
             continue
-        seen_unsupported.add(fact.statement)
+        seen_unsupported.add(key)
         deduped_unsupported.append(fact)
 
     return deduped_facts, deduped_unsupported
@@ -726,7 +745,13 @@ def revalidate_after_edit(
         result: list[MaterialFact] = []
         seen: set[tuple[str, str, str, bool, bool]] = set()
         for fact in items:
-            key = (fact.statement, fact.resume_field, fact.evidence, fact.user_supplied, fact.is_placeholder)
+            key = (
+                _statement_key(fact.statement),
+                fact.resume_field,
+                _statement_key(fact.evidence),
+                fact.user_supplied,
+                fact.is_placeholder,
+            )
             if key in seen:
                 continue
             seen.add(key)
@@ -737,11 +762,12 @@ def revalidate_after_edit(
         result: list[MaterialFact] = []
         seen: set[str] = set()
         for claim in items:
-            if claim.statement in seen:
-                continue
             if claim.statement not in new_content:
                 continue
-            seen.add(claim.statement)
+            key = _statement_key(claim.statement)
+            if key in seen:
+                continue
+            seen.add(key)
             result.append(claim)
         return result
 

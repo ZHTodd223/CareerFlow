@@ -360,7 +360,7 @@ onMounted(() => {
         状态与阶段分布是这些记录的<strong>当前状态</strong>，不是历史转化率。
       </p>
       <p class="scope-note scope-note--secondary" data-testid="review-all-scope-note">
-        时间筛选不影响下方「反馈与经验记录」与「可选复盘记录」：两处始终包含全部投递，不受统计时间范围控制。
+        时间筛选不影响下方「反馈与经验记录」与「可选复盘记录」：两处按服务端已读取投递展示（达到读取上限时会明确提示），不受统计时间范围控制。
       </p>
 
       <div class="stat-grid" aria-label="求职数据统计">
@@ -449,8 +449,8 @@ onMounted(() => {
         <article class="surface-card feedback-card" data-testid="review-feedback-panel">
           <div class="card-head">
             <div>
-              <h3 class="card-title">反馈与经验记录 <span class="card-count">全部 {{ feedbackList.length }} 条</span></h3>
-              <p class="card-sub" data-testid="review-feedback-scope">全部投递的反馈 · 不随统计时间范围筛选 · 关联岗位及企业</p>
+              <h3 class="card-title">反馈与经验记录 <span class="card-count">{{ controller.overview?.feedbacks_truncated ? '最近' : '全部' }} {{ feedbackList.length }} 条</span></h3>
+              <p class="card-sub" data-testid="review-feedback-scope">{{ controller.overview?.feedbacks_truncated ? '最近已加载的反馈' : '全部投递的反馈' }} · 不随统计时间范围筛选 · 关联岗位及企业</p>
             </div>
             <Button
               size="sm"
@@ -488,7 +488,7 @@ onMounted(() => {
               </li>
             </ul>
             <button v-if="hasMoreFeedbacks" type="button" class="show-more" @click="showAllFeedbacks = !showAllFeedbacks">
-              {{ showAllFeedbacks ? '收起记录' : `显示全部 ${feedbackList.length} 条` }}
+              {{ showAllFeedbacks ? '收起记录' : `显示${controller.overview?.feedbacks_truncated ? '已加载' : '全部'} ${feedbackList.length} 条` }}
             </button>
           </template>
         </article>

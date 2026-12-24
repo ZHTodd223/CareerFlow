@@ -434,6 +434,70 @@ class CoverLetterClosedLoopTests(unittest.TestCase):
         _, record = generate(parts=["我曾在青禾合成制造有限公司实习。"], facts=[])
         self.assertTrue(record.draft.unsupported_claims)
 
+    def test_duplicate_facts_differing_only_by_punctuation_are_merged(self):
+        _, record = generate(
+            parts=[],
+            facts=[
+                {
+                    "statement": "  我掌握 Python。 ",
+                    "resume_field": "profile.skills",
+                    "evidence": "技能：Python",
+                },
+                {
+                    "statement": "我掌握 Python！",
+                    "resume_field": "profile.skills",
+                    "evidence": "技能：Python",
+                },
+            ],
+        )
+        matching = [fact for fact in record.draft.facts if "Python" in fact.statement]
+        self.assertEqual(len(matching), 1)
+        self.assertEqual(record.draft.unsupported_claims, [])
+
+    def test_statement_key_ignores_only_outer_whitespace_and_trailing_punctuation(self):
+        from career.materials.facts import _statement_key
+
+        self.assertEqual(_statement_key("  我掌握 Python。 \n"), _statement_key("我掌握 Python"))
+        self.assertEqual(_statement_key("我掌握 Python；"), "我掌握 Python")
+        self.assertNotEqual(_statement_key("GPA 3.5"), _statement_key("GPA 35"))
+        self.assertNotEqual(_statement_key("Python 3.10"), _statement_key("Python 310"))
+        self.assertNotEqual(_statement_key("1.5 年"), _statement_key("15 年"))
+        self.assertNotEqual(_statement_key("C++"), _statement_key("C"))
+        self.assertNotEqual(_statement_key("Node.js"), _statement_key("Nodejs"))
+
+    def test_semantically_different_numeric_facts_are_not_merged(self):
+        _, record = generate(
+            parts=[],
+            facts=[
+                {
+                    "statement": "校园二手交易平台 评分 3.5。",
+                    "resume_field": "profile.projects",
+                    "evidence": "项目：校园二手交易平台，使用 FastAPI 开发后端接口。",
+                },
+                {
+                    "statement": "校园二手交易平台 评分 35。",
+                    "resume_field": "profile.projects",
+                    "evidence": "项目：校园二手交易平台，使用 FastAPI 开发后端接口。",
+                },
+                {
+                    "statement": "校园二手交易平台 版本 3.10。",
+                    "resume_field": "profile.projects",
+                    "evidence": "项目：校园二手交易平台，使用 FastAPI 开发后端接口。",
+                },
+                {
+                    "statement": "校园二手交易平台 版本 310。",
+                    "resume_field": "profile.projects",
+                    "evidence": "项目：校园二手交易平台，使用 FastAPI 开发后端接口。",
+                },
+            ],
+        )
+        statements = [fact.statement for fact in record.draft.facts]
+        self.assertIn("校园二手交易平台 评分 3.5。", statements)
+        self.assertIn("校园二手交易平台 评分 35。", statements)
+        self.assertIn("校园二手交易平台 版本 3.10。", statements)
+        self.assertIn("校园二手交易平台 版本 310。", statements)
+        self.assertEqual(record.draft.unsupported_claims, [])
+
     def test_fact_missing_from_content_is_unsupported(self):
         _, record = generate(
             parts=[],

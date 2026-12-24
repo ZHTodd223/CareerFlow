@@ -143,6 +143,7 @@ class ScheduleWorkspaceView(BaseModel):
     event_states: list[MailEventDispositionView]
     planning: list[PlanningTaskView]
     vision: VisionStatusView
+    notices: list[str] = []
 
 
 def _utc_now() -> datetime:
@@ -431,16 +432,23 @@ class ScheduleWorkspaceService:
         today_count = sum(1 for item in all_items if overlaps(item, today_start, today_end))
         week_interviews = sum(1 for item in all_items if item.kind is ScheduleKind.INTERVIEW and overlaps(item, week_start, week_end))
         horizon = now + timedelta(days=14)
-        upcoming = [
+        upcoming_all = [
             item for item in all_items
             if item.kind in (ScheduleKind.INTERVIEW, ScheduleKind.EXAM)
             and item.time_range.end > now and item.time_range.start < horizon
         ]
-        upcoming.sort(key=lambda item: (item.time_range.start, item.item_id))
-        upcoming = upcoming[:12]
+        upcoming_all.sort(key=lambda item: (item.time_range.start, item.item_id))
+        upcoming = upcoming_all[:12]
+        notices: list[str] = []
+        if len(upcoming_all) > 12:
+            notices.append("未来 14 天内的面试/笔试超过 12 项：近期待面试列表仅展示最近 12 项。")
 
         planning_all = self.planning.list_tasks(limit=500)
         planning = planning_all[:100]
+        if len(planning_all) >= 500:
+            notices.append("规划任务达到 500 条读取上限：待处理统计与列表可能不完整。")
+        if len(planning_all) > 100:
+            notices.append("规划任务超过 100 项：事务中心仅展示最近 100 项。")
         mail = self.mail.workspace()
         event_states = self._event_dispositions(mail.events, planning_all, now)
         pending_mail = sum(
@@ -479,6 +487,7 @@ class ScheduleWorkspaceService:
             event_states=event_states,
             planning=planning,
             vision=vision,
+            notices=notices,
         )
 
     def preparation_plan(
