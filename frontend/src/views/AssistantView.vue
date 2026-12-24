@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from 'vue'
-import { ArrowDown, CircleAlert, FlaskConical, LoaderCircle, PanelLeftOpen, RotateCcw, ShieldCheck, Sparkles } from 'lucide-vue-next'
+import { ArrowDown, CircleAlert, FlaskConical, LoaderCircle, PanelLeftOpen, RotateCcw, ShieldCheck } from 'lucide-vue-next'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { takePendingAssistantContext, takePendingAssistantPrompt } from '@/composables/useAssistantHandoff'
 import { useAssistantSession } from '@/composables/useAssistantSession'
@@ -24,6 +24,7 @@ const {
   isAwaitingAuthorization,
   activeAuthorizedCount,
   isInitializing,
+  isOpeningConversation,
   loadError,
   actionError,
   retryInitialization,
@@ -33,6 +34,7 @@ const {
   loadApprovalCandidates,
   createApproval,
   selectConversation,
+  openConversation,
   createNewConversation,
   renameConversation,
   deleteConversation,
@@ -51,16 +53,11 @@ const handoffPrompt = handoffContext?.prompt ?? takePendingAssistantPrompt()
 const draft = ref('')
 if (handoffPrompt) draft.value = handoffPrompt
 
-// 岗位探索交接的目标会话 ID 明确传递，加载完成后直接切换到该会话。
-watch(
-  () => state.conversations.length,
-  () => {
-    if (handoffContext && state.conversations.some((item) => item.id === handoffContext.sessionId)) {
-      selectConversation(handoffContext.sessionId)
-    }
-  },
-  { immediate: true },
-)
+// 一次性消费交接上下文：只打开交接指定的目标会话一次；Mock 模式仅填充提示词。
+if (handoffContext?.sessionId && !IS_MOCK_ASSISTANT) {
+  const failurePrefix = handoffContext.applicationId ? '无法打开投递绑定的会话' : '无法打开岗位分析会话'
+  void openConversation(handoffContext.sessionId, failurePrefix)
+}
 
 const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null)
 const scrollRef = ref<HTMLDivElement | null>(null)
@@ -257,9 +254,8 @@ onMounted(async () => {
             <h2 class="chat-topbar__title">{{ activeConversation?.title ?? '新对话' }}</h2>
           </div>
           <div class="chat-topbar__right">
-            <span class="demo-badge" :class="{ 'is-real': !IS_MOCK_ASSISTANT }">
-              <FlaskConical v-if="IS_MOCK_ASSISTANT" :size="12" :stroke-width="1.8" aria-hidden="true" />
-              <Sparkles v-else :size="12" :stroke-width="1.8" aria-hidden="true" />
+            <span v-if="IS_MOCK_ASSISTANT" class="demo-badge">
+              <FlaskConical :size="12" :stroke-width="1.8" aria-hidden="true" />
               <span>{{ ASSISTANT_MODE_LABEL }}</span>
             </span>
             <button
@@ -280,7 +276,7 @@ onMounted(async () => {
           <div v-if="loadError" class="assistant-banner is-error" role="alert">
             <CircleAlert :size="15" :stroke-width="1.9" aria-hidden="true" />
             <div class="min-w-0 flex-1">
-              <p class="assistant-banner__title">无法加载真实会话</p>
+              <p class="assistant-banner__title">无法加载会话</p>
               <p class="assistant-banner__text">{{ loadError }}</p>
             </div>
             <button type="button" class="assistant-banner__action" @click="retryInitialization">
@@ -295,11 +291,11 @@ onMounted(async () => {
               <p class="assistant-banner__text">{{ actionError }}</p>
             </div>
           </div>
-          <div v-if="isInitializing && !activeConversation" class="assistant-loading" role="status">
+          <div v-if="(isInitializing || isOpeningConversation) && !activeConversation" class="assistant-loading" role="status">
             <LoaderCircle :size="18" :stroke-width="1.9" class="animate-spin" aria-hidden="true" />
-            <span>正在加载历史会话…</span>
+            <span>{{ isOpeningConversation ? '正在打开目标会话…' : '正在加载历史会话…' }}</span>
           </div>
-          <div v-else-if="!activeConversation && !loadError" class="assistant-loading" role="status">
+          <div v-else-if="!activeConversation && !loadError && !actionError" class="assistant-loading" role="status">
             <span>暂无可用会话，请点击“新建对话”。</span>
           </div>
           <div v-else-if="activeConversation && activeConversation.messages.length === 0" class="chat-welcome-wrap">

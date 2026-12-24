@@ -10,6 +10,7 @@ export interface AssistantHandoffContext {
   prompt: string
   title: string
   company: string
+  applicationId?: string
 }
 
 export function setPendingAssistantPrompt(value: string) {

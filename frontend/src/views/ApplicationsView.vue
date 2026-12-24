@@ -514,7 +514,7 @@ function stageDescription(stage: JourneyStageKey): string {
         <!-- 求职进程视图 -->
         <div v-else class="journey-view">
           <div v-if="initialLoading" class="flex items-center justify-center gap-2 rounded-[12px] border border-dashed border-[#DDE0EC] bg-[#FCFCFE] px-4 py-14 text-[12px] text-[#7A7F96]">
-            <LoaderCircle :size="15" class="animate-spin" />正在读取真实阶段分布…
+            <LoaderCircle :size="15" class="animate-spin" />正在读取阶段分布…
           </div>
           <template v-else-if="controller.workspace">
             <ApplicationProcessCurve
@@ -540,7 +540,7 @@ function stageDescription(stage: JourneyStageKey): string {
 
               <div v-if="journeyStage === 'written_test'" class="stage-empty">
                 <CircleAlert :size="18" class="text-[#B0781F]" />
-                <p>当前后端状态机没有“笔试”状态，该阶段暂未独立统计，因此显示“—”而不是 0；招聘邮件中的笔试事件可在对应投递详情中作为待核对候选查看。</p>
+                <p>“笔试”暂未独立统计，因此显示“—”而不是 0；招聘邮件中的笔试事件可在对应投递详情中作为待核对候选查看。</p>
               </div>
               <div v-else-if="!stageItems.length" class="stage-empty">
                 <CheckCircle2 :size="18" class="text-[#8A8EA4]" />
@@ -589,7 +589,7 @@ function stageDescription(stage: JourneyStageKey): string {
           </template>
           <div v-else class="stage-empty">
             <CircleAlert :size="18" class="text-[#B0781F]" />
-            <p>阶段分布暂不可用；读取失败时不把统计显示为 0。请稍后重试。</p>
+            <p>阶段分布暂不可用，请稍后重试。</p>
           </div>
         </div>
       </section>

@@ -245,9 +245,13 @@ export interface MaterialConfirmPayload {
   acknowledged: boolean;
 }
 
+export type ApplicationAssistantPurpose = "analysis" | "materials" | "approval";
+
 export interface ApplicationHandoffResult {
   session_id: string;
   application_id: string;
+  purpose: ApplicationAssistantPurpose;
+  reused: boolean;
   job_identity: string;
   snapshot_hash: string;
   stored_count: number;
@@ -295,7 +299,10 @@ export interface ApplicationsController {
   createApproval: (applicationId: string, materialId: string) => Promise<boolean>;
   decideApproval: (taskId: string, decision: "approved" | "rejected") => Promise<boolean>;
   resumeApproval: (taskId: string) => Promise<boolean>;
-  handoffToAssistant: (applicationId: string) => Promise<boolean>;
+  handoffToAssistant: (
+    applicationId: string,
+    purpose?: "analysis" | "materials",
+  ) => Promise<string | null>;
   loadTrustedJobs: () => Promise<import("./jobs").JobItem[]>;
   registerJobCandidate: (item: import("./jobs").JobItem) => void;
   clearFeedback: () => void;

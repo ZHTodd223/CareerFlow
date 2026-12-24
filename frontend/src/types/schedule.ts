@@ -585,7 +585,7 @@ export interface ScheduleWorkspaceController {
   clearFeedback: () => void
   createItem: (payload: ScheduleCreateRequest) => Promise<boolean>
   updateItem: (itemId: string, payload: ScheduleUpdateRequest) => Promise<boolean>
-  deleteItem: (itemId: string) => Promise<boolean>
+  deleteItem: (itemId: string, expectedUpdatedAt: string) => Promise<boolean>
   syncMail: () => Promise<MailSyncResult | null>
   extractMail: (message: MailMessageView, consented: boolean) => Promise<boolean>
   importCourseFile: (file: File) => Promise<CourseDraft | null>

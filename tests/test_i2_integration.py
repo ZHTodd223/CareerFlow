@@ -437,17 +437,25 @@ class I2MySQLIntegrationTests(TestCase):
 
         # 注入独立测试用可信会话后仍保留显式授权、人工确认与状态机边界。
         trusted_store = ToolSessionStore()
-        trusted_state = trusted_store.for_session("i2-mysql-session")
-        trusted_state.confirmed_resume = resume
-        trusted_state.remember_jobs([page_job, api_job])
         trusted_client = TestClient(
             create_app(
                 services=api_services,
                 trusted_material_provider=ToolSessionMaterialContextProvider(trusted_store),
             )
         )
+        trusted_session_id = trusted_client.post("/api/assistant/sessions", json={}).json()["id"]
+        trusted_state = trusted_store.for_session(trusted_session_id)
+        trusted_state.confirmed_resume = resume
+        trusted_state.remember_jobs([page_job, api_job])
+        trusted_client.app.state.assistant_service.bind_application_session(
+            application_id=api_application_id,
+            purpose="materials",
+            session_id=trusted_session_id,
+            job_identity=api_job.identity,
+            snapshot_hash=job_snapshot_hash(api_job),
+        )
         payload = {
-            "session_id": "i2-mysql-session",
+            "session_id": trusted_session_id,
             "application_id": api_application_id,
             "material_type": "cover_letter",
             "consented": True,

@@ -1,6 +1,7 @@
 """P6-C5 投递管理：可信创建、聚合读取、详情时间线、审批回执与助手交接回归。"""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
@@ -13,6 +14,7 @@ from fastapi.testclient import TestClient
 from career.api.app import create_app
 from career.api.trusted_inputs import ToolSessionMaterialContextProvider
 from career.agent_tools.job_tools import SESSION_CONFIG_KEY, make_match_jobs_tool
+from career.application_contracts import ApplicationAssistantHandoffRequest
 from career.application_workspace import ApplicationManagementService
 from career.business_services import build_business_services
 from career.db.errors import RepositoryUnavailableError
@@ -457,6 +459,11 @@ class ApplicationManagementApiTests(unittest.TestCase):
         self.assertEqual(detail_actions["status_events"], [])
 
         session_id = self.new_session()
+        handoff = self.client.post(
+            f"/api/applications/{application_id}/assistant-handoff",
+            json={"session_id": session_id, "purpose": "approval"},
+        )
+        self.assertEqual(handoff.status_code, 200, handoff.text)
         approval_response = self.client.post(
             f"/api/assistant/sessions/{session_id}/approvals",
             json={"application_id": application_id, "material_id": material.material_id},
@@ -788,6 +795,11 @@ class ApplicationManagementApiTests(unittest.TestCase):
         application_id = application["application_id"]
         material = self.add_confirmed_material(application_id, job)
         session_id = self.new_session("审批拒绝")
+        handoff = self.client.post(
+            f"/api/applications/{application_id}/assistant-handoff",
+            json={"session_id": session_id, "purpose": "approval"},
+        )
+        self.assertEqual(handoff.status_code, 200, handoff.text)
         created = self.client.post(
             f"/api/assistant/sessions/{session_id}/approvals",
             json={"application_id": application_id, "material_id": material.material_id},
@@ -953,6 +965,286 @@ class ApplicationManagementApiTests(unittest.TestCase):
             self.client.get(f"/api/assistant/sessions/{session_id}").json()["messages"],
             [],
         )
+
+    def _handoff(self, client: TestClient, application_id: str, payload: dict | None = None):
+        return client.post(
+            f"/api/applications/{application_id}/assistant-handoff",
+            json=payload or {},
+        )
+
+    def test_application_session_binding_survives_rename_collision_delete_and_bad_binding(self):
+        job1 = make_job("bind-job-1", title="同名后端岗位", company="同名合成公司")
+        job2 = make_job("bind-job-2", title="同名后端岗位", company="同名合成公司")
+        application1 = self.create_application(job1)
+        application2 = self.create_application(job2)
+        app1 = application1["application_id"]
+        app2 = application2["application_id"]
+
+        first = self._handoff(self.client, app1, {})
+        self.assertEqual(first.status_code, 200, first.text)
+        first_body = first.json()
+        self.assertFalse(first_body["reused"])
+        self.assertEqual(first_body["purpose"], "analysis")
+        session1 = first_body["session_id"]
+        session1_title = self.client.get(f"/api/assistant/sessions/{session1}").json()["title"]
+
+        # 手动创建一个与会话 1 同标题但无绑定的会话，制造标题碰撞。
+        collision_session = self.new_session(title=session1_title)
+        renamed = self.client.patch(
+            f"/api/assistant/sessions/{session1}",
+            json={"title": "用户重命名后的投递会话"},
+        )
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+
+        # 重命名后重复进入仍按投递 ID + 用途复用原会话，不依赖标题。
+        repeat = self._handoff(self.client, app1, {})
+        self.assertEqual(repeat.status_code, 200, repeat.text)
+        self.assertEqual(repeat.json()["session_id"], session1)
+        self.assertTrue(repeat.json()["reused"])
+
+        # 另一投递即使标题完全相同，也不会复用会话 1 或同标题无绑定会话。
+        second = self._handoff(self.client, app2, {})
+        self.assertEqual(second.status_code, 200, second.text)
+        session2 = second.json()["session_id"]
+        self.assertNotIn(session2, {session1, collision_session})
+        self.assertFalse(second.json()["reused"])
+        self.assertEqual(
+            self.client.get(f"/api/assistant/sessions/{session2}").json()["title"],
+            session1_title,
+        )
+
+        # 不同用途独立绑定，重复进入复用各自会话；交替操作互不串用。
+        material_handoff = self._handoff(self.client, app2, {"purpose": "materials"})
+        self.assertEqual(material_handoff.status_code, 200, material_handoff.text)
+        material_session = material_handoff.json()["session_id"]
+        self.assertNotEqual(material_session, session2)
+        self.assertFalse(material_handoff.json()["reused"])
+        repeated_material = self._handoff(self.client, app2, {"purpose": "materials"})
+        self.assertEqual(repeated_material.json()["session_id"], material_session)
+        self.assertTrue(repeated_material.json()["reused"])
+        self.assertEqual(self._handoff(self.client, app2, {}).json()["session_id"], session2)
+        self.assertEqual(self._handoff(self.client, app1, {}).json()["session_id"], session1)
+        self.assertEqual(self._handoff(self.client, app2, {}).json()["session_id"], session2)
+
+        # 不能把其他投递的会话显式交给当前投递复用。
+        foreign = self._handoff(self.client, app1, {"session_id": material_session})
+        self.assertEqual(foreign.status_code, 409, foreign.text)
+        self.assertEqual(foreign.json()["detail"]["code"], "assistant_application_binding_conflict")
+
+        # 绑定的会话被删除后，下一次进入安全重建新会话并更新绑定。
+        deleted = self.client.delete(f"/api/assistant/sessions/{session2}")
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertIsNone(
+            self.app.state.assistant_service.get_session_application_binding(session2)
+        )
+        recovered = self._handoff(self.client, app2, {})
+        self.assertEqual(recovered.status_code, 200, recovered.text)
+        session3 = recovered.json()["session_id"]
+        self.assertNotEqual(session3, session2)
+        self.assertFalse(recovered.json()["reused"])
+        self.assertEqual(
+            self.app.state.assistant_service.get_application_binding(app2, "analysis")["session_id"],
+            session3,
+        )
+
+        # 绑定记录的岗位身份/快照异常时，复用前验证失败并安全重建，而非沿用错误会话。
+        spare = self.new_session(title="异常绑定候选")
+        self.assertIsNotNone(
+            self.app.state.assistant_service.store.bind_application_session(
+                application_id=app1,
+                purpose="analysis",
+                session_id=spare,
+                job_identity="job_radar:other",
+                snapshot_hash="0" * 64,
+            )
+        )
+        rebuilt = self._handoff(self.client, app1, {})
+        self.assertEqual(rebuilt.status_code, 200, rebuilt.text)
+        rebuilt_session = rebuilt.json()["session_id"]
+        self.assertNotEqual(rebuilt_session, spare)
+        self.assertFalse(rebuilt.json()["reused"])
+        self.assertEqual(rebuilt.json()["job_identity"], job1.identity)
+        self.assertEqual(
+            self.app.state.assistant_service.get_application_binding(app1, "analysis")["session_id"],
+            rebuilt_session,
+        )
+
+    def test_material_and_approval_reject_unbound_or_other_application_sessions(self):
+        job1 = make_job("scope-job-1", title="范围岗位甲", company="范围合成公司")
+        job2 = make_job("scope-job-2", title="范围岗位乙", company="范围合成公司")
+        app1 = self.create_application(job1)["application_id"]
+        app2 = self.create_application(job2)["application_id"]
+        self.app.state.trusted_material_provider = ToolSessionMaterialContextProvider(
+            self.app.state.assistant_service.session_store,
+            confirmed_resume_provider=lambda: self.current_resume,
+        )
+        material1 = self.add_confirmed_material(app1, job1)
+        material2 = self.add_confirmed_material(app2, job2)
+
+        handoff1 = self._handoff(self.client, app1, {"purpose": "materials"})
+        handoff2 = self._handoff(self.client, app2, {"purpose": "materials"})
+        self.assertEqual(handoff1.status_code, 200, handoff1.text)
+        self.assertEqual(handoff2.status_code, 200, handoff2.text)
+        session1 = handoff1.json()["session_id"]
+        session2 = handoff2.json()["session_id"]
+        self.assertNotEqual(session1, session2)
+
+        # 即使会话里有岗位乙的可信上下文，绑定属于投递甲也不能用于修改投递乙的材料。
+        state1 = self.app.state.assistant_service.session_store.for_session(session1)
+        state1.confirmed_resume = self.current_resume
+        state1.remember_jobs([job1, job2])
+        cross_edit = self.client.patch(
+            f"/api/materials/{material2.material_id}/draft",
+            json={
+                "session_id": session1,
+                "expected_revision": 0,
+                "expected_confirmed_at": None,
+                "content": "跨投递修改合成内容",
+            },
+        )
+        self.assertEqual(cross_edit.status_code, 409, cross_edit.text)
+        self.assertEqual(cross_edit.json()["detail"]["code"], "assistant_application_binding_conflict")
+        cross_generate = self.client.post(
+            "/api/materials/generate",
+            json={
+                "session_id": session1,
+                "application_id": app2,
+                "material_type": "cover_letter",
+                "consented": True,
+                "expected_resume_confirmed_at": iso_z(self.current_resume.confirmed_at),
+                "expected_job_snapshot_hash": job_snapshot_hash(job2),
+            },
+        )
+        self.assertEqual(cross_generate.status_code, 409, cross_generate.text)
+        self.assertEqual(cross_generate.json()["detail"]["code"], "assistant_application_binding_conflict")
+
+        # 审批不能仅凭会话存在或会话属于其他投递就通过。
+        unbound_session = self.new_session("无绑定审批会话")
+        for session_id in (unbound_session, session2):
+            rejected = self.client.post(
+                f"/api/assistant/sessions/{session_id}/approvals",
+                json={"application_id": app1, "material_id": material1.material_id},
+            )
+            self.assertEqual(rejected.status_code, 409, rejected.text)
+            self.assertEqual(
+                rejected.json()["detail"]["code"],
+                "assistant_application_binding_conflict",
+            )
+        wrong_material = self.client.post(
+            f"/api/assistant/sessions/{session1}/approvals",
+            json={"application_id": app1, "material_id": material2.material_id},
+        )
+        self.assertEqual(wrong_material.status_code, 409, wrong_material.text)
+        self.assertEqual(
+            wrong_material.json()["detail"]["code"],
+            "assistant_application_binding_conflict",
+        )
+
+        # 正常流程使用服务端按投递 ID + purpose=approval 解析的绑定会话。
+        approval_handoff = self._handoff(self.client, app1, {"purpose": "approval"})
+        self.assertEqual(approval_handoff.status_code, 200, approval_handoff.text)
+        approval_session = approval_handoff.json()["session_id"]
+        self.assertNotEqual(approval_session, session1)
+        created = self.client.post(
+            f"/api/assistant/sessions/{approval_session}/approvals",
+            json={"application_id": app1, "material_id": material1.material_id},
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        self.assertTrue(created.json()["created"])
+
+        renamed = self.client.patch(
+            f"/api/assistant/sessions/{approval_session}",
+            json={"title": "改名后的审批会话"},
+        )
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        repeated_handoff = self._handoff(self.client, app1, {"purpose": "approval"})
+        self.assertEqual(repeated_handoff.json()["session_id"], approval_session)
+        self.assertTrue(repeated_handoff.json()["reused"])
+        repeated_approval = self.client.post(
+            f"/api/assistant/sessions/{approval_session}/approvals",
+            json={"application_id": app1, "material_id": material1.material_id},
+        )
+        self.assertEqual(repeated_approval.status_code, 200, repeated_approval.text)
+        self.assertFalse(repeated_approval.json()["created"])
+
+        # 可信岗位快照更新后，旧绑定会话不能仅因仍存在就继续发起审批。
+        changed_job = job1.model_copy(update={"requirements": "快照更新后的合成要求"})
+        self.register(changed_job)
+        stale_approval = self.client.post(
+            f"/api/assistant/sessions/{approval_session}/approvals",
+            json={"application_id": app1, "material_id": material1.material_id},
+        )
+        self.assertEqual(stale_approval.status_code, 409, stale_approval.text)
+        self.assertEqual(
+            stale_approval.json()["detail"]["code"],
+            "assistant_application_binding_conflict",
+        )
+
+    def test_handoff_concurrent_creation_and_restart_reuses_persisted_binding(self):
+        job = make_job("bind-restart-1", title="重启绑定岗位", company="重启合成公司")
+        app = self.create_application(job)["application_id"]
+        sessions_before = len(self.client.get("/api/assistant/sessions").json())
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(
+                lambda _index: self.management.handoff_to_assistant(
+                    app,
+                    ApplicationAssistantHandoffRequest(purpose="analysis"),
+                ),
+                range(6),
+            ))
+        session_ids = {result.session_id for result in results}
+        self.assertEqual(len(session_ids), 1)
+        session_id = next(iter(session_ids))
+        self.assertEqual(sum(1 for result in results if result.reused), 5)
+        sessions_after = len(self.client.get("/api/assistant/sessions").json())
+        self.assertEqual(sessions_after, sessions_before + 1)
+        binding = self.app.state.assistant_service.get_application_binding(app, "analysis")
+        self.assertEqual(binding["session_id"], session_id)
+        self.assertEqual(binding["job_identity"], job.identity)
+        self.assertEqual(binding["snapshot_hash"], job_snapshot_hash(job))
+
+        # 模拟服务重启：新的 AssistantStore / ToolSessionStore / Registry 实例共享同一持久化文件。
+        restarted_app = create_app(
+            services=self.services,
+            storage_backend="memory",
+            assistant_store_path=str(Path(self.tmp.name) / "assistant.db"),
+            resume_store_path=str(Path(self.tmp.name) / "resume.db"),
+            mail_event_repository=self.mail_events,
+        )
+        restarted_registry = TrustedJobRegistry(Path(self.tmp.name) / "trusted.json")
+        restarted_job_exploration = JobExplorationService(
+            favorite_service=self.services.favorites,
+            assistant_service=restarted_app.state.assistant_service,
+            confirmed_resume_provider=lambda: self.current_resume,
+            registry=restarted_registry,
+        )
+        restarted_app.state.job_exploration_service = restarted_job_exploration
+        restarted_management = ApplicationManagementService(
+            applications=self.services.applications,
+            materials=self.services.materials,
+            feedbacks=self.services.feedbacks,
+            assistant_service=restarted_app.state.assistant_service,
+            job_exploration_service=restarted_job_exploration,
+            resume_provider=lambda: self.current_resume,
+            schedule_service=restarted_app.state.schedule_service,
+            mail_events=self.mail_events,
+            clock=lambda: self.now,
+        )
+        restarted_app.state.application_management_service = restarted_management
+        restarted_client = TestClient(restarted_app)
+        try:
+            restarted = self._handoff(restarted_client, app, {})
+            self.assertEqual(restarted.status_code, 200, restarted.text)
+            self.assertEqual(restarted.json()["session_id"], session_id)
+            self.assertTrue(restarted.json()["reused"])
+            restored_state = restarted_app.state.assistant_service.session_store.for_session(session_id)
+            self.assertEqual([item.identity for item in restored_state.jobs()], [job.identity])
+            self.assertIsNotNone(restored_state.handoff_target)
+            self.assertEqual(restored_state.handoff_target.identity, job.identity)
+            self.assertEqual(restored_state.handoff_target.snapshot_hash, job_snapshot_hash(job))
+            self.assertTrue(restored_state.handoff_target_is_current())
+        finally:
+            restarted_client.close()
 
     def test_exact_name_matches_are_candidates_not_actions_and_inactive_events_excluded(self):
         job = make_job("c5-candidate-1", title="节奏分析师", company="候选合成公司")

@@ -76,11 +76,11 @@ function clearSelection(): void {
           <span class="resume-file">{{ activeResume.filename || '已确认简历' }}</span>
         </div>
         <p>确认于 {{ formatDateTimeCn(activeResume.confirmed_at) }} · 技能 {{ activeResume.skill_count }} 项 · 项目 {{ activeResume.project_count }} 项</p>
-        <p class="resume-hint">本次复盘只使用当前已确认简历；它不是历史投递时的简历快照，历史投递的确认时间会在结果中逐条说明。</p>
+        <p class="resume-hint">本次只使用当前已确认简历，非历史投递快照。</p>
       </div>
       <div v-else class="resume-copy">
         <div class="resume-line"><strong>当前没有已确认简历</strong></div>
-        <p>仍可基于所选投递记录、反馈与状态历史复盘；不会发送任何简历字段。</p>
+        <p>仍可基于所选投递、反馈与状态历史复盘，不会发送任何简历字段。</p>
         <p class="resume-hint"><RouterLink to="/resume" class="resume-link">前往“我的简历”确认当前版本 →</RouterLink></p>
       </div>
     </div>
@@ -88,7 +88,7 @@ function clearSelection(): void {
     <div class="selection-head">
       <div>
         <h3 class="selection-title">选择本次复盘涉及的投递记录</h3>
-        <p class="selection-sub" data-testid="review-selection-scope">可选复盘记录来自服务端已读取的全部投递（达到读取上限时会明确提示），不随上方统计时间范围筛选；可搜索、按状态筛选，未选中的投递不会发送给模型。</p>
+        <p class="selection-sub" data-testid="review-selection-scope">可选择全部已读取的投递，不受统计时间范围影响；未选中的投递不会发送给模型。</p>
       </div>
       <span class="selected-count" data-testid="review-selection-count">已选择 {{ modelValue.length }} 条</span>
     </div>
@@ -166,7 +166,7 @@ function clearSelection(): void {
           </span>
           <span class="application-evidence" :class="{ 'is-usable': item.has_usable_evidence }">
             <template v-if="item.has_usable_evidence">有可分析的真实反馈 / 个人总结 / 备注</template>
-            <template v-else>暂无可用素材：只有系统流程记录或无记录，单独选择会提示数据不足</template>
+            <template v-else>暂无可用素材（单独选择会提示数据不足）</template>
           </span>
         </span>
       </label>
@@ -197,7 +197,7 @@ function clearSelection(): void {
       </div>
     </template>
     <p v-else-if="!modelValue.length" class="selection-foot-hint">
-      请至少选择一条投递记录。没有真实反馈时不要编造原因；可以只在右侧记录你自己的总结。
+      请至少选择一条投递记录。
     </p>
   </div>
 </template>

@@ -31,7 +31,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import HumanApprovalCard from "@/components/assistant/HumanApprovalCard.vue";
-import { setPendingAssistantPrompt } from "@/composables/useAssistantHandoff";
+import { setPendingAssistantContext } from "@/composables/useAssistantHandoff";
 import {
   APPLICATION_STATUS_META,
   FEEDBACK_SOURCE_LABELS,
@@ -555,15 +555,24 @@ async function handoff(purpose: "analysis" | "materials"): Promise<void> {
   const applicationId = props.applicationId;
   if (!applicationId || handoffBusy.value || !detail.value?.assistant_handoff_available) return;
   handoffBusy.value = purpose;
-  const ok = await props.controller.handoffToAssistant(applicationId);
+  const sessionId = await props.controller.handoffToAssistant(applicationId, purpose);
   handoffBusy.value = null;
-  if (!ok) return;
+  if (!sessionId) return;
   const current = application.value;
   const jobLabel = current ? `${current.job.title} · ${current.job.company}` : "该投递";
   const prompt = purpose === "analysis"
     ? `请只围绕已绑定的指定岗位与投递记录（${jobLabel}）分析当前投递进展；不要重新搜索或改用其他岗位；先说明仍需我授权的数据和不能确认的信息，不要自动发送、投递或创建审批。`
     : `请只围绕已绑定的指定岗位（${jobLabel}）准备投递材料草稿；不要重新搜索或改用其他岗位；仅生成草稿，不自动投递、发信或创建审批。`;
-  setPendingAssistantPrompt(prompt.slice(0, 300));
+  const trustedJob = detail.value?.trusted_job;
+  setPendingAssistantContext({
+    sessionId,
+    jobIdentity: trustedJob?.job_identity ?? "",
+    snapshotHash: trustedJob?.snapshot_hash ?? "",
+    prompt: prompt.slice(0, 300),
+    title: current?.job.title ?? "",
+    company: current?.job.company ?? "",
+    applicationId,
+  });
   emit("close");
   await router.push({ name: "assistant" });
 }

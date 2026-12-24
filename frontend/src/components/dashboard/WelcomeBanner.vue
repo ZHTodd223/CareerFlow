@@ -37,12 +37,14 @@ const greeting = computed(() => getGreeting(props.now))
       <div class="welcome-copy">
         <p class="welcome-date">{{ dateLine }}</p>
         <h2 id="welcome-greeting" class="welcome-greeting">{{ greeting }}</h2>
-        <p v-if="pendingCount !== null" class="welcome-summary">
+        <p v-if="pendingCount !== null && pendingCount > 0" class="welcome-summary">
           当前有 <strong>{{ pendingCount }}</strong> 项求职事务需要你关注
         </p>
+        <p v-else-if="pendingCount === 0" class="welcome-summary">今日暂无需要处理的求职事务</p>
         <p v-else class="welcome-summary welcome-summary--unavailable">待办数量暂不可用，请稍后重新读取。</p>
         <div class="welcome-actions">
           <Button
+            v-if="pendingCount !== null && pendingCount > 0"
             class="h-[35px] rounded-[9px] px-4 text-[12.5px] shadow-[0_5px_14px_rgba(99,102,241,0.2)]"
             @click="emit('handleToday')"
           >

@@ -44,10 +44,9 @@ const toneClasses: Record<QuickTask['tone'], string> = {
       </button>
     </div>
 
-    <p class="welcome-demo-note">
-      <FlaskConical v-if="IS_MOCK_ASSISTANT" :size="12" :stroke-width="1.8" aria-hidden="true" />
-      <Sparkles v-else :size="12" :stroke-width="1.8" aria-hidden="true" />
-      <span>{{ IS_MOCK_ASSISTANT ? '演示模式：所有回复与操作均为本地 Mock 示例。' : '真实模式：回复来自后端真实 Agent，工具与授权由服务端校验。' }}</span>
+    <p v-if="IS_MOCK_ASSISTANT" class="welcome-demo-note">
+      <FlaskConical :size="12" :stroke-width="1.8" aria-hidden="true" />
+      <span>演示模式：所有回复与操作均为本地 Mock 示例。</span>
     </p>
   </div>
 </template>

@@ -44,16 +44,16 @@ function setOpen(open: boolean): void {
         <div>
           <DialogTitle class="dialog-title">授权 AI 求职复盘</DialogTitle>
           <DialogDescription class="dialog-desc">
-            这一步不会自动发送：只有你勾选同意并点击下方按钮后，才会把本次选择的数据发送给当前配置的外部模型。
+            勾选同意并点击下方按钮后，才会将本次选择的数据发送给当前配置的外部模型。
           </DialogDescription>
         </div>
       </div>
       <div class="dialog-body">
         <p v-if="isMock" class="dialog-info">
-          当前为合成演示模式：不会调用任何外部模型，也不会请求真实业务接口；这里保留相同的授权确认语义，方便体验真实流程。
+          演示模式：不会调用外部模型或请求真实业务接口，仅保留授权确认流程。
         </p>
         <p v-else class="dialog-info">
-          真实模式：确认下方数据范围后，只调用当前配置的外部模型一次。授权只对这份选择与当前已确认简历版本有效；若期间记录或简历版本变化，服务端会拒绝旧授权并要求重新确认。
+          授权仅对当前选择与当前已确认简历版本有效；期间数据变化需重新确认。
         </p>
 
         <div class="consent-summary" aria-label="本次发送数据范围">
@@ -88,22 +88,21 @@ function setOpen(open: boolean): void {
         <ul class="data-scope">
           <li>
             <MessageSquareText :size="14" />
-            <span><strong>相关反馈（{{ preparation.feedback_count }} 条）：</strong>每条反馈的来源、内容、关联状态与发生时间；单条内容在提示词中最多取前 800 字符，证据核对也只针对模型实际看到的截断内容。</span>
+            <span><strong>相关反馈（{{ preparation.feedback_count }} 条）：</strong>来源、内容、关联状态与发生时间（单条最多取前 800 字符）。</span>
           </li>
           <li>
             <Sparkles :size="14" />
-            <span><strong>状态历史（{{ preparation.status_history_count }} 条）：</strong>状态变化的前后状态、原因与时间；“页面手动推进”等系统流程日志会如实发送但不可作为分析依据。</span>
+            <span><strong>状态历史（{{ preparation.status_history_count }} 条）：</strong>前后状态、原因与时间；系统自动流程记录仅作参考。</span>
           </li>
           <li>
             <FileText :size="14" />
-            <span v-if="preparation.active_resume"><strong>当前已确认简历 {{ formatResumeVersion(preparation.active_resume) }}（确认于 {{ formatDateTimeCn(preparation.active_resume.confirmed_at) }}）：</strong>仅技能（名称与原文片段）、项目经历（名称、描述、技术栈）、工作年限与确认时间；不包含姓名、学校等未列出的字段。</span>
-            <span v-else><strong>当前没有已确认简历：</strong>本次不会发送任何简历字段；复盘只依据所选投递记录、反馈与状态历史。</span>
+            <span v-if="preparation.active_resume"><strong>当前已确认简历 {{ formatResumeVersion(preparation.active_resume) }}（确认于 {{ formatDateTimeCn(preparation.active_resume.confirmed_at) }}）：</strong>技能、项目经历、工作年限与确认时间；不含姓名、学校等字段。</span>
+            <span v-else><strong>当前没有已确认简历：</strong>不会发送任何简历字段，复盘只依据所选投递、反馈与状态历史。</span>
           </li>
         </ul>
 
         <div class="scope-note">
-          不会发送：未被选择的投递记录与反馈、其他简历版本、浏览器本地存储、宿主令牌或模型密钥。
-          本次复盘只读，不会自动修改投递记录、反馈、简历、求职意向或创建日程/投递。
+          不会发送未选中的投递与反馈、其他简历版本、本地存储或密钥；复盘只读，不会自动修改任何记录。
         </div>
 
         <label class="consent-check">

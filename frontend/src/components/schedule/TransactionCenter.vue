@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import {
   CalendarClock,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   GraduationCap,
@@ -153,6 +154,13 @@ function isPendingTask(task: PlanningTaskView): boolean {
 }
 const pendingPlanning = computed(() => props.workspace.planning.filter(isPendingTask))
 const finishedPlanning = computed(() => props.workspace.planning.filter((task) => !isPendingTask(task)))
+const hasReminders = computed(
+  () =>
+    conflictRows.value.length > 0 ||
+    attentionEventCount.value > 0 ||
+    pendingPlanning.value.length > 0 ||
+    props.workspace.upcoming.length > 0,
+)
 
 function planningStateLabel(task: PlanningTaskView): string {
   if (task.error) return '状态不可用'
@@ -224,9 +232,9 @@ void formatInstantDate
     <div class="center-head">
       <div>
         <h2 class="center-title">事务中心</h2>
-        <p class="center-sub">课程、邮件与规划任务的后端聚合</p>
+        <p class="center-sub">课程、邮件与规划任务</p>
       </div>
-      <span class="center-mode">{{ isMock ? '演示数据' : '真实数据' }}</span>
+      <span v-if="isMock" class="center-mode">演示数据</span>
     </div>
 
     <!-- (a) 我的课程表 -->
@@ -254,7 +262,6 @@ void formatInstantDate
       </template>
       <div v-else class="tc-empty">
         <p>还没有生效的课程表。</p>
-        <p class="sched-hint">导入 Excel / CSV、识别截图或手动录入，核对草稿并确认后会生成真实课程日程。</p>
         <Button
           variant="secondary"
           size="sm"
@@ -272,7 +279,7 @@ void formatInstantDate
     <section class="tc-section" aria-labelledby="tc-mail-title">
       <div class="tc-head">
         <h3 id="tc-mail-title" class="tc-title"><Mail :size="14" /> 招聘邮件</h3>
-        <span class="tc-count">{{ attentionEventCount }} 项待确认</span>
+        <span v-if="attentionEventCount > 0" class="tc-count is-attention">{{ attentionEventCount }} 项待确认</span>
       </div>
 
       <div class="mail-status" :class="mailStatusClass" data-testid="mail-status-panel">
@@ -294,102 +301,110 @@ void formatInstantDate
           <span>拉取 {{ lastSyncResult.fetched }} · 新增 {{ lastSyncResult.new_messages }} · 重复 {{ lastSyncResult.duplicates }} · 解析失败 {{ lastSyncResult.parse_failed }}</span>
         </div>
         <p v-if="lastSyncResult.message">{{ lastSyncResult.message }}</p>
-        <p class="sync-result-meta">游标 {{ lastSyncResult.cursor_advanced_to }}<template v-if="lastSyncResult.cursor_blocked_by_uid !== null"> · 阻塞 UID {{ lastSyncResult.cursor_blocked_by_uid }}</template><template v-if="lastSyncResult.rescan_triggered"> · 已触发重扫</template></p>
       </div>
       <p v-if="lastSyncResult && (lastSyncResult.status === 'failed' || lastSyncResult.status === 'unavailable')" class="sched-error" role="alert">
-        <TriangleAlert :size="13" class="mt-0.5 shrink-0" /><span>邮件同步失败，未伪造成功结果。请查看状态或稍后重试。</span>
+        <TriangleAlert :size="13" class="mt-0.5 shrink-0" /><span>邮件同步失败，请稍后重试。</span>
       </p>
       <p v-else-if="lastSyncResult && lastSyncResult.status === 'partial'" class="sched-warning" role="alert" data-testid="mail-sync-partial-alert">
-        <TriangleAlert :size="13" class="mt-0.5 shrink-0" /><span>本次同步仅部分成功：存在解析失败或待重试邮件，失败记录已保留，未按完全成功处理。</span>
+        <TriangleAlert :size="13" class="mt-0.5 shrink-0" /><span>本次同步部分成功：部分邮件解析失败或待重试，失败记录已保留。</span>
       </p>
+      <p v-if="!mailStatus.configured" class="sched-hint">配置只读邮箱后即可同步招聘邮件；识别事件前需先配置并同步。</p>
 
-      <div class="sub-head">
-        <h4>已同步邮件（{{ messages.length }}）</h4>
-        <span class="sub-hint">同步只读，不标已读、不发送</span>
-      </div>
-      <p v-if="!messages.length" class="tc-empty-line">尚未同步到邮件。配置只读邮箱后点击页面顶部「同步邮件」。</p>
-      <ul v-else class="msg-list">
-        <li v-for="(message, index) in visibleMessages" :key="message.message_id" class="msg-row" :data-testid="`mail-message-${index}`">
-          <div class="msg-main">
-            <strong class="msg-subject">{{ message.subject || '（无主题）' }}</strong>
-            <p class="msg-meta">{{ message.sender || '未知发件人' }} · {{ formatInstant(message.received_at, timezone) }}</p>
-            <p class="msg-meta">
-              <span class="sched-chip" :class="message.event_count > 0 ? 'status-extracted' : 'status-none'">
-                {{ message.event_count > 0 ? `已识别 ${message.event_count} 个事件` : '尚未识别事件' }}
-              </span>
-              <span v-if="message.has_attachments" class="attach-note">含附件（未下载）</span>
-            </p>
-          </div>
-          <button
-            v-if="message.event_count === 0"
-            type="button"
-            class="mail-extract-btn"
-            :disabled="busy || !mailStatus.configured"
-            :title="!mailStatus.configured ? '请先配置只读邮箱' : undefined"
-            :data-testid="`mail-extract-${index}`"
-            @click="emit('request-extract', message)"
-          >
-            <ShieldCheck :size="12" /> 授权并识别事件
-          </button>
-        </li>
-      </ul>
-      <button v-if="messages.length > 6" type="button" class="tc-more" @click="showAllMessages = !showAllMessages">
-        {{ showAllMessages ? '收起邮件' : `显示全部 ${messages.length} 封邮件` }}
-        <ChevronUp v-if="showAllMessages" :size="12" /><ChevronDown v-else :size="12" />
-      </button>
-      <p v-if="!mailStatus.configured" class="sched-hint">未配置只读邮箱时不会显示或伪造同步结果；识别事件前必须先配置并同步。</p>
-
-      <div class="sub-head events-sub-head">
-        <h4>招聘事件（{{ workspace.mail.events.length }}）</h4>
-        <span class="sub-hint">点击查看原文证据</span>
-      </div>
-      <p v-if="workspace.mail.events.length" class="sched-hint" data-testid="mail-event-breakdown">
-        待核对 {{ eventCategoryCounts.needs_review ?? 0 }} · 待规划 {{ eventCategoryCounts.ready_to_plan ?? 0 }} · 等待人工确认 {{ eventCategoryCounts.waiting_confirmation ?? 0 }} · 已完成 {{ eventCategoryCounts.completed ?? 0 }}
-        <template v-if="(eventCategoryCounts.expired ?? 0) > 0"> · 已过期 {{ eventCategoryCounts.expired }}</template>
-        <template v-if="(eventCategoryCounts.unavailable ?? 0) > 0"> · 状态不可用 {{ eventCategoryCounts.unavailable }}</template>
-      </p>
-      <p v-if="!sortedEvents.length" class="tc-empty-line">暂无招聘邮件事件。同步邮箱后，可对未识别事件逐封明确授权识别。</p>
-      <div v-else class="event-list">
-        <div v-for="event in visibleEvents" :key="event.event_id" class="event-row" :data-testid="`mail-event-${event.event_id}`">
-          <button type="button" class="event-main" @click="emit('event-click', event)">
-            <div class="event-top">
-              <span class="sched-chip" :class="eventTypeClass(event.event_type)">{{ MAIL_EVENT_LABELS[event.event_type] ?? event.event_type }}</span>
-              <span class="sched-chip" :class="eventStateClass(event)" :title="eventStateReason(event)" data-testid="mail-event-state">{{ eventDispositionLabel(event) }}</span>
-              <span v-if="linkedTaskByEventId.has(event.event_id)" class="sched-chip status-linked">已进入规划</span>
-              <span v-if="event.warnings.length" class="warn-flag"><TriangleAlert :size="11" /> {{ event.warnings.length }} 条警告</span>
-            </div>
-            <strong class="event-company">{{ eventCompanyLine(event) }}</strong>
-            <p class="event-meta">
-              {{ event.event_time ? formatInstant(event.event_time, timezone) : '未识别到明确时间' }}
-              <template v-if="event.location"> · {{ event.location }}</template>
-            </p>
-          </button>
-          <button
-            v-if="canPlanEvent(event)"
-            type="button"
-            class="event-plan-btn"
-            :disabled="busy"
-            :data-testid="`mail-event-plan-${event.event_id}`"
-            @click="emit('planning-create', event)"
-          >
-            <ListTodo :size="12" /> 创建规划任务
-          </button>
+      <template v-if="messages.length">
+        <div class="sub-head">
+          <h4>已同步邮件（{{ messages.length }}）</h4>
+          <span class="sub-hint">只读同步，不标已读、不发送</span>
         </div>
-      </div>
-      <button v-if="sortedEvents.length > 5" type="button" class="tc-more" @click="showAllEvents = !showAllEvents">
-        {{ showAllEvents ? '收起事件' : `显示全部 ${sortedEvents.length} 个事件` }}
-        <ChevronUp v-if="showAllEvents" :size="12" /><ChevronDown v-else :size="12" />
-      </button>
+        <ul class="msg-list">
+          <li v-for="(message, index) in visibleMessages" :key="message.message_id" class="msg-row" :data-testid="`mail-message-${index}`">
+            <div class="msg-main">
+              <strong class="msg-subject">{{ message.subject || '（无主题）' }}</strong>
+              <p class="msg-meta">{{ message.sender || '未知发件人' }} · {{ formatInstant(message.received_at, timezone) }}</p>
+              <p class="msg-meta">
+                <span class="sched-chip" :class="message.event_count > 0 ? 'status-extracted' : 'status-none'">
+                  {{ message.event_count > 0 ? `已识别 ${message.event_count} 个事件` : '尚未识别事件' }}
+                </span>
+                <span v-if="message.has_attachments" class="attach-note">含附件（未下载）</span>
+              </p>
+            </div>
+            <button
+              v-if="message.event_count === 0"
+              type="button"
+              class="mail-extract-btn"
+              :disabled="busy || !mailStatus.configured"
+              :title="!mailStatus.configured ? '请先配置只读邮箱' : undefined"
+              :data-testid="`mail-extract-${index}`"
+              @click="emit('request-extract', message)"
+            >
+              <ShieldCheck :size="12" /> 授权并识别事件
+            </button>
+          </li>
+        </ul>
+        <button v-if="messages.length > 6" type="button" class="tc-more" @click="showAllMessages = !showAllMessages">
+          {{ showAllMessages ? '收起邮件' : `显示全部 ${messages.length} 封邮件` }}
+          <ChevronUp v-if="showAllMessages" :size="12" /><ChevronDown v-else :size="12" />
+        </button>
+      </template>
+
+      <template v-if="sortedEvents.length">
+        <div class="sub-head events-sub-head">
+          <h4>招聘事件（{{ workspace.mail.events.length }}）</h4>
+          <span class="sub-hint">点击查看原文证据</span>
+        </div>
+        <p v-if="attentionEventCount > 0" class="tc-attention" role="status">
+          <TriangleAlert :size="13" /><strong>{{ attentionEventCount }} 个招聘事件待你确认</strong>
+        </p>
+        <p class="sched-hint" data-testid="mail-event-breakdown">
+          待核对 {{ eventCategoryCounts.needs_review ?? 0 }} · 待规划 {{ eventCategoryCounts.ready_to_plan ?? 0 }} · 等待人工确认 {{ eventCategoryCounts.waiting_confirmation ?? 0 }} · 已完成 {{ eventCategoryCounts.completed ?? 0 }}
+          <template v-if="(eventCategoryCounts.expired ?? 0) > 0"> · 已过期 {{ eventCategoryCounts.expired }}</template>
+          <template v-if="(eventCategoryCounts.unavailable ?? 0) > 0"> · 状态不可用 {{ eventCategoryCounts.unavailable }}</template>
+        </p>
+        <div class="event-list">
+          <div v-for="event in visibleEvents" :key="event.event_id" class="event-row" :data-testid="`mail-event-${event.event_id}`">
+            <button type="button" class="event-main" @click="emit('event-click', event)">
+              <div class="event-top">
+                <span class="sched-chip" :class="eventTypeClass(event.event_type)">{{ MAIL_EVENT_LABELS[event.event_type] ?? event.event_type }}</span>
+                <span class="sched-chip" :class="eventStateClass(event)" :title="eventStateReason(event)" data-testid="mail-event-state">{{ eventDispositionLabel(event) }}</span>
+                <span v-if="linkedTaskByEventId.has(event.event_id)" class="sched-chip status-linked">已进入规划</span>
+                <span v-if="event.warnings.length" class="warn-flag"><TriangleAlert :size="11" /> {{ event.warnings.length }} 条警告</span>
+              </div>
+              <strong class="event-company">{{ eventCompanyLine(event) }}</strong>
+              <p class="event-meta">
+                {{ event.event_time ? formatInstant(event.event_time, timezone) : '未识别到明确时间' }}
+                <template v-if="event.location"> · {{ event.location }}</template>
+              </p>
+            </button>
+            <button
+              v-if="canPlanEvent(event)"
+              type="button"
+              class="event-plan-btn"
+              :disabled="busy"
+              :data-testid="`mail-event-plan-${event.event_id}`"
+              @click="emit('planning-create', event)"
+            >
+              <ListTodo :size="12" /> 创建规划任务
+            </button>
+          </div>
+        </div>
+        <button v-if="sortedEvents.length > 5" type="button" class="tc-more" @click="showAllEvents = !showAllEvents">
+          {{ showAllEvents ? '收起事件' : `显示全部 ${sortedEvents.length} 个事件` }}
+          <ChevronUp v-if="showAllEvents" :size="12" /><ChevronDown v-else :size="12" />
+        </button>
+      </template>
     </section>
 
+    <div v-if="!hasReminders" class="tc-all-clear" role="status" data-testid="transaction-center-empty">
+      <CheckCircle2 :size="16" />
+      <span>暂无需要处理的事项</span>
+    </div>
+
     <!-- (c) 时间冲突 -->
-    <section class="tc-section" aria-labelledby="tc-conflict-title">
+    <section v-if="conflictRows.length" class="tc-section" aria-labelledby="tc-conflict-title">
       <div class="tc-head">
         <h3 id="tc-conflict-title" class="tc-title"><TriangleAlert :size="14" /> 时间冲突</h3>
         <span class="tc-count">{{ conflictRows.length }} 处</span>
       </div>
-      <p v-if="!conflictRows.length" class="tc-empty-line">当前范围内，后端没有检测到时间冲突。</p>
-      <div v-else class="conflict-list">
+      <div class="conflict-list">
         <div v-for="(row, index) in visibleConflicts" :key="`${row.conflict.first_item_id}-${row.conflict.second_item_id}-${row.conflict.kind}`" class="conflict-card" :data-testid="`conflict-card-${index}`">
           <div class="conflict-head">
             <span class="conflict-kind">{{ conflictKindLabel(row.conflict) }}</span>
@@ -400,7 +415,6 @@ void formatInstantDate
             <span class="conflict-x">↔</span>
             <button type="button" class="conflict-title-btn" :disabled="busy" @click="emit('conflict-click', row.conflict.second_item_id)">{{ row.secondTitle }}</button>
           </div>
-          <p class="conflict-hint">点击任一项打开来源日程详情；冲突结论由后端计算。</p>
         </div>
       </div>
       <button v-if="conflictRows.length > 3" type="button" class="tc-more" @click="showAllConflicts = !showAllConflicts">
@@ -410,13 +424,12 @@ void formatInstantDate
     </section>
 
     <!-- (d) 待处理规划任务 -->
-    <section class="tc-section" aria-labelledby="tc-planning-title">
+    <section v-if="pendingPlanning.length" class="tc-section" aria-labelledby="tc-planning-title">
       <div class="tc-head">
         <h3 id="tc-planning-title" class="tc-title"><ListTodo :size="14" /> 待处理规划任务</h3>
         <span class="tc-count">{{ pendingPlanning.length }} 项</span>
       </div>
-      <p v-if="!pendingPlanning.length" class="tc-empty-line">暂无待处理的规划任务。可在招聘事件证据中为面试/笔试邀请创建规划任务。</p>
-      <div v-else class="planning-list">
+      <div class="planning-list">
         <button
           v-for="(task, index) in pendingPlanning"
           :key="task.task_id"
@@ -451,13 +464,12 @@ void formatInstantDate
     </section>
 
     <!-- (e) 即将到来的面试和笔试 -->
-    <section class="tc-section" aria-labelledby="tc-upcoming-title">
+    <section v-if="workspace.upcoming.length" class="tc-section" aria-labelledby="tc-upcoming-title">
       <div class="tc-head">
         <h3 id="tc-upcoming-title" class="tc-title"><CalendarClock :size="14" /> 即将到来的面试和笔试</h3>
         <span class="tc-count">{{ workspace.upcoming.length }} 项</span>
       </div>
-      <p v-if="!workspace.upcoming.length" class="tc-empty-line">未来 14 天内没有面试或笔试日程。</p>
-      <div v-else class="upcoming-list">
+      <div class="upcoming-list">
         <button
           v-for="(item, index) in workspace.upcoming"
           :key="item.item_id"
@@ -484,7 +496,7 @@ void formatInstantDate
       <div class="tc-head">
         <h3 id="tc-ai-title" class="tc-title"><Sparkles :size="14" /> AI 日程助手</h3>
       </div>
-      <p class="tc-desc">使用后端真实日程查找空闲时间，或为即将到来的面试、笔试生成不冲突的准备任务建议。</p>
+      <p class="tc-desc">查找空闲时间，或为即将到来的面试、笔试生成不冲突的准备任务建议。</p>
       <div class="ai-actions">
         <Button variant="outline" size="sm" class="!h-8 !text-[11px]" data-testid="assistant-find-free" :disabled="busy" @click="emit('open-free-slots')">
           <Search :size="13" /> 查找空闲时间
@@ -493,7 +505,7 @@ void formatInstantDate
           <Sparkles :size="13" /> 生成准备计划
         </Button>
       </div>
-      <p class="sched-hint">「生成准备计划」先基于真实空闲时间计算建议，只有你点击「创建准备任务」后才写入日程；也可交给 AI 助手深化，<strong>仍需你在助手页手动发送</strong>。不会自动发送或修改日程。</p>
+      <p class="sched-hint">生成建议后需你确认才会写入日程；交给 AI 助手也需手动发送。</p>
     </section>
   </aside>
 </template>
@@ -510,6 +522,11 @@ void formatInstantDate
 .tc-title { display: flex; align-items: center; gap: 5px; margin: 0; color: #2f314b; font-size: 12px; font-weight: 600; line-height: 1.45; }
 .tc-title svg { color: #6366f1; flex: 0 0 auto; }
 .tc-count { flex: 0 0 auto; padding: 1px 6px; border-radius: 999px; background: #f1f2f8; color: #6b7088; font-size: 9.5px; line-height: 1.6; white-space: nowrap; }
+.tc-count.is-attention { background: #fff1df; color: #8a5a12; font-weight: 600; }
+.tc-attention { display: flex; align-items: flex-start; gap: 5px; margin: 0; padding: 6px 8px; border: 1px solid #f0d6a8; border-radius: 8px; background: #fff8ec; color: #8a5a15; font-size: 10.5px; line-height: 1.55; }
+.tc-attention svg { flex: 0 0 auto; margin-top: 1px; }
+.tc-all-clear { display: flex; align-items: center; gap: 7px; margin: 10px 14px 4px; padding: 10px 12px; border: 1px dashed #d9dceb; border-radius: 9px; background: #fbfbfe; color: #555a76; font-size: 11.5px; line-height: 1.6; }
+.tc-all-clear svg { flex: 0 0 auto; color: #3f9a73; }
 .tc-desc { margin: 0; color: #6b6f89; font-size: 10.5px; line-height: 1.65; }
 .course-card { padding: 8px 10px; border: 1px solid #dfe3fb; border-radius: 9px; background: #f7f8ff; }
 .course-term { display: block; color: #373c69; font-size: 11.5px; font-weight: 600; line-height: 1.55; overflow-wrap: anywhere; }

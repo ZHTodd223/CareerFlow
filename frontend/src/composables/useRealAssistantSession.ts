@@ -18,13 +18,17 @@ const state = reactive<AssistantWorkspaceState>({ conversations: [], activeConve
 const runBySession = reactive<Record<string, string | undefined>>({})
 const controllers = new Map<string, AbortController>()
 const isInitializing = ref(false)
+const isOpeningConversation = ref(false)
 const loadError = ref<string | null>(null)
 const actionError = ref<string | null>(null)
 const approvalCandidates = ref<ApprovalCandidate[]>([])
 const approvalLoading = ref(false)
 const approvalError = ref<string | null>(null)
 let initializeStarted = false
+let initializePromise: Promise<void> | null = null
 let creatingSession = false
+// 会话导航令牌：用户主动切换/新建/删除或新的目标会话打开时递增，防止旧异步请求回写覆盖。
+let navigationToken = 0
 
 function errorText(error: unknown): string {
   if (error instanceof AssistantApiError) return error.message
@@ -150,26 +154,31 @@ function applyEventToConversation(conversation: AssistantConversation, event: As
   }
 }
 
-async function initialize(): Promise<void> {
-  if (isInitializing.value) return
+function initialize(): Promise<void> {
+  if (initializePromise) return initializePromise
+  const token = navigationToken
   isInitializing.value = true
   loadError.value = null
-  try {
-    const sessions = await assistantApi.listSessions()
-    state.conversations.splice(0, state.conversations.length, ...sessions)
-    if (!state.conversations.length) {
-      const created = await assistantApi.createSession()
-      state.conversations.unshift(created)
+  initializePromise = (async () => {
+    try {
+      const sessions = await assistantApi.listSessions()
+      state.conversations.splice(0, state.conversations.length, ...sessions)
+      if (!state.conversations.length) {
+        const created = await assistantApi.createSession()
+        state.conversations.unshift(created)
+      }
+      if (token === navigationToken && !state.conversations.some((item) => item.id === state.activeConversationId)) {
+        state.activeConversationId = state.conversations[0]?.id ?? ''
+      }
+    } catch (error) {
+      loadError.value = errorText(error)
+      for (const conversation of state.conversations) markApprovalStateUnavailable(conversation)
+    } finally {
+      isInitializing.value = false
+      initializePromise = null
     }
-    if (!state.conversations.some((item) => item.id === state.activeConversationId)) {
-      state.activeConversationId = state.conversations[0]?.id ?? ''
-    }
-  } catch (error) {
-    loadError.value = errorText(error)
-    for (const conversation of state.conversations) markApprovalStateUnavailable(conversation)
-  } finally {
-    isInitializing.value = false
-  }
+  })()
+  return initializePromise
 }
 
 async function refreshSession(sessionId: string, options: { silent?: boolean } = {}): Promise<void> {
@@ -184,7 +193,8 @@ async function refreshSession(sessionId: string, options: { silent?: boolean } =
 }
 
 const activeConversation = computed<AssistantConversation | null>(() => {
-  return state.conversations.find((conversation) => conversation.id === state.activeConversationId) ?? state.conversations[0] ?? null
+  // 严格按 activeConversationId 定位，避免目标会话打开失败时静默展示其他会话。
+  return state.conversations.find((conversation) => conversation.id === state.activeConversationId) ?? null
 })
 
 const isGenerating = computed(() => {
@@ -200,8 +210,15 @@ const activeAuthorizedCount = computed(() => {
   return Object.values(activeConversation.value.authorizations).filter((item) => item.status === 'authorized').length
 })
 
+function invalidateNavigation(): number {
+  navigationToken += 1
+  isOpeningConversation.value = false
+  return navigationToken
+}
+
 function selectConversation(id: string): boolean {
   if (!findConversation(id)) return false
+  invalidateNavigation()
   state.activeConversationId = id
   if (!runBySession[id]) void refreshSession(id, { silent: true })
   return true
@@ -219,6 +236,7 @@ function isReusableBlankConversation(conversation: AssistantConversation): boole
 
 async function createNewConversation(): Promise<string | null> {
   if (creatingSession) return null
+  const token = invalidateNavigation()
   const reusable = state.conversations.find((conversation) => isReusableBlankConversation(conversation))
   if (reusable) {
     state.activeConversationId = reusable.id
@@ -229,13 +247,38 @@ async function createNewConversation(): Promise<string | null> {
   try {
     const created = await assistantApi.createSession()
     replaceConversation(created, true)
-    state.activeConversationId = created.id
+    if (token === navigationToken) state.activeConversationId = created.id
     return created.id
   } catch (error) {
     actionError.value = errorText(error)
     return null
   } finally {
     creatingSession = false
+  }
+}
+
+/** 精确打开交接的目标会话：等待初始化完成，按会话 ID 拉取并加入列表；失败明确提示且不改选其他会话。 */
+async function openConversation(sessionId: string, failurePrefix = '无法打开目标会话'): Promise<boolean> {
+  if (!sessionId) return false
+  const token = invalidateNavigation()
+  actionError.value = null
+  // 目标会话尚未确认前不展示其他会话内容，避免旧岗位/历史会话短暂冒用。
+  if (state.activeConversationId !== sessionId) state.activeConversationId = ''
+  isOpeningConversation.value = true
+  try {
+    await initialize()
+    if (token !== navigationToken) return false
+    const session = await assistantApi.getSession(sessionId)
+    if (token !== navigationToken) return false
+    replaceConversation(session, true)
+    state.activeConversationId = session.id
+    return true
+  } catch (error) {
+    if (token !== navigationToken) return false
+    actionError.value = `${failurePrefix}：${errorText(error)}`
+    return false
+  } finally {
+    if (token === navigationToken) isOpeningConversation.value = false
   }
 }
 
@@ -267,6 +310,7 @@ async function deleteConversation(id: string): Promise<boolean> {
     actionError.value = errorText(error)
     return false
   }
+  invalidateNavigation()
   const index = state.conversations.findIndex((item) => item.id === id)
   if (index >= 0) state.conversations.splice(index, 1)
   if (state.activeConversationId === id) {
@@ -520,6 +564,7 @@ export function useRealAssistantSession() {
     isAwaitingAuthorization,
     activeAuthorizedCount,
     isInitializing,
+    isOpeningConversation,
     loadError,
     actionError,
     retryInitialization: () => void initialize(),
@@ -529,6 +574,7 @@ export function useRealAssistantSession() {
     loadApprovalCandidates,
     createApproval,
     selectConversation,
+    openConversation,
     createNewConversation,
     renameConversation,
     deleteConversation,

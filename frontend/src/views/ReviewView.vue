@@ -309,7 +309,7 @@ onMounted(() => {
   <main class="review-page" data-testid="review-page">
     <div v-if="controller.isMock" class="mock-mode-banner" role="status" data-testid="review-mock-banner">
       <span class="mock-pill">{{ REVIEW_MODE_LABEL }}</span>
-      <span>当前使用合成投递、反馈与简历数据；不请求真实后端或模型，所有操作仅保存在本页面内存，不代表任何真实经历。</span>
+      <span>当前使用合成数据，所有操作仅保存在本页面内存，不代表任何真实经历；不调用模型或请求真实业务接口。</span>
     </div>
 
     <header class="review-hero">
@@ -355,13 +355,15 @@ onMounted(() => {
           </button>
         </div>
       </div>
-      <p class="scope-note" data-testid="review-scope-note">
-        统计时间范围：按<strong>投递记录创建时间</strong>筛选（{{ activeRange === '7d' ? '最近 7 天' : activeRange === '30d' ? '最近 30 天' : '全部记录' }}<template v-if="rangeDetail"> · {{ rangeDetail }}</template>），仅用于上方 4 张统计卡与当前求职阶段分布；
-        状态与阶段分布是这些记录的<strong>当前状态</strong>，不是历史转化率。
-      </p>
-      <p class="scope-note scope-note--secondary" data-testid="review-all-scope-note">
-        时间筛选不影响下方「反馈与经验记录」与「可选复盘记录」：两处按服务端已读取投递展示（达到读取上限时会明确提示），不受统计时间范围控制。
-      </p>
+      <div class="scope-line">
+        <p class="scope-note" data-testid="review-scope-note">
+          按<strong>投递创建时间</strong>统计（{{ activeRange === '7d' ? '最近 7 天' : activeRange === '30d' ? '最近 30 天' : '全部记录' }}<template v-if="rangeDetail"> · {{ rangeDetail }}</template>）
+        </p>
+        <details class="scope-details" data-testid="review-all-scope-note">
+          <summary>统计口径</summary>
+          <p>时间范围仅影响上方统计卡与当前阶段分布；状态分布是当前状态，不是历史转化率。下方反馈与可选复盘记录不受时间范围限制，达到读取上限时会提示。</p>
+        </details>
+      </div>
 
       <div class="stat-grid" aria-label="求职数据统计">
         <article class="stat-card surface-card" data-testid="review-stat-total">
@@ -369,7 +371,7 @@ onMounted(() => {
           <div class="stat-copy">
             <span class="stat-label">累计投递记录</span>
             <strong class="stat-value" data-testid="review-stat-total-value">{{ stats ? stats.application_count : '—' }}</strong>
-            <span class="stat-sub">{{ controller.overviewError ? '暂不可用' : controller.overviewLoading || !stats ? '加载中…' : '所选统计范围内创建的记录' }}</span>
+            <span class="stat-sub">{{ controller.overviewError ? '暂不可用' : controller.overviewLoading || !stats ? '加载中…' : '所选范围内创建' }}</span>
           </div>
         </article>
         <article class="stat-card surface-card" data-testid="review-stat-interviewing">
@@ -377,7 +379,7 @@ onMounted(() => {
           <div class="stat-copy">
             <span class="stat-label">面试中</span>
             <strong class="stat-value" data-testid="review-stat-interviewing-value">{{ stats ? stats.interviewing_count : '—' }}</strong>
-            <span class="stat-sub">{{ controller.overviewError ? '暂不可用' : '当前状态 · 面试中' }}</span>
+            <span class="stat-sub">{{ controller.overviewError ? '暂不可用' : '当前状态' }}</span>
           </div>
         </article>
         <article class="stat-card surface-card" data-testid="review-stat-offered">
@@ -385,7 +387,7 @@ onMounted(() => {
           <div class="stat-copy">
             <span class="stat-label">已获 Offer</span>
             <strong class="stat-value" data-testid="review-stat-offered-value">{{ stats ? stats.offered_count : '—' }}</strong>
-            <span class="stat-sub">{{ controller.overviewError ? '暂不可用' : '当前状态 · 已获 Offer' }}</span>
+            <span class="stat-sub">{{ controller.overviewError ? '暂不可用' : '当前状态' }}</span>
           </div>
         </article>
         <article class="stat-card surface-card" data-testid="review-stat-feedback">
@@ -393,7 +395,7 @@ onMounted(() => {
           <div class="stat-copy">
             <span class="stat-label">招聘方反馈</span>
             <strong class="stat-value" data-testid="review-stat-feedback-value">{{ stats ? stats.recruiter_feedback_count : '—' }}</strong>
-            <span class="stat-sub">{{ controller.overviewError ? '暂不可用' : `所选记录下 · 另有其他来源 ${stats ? stats.feedback_count - stats.recruiter_feedback_count : '—'} 条` }}</span>
+            <span class="stat-sub">{{ controller.overviewError ? '暂不可用' : `另有其他来源 ${stats ? stats.feedback_count - stats.recruiter_feedback_count : '—'} 条` }}</span>
           </div>
         </article>
       </div>
@@ -403,7 +405,6 @@ onMounted(() => {
         <div class="overview-error__copy">
           <strong>概览数据暂不可用</strong>
           <p>{{ controller.overviewError }}</p>
-          <p class="overview-error__hint">真实模式不会在接口失败时静默回退 Mock；请确认后端服务后重试。</p>
         </div>
         <Button variant="outline" size="sm" :disabled="controller.overviewLoading" @click="refreshOverview">
           <RefreshCw :size="13" /> 重试
@@ -427,7 +428,7 @@ onMounted(() => {
           <div class="card-head">
             <div>
               <h3 class="card-title">当前求职阶段分布</h3>
-              <p class="card-sub">按当前状态聚合 · 所选统计范围内</p>
+              <p class="card-sub">所选统计范围内 · 当前状态</p>
             </div>
             <span class="card-tag">当前状态</span>
           </div>
@@ -442,7 +443,7 @@ onMounted(() => {
                 <span class="status-count"><strong>{{ row.count }}</strong><small>占 {{ row.percent }}%</small></span>
               </li>
             </ul>
-            <p class="chart-note">只展示现有投递状态机中的 6 种当前状态及数量。当前状态分布不代表历史转化率，也不表示每个阶段都曾到达。</p>
+            <p class="chart-note">仅展示当前状态的数量，不代表历史转化率。</p>
           </template>
         </article>
 
@@ -450,7 +451,7 @@ onMounted(() => {
           <div class="card-head">
             <div>
               <h3 class="card-title">反馈与经验记录 <span class="card-count">{{ controller.overview?.feedbacks_truncated ? '最近' : '全部' }} {{ feedbackList.length }} 条</span></h3>
-              <p class="card-sub" data-testid="review-feedback-scope">{{ controller.overview?.feedbacks_truncated ? '最近已加载的反馈' : '全部投递的反馈' }} · 不随统计时间范围筛选 · 关联岗位及企业</p>
+              <p class="card-sub" data-testid="review-feedback-scope">{{ controller.overview?.feedbacks_truncated ? '最近已加载的反馈' : '全部投递的反馈' }} · 不受时间范围影响</p>
             </div>
             <Button
               size="sm"
@@ -462,13 +463,13 @@ onMounted(() => {
               <MessageSquarePlus :size="13" /> 新增反馈
             </Button>
           </div>
-          <p class="feedback-note">反馈不改变投递状态或状态历史；招聘方明确反馈、个人总结与来源待核实必须能分开看。</p>
+          <p class="feedback-note">反馈仅作复盘素材，不改变投递状态或状态历史。</p>
           <div v-if="!controller.overview && controller.overviewLoading" class="card-loading"><LoaderCircle :size="16" class="spin" /> 正在加载反馈记录…</div>
           <div v-else-if="!controller.overview" class="card-empty">反馈记录暂不可用</div>
           <div v-else-if="!feedbackList.length" class="feedback-empty" data-testid="review-feedback-empty">
             <MessageSquareText :size="22" />
             <p>还没有反馈记录。</p>
-            <span>真实反馈能让复盘更有依据；没有反馈时可以留空，不必编造原因。</span>
+            <span>真实反馈能让复盘更有依据；没有真实反馈时可以不填。</span>
           </div>
           <template v-else>
             <ul class="feedback-list" data-testid="review-feedback-list">
@@ -504,7 +505,7 @@ onMounted(() => {
             <h2 id="review-ai-title" class="section-heading">AI 求职复盘</h2>
           </div>
         </div>
-        <p class="ai-head-note">明确授权后只调用一次模型 · 事实、推测与证据分开呈现</p>
+        <p class="ai-head-note">明确授权后生成 · 事实、推测与证据分开呈现</p>
       </div>
 
       <template v-if="controller.overview">
@@ -521,11 +522,11 @@ onMounted(() => {
         <div class="ai-generate-row">
           <div class="ai-generate-copy">
             <template v-if="!selectedIds.length">先选择要分析的投递记录。</template>
-            <template v-else-if="controller.preparationLoading">正在核对所选记录与当前简历版本…</template>
+            <template v-else-if="controller.preparationLoading">正在核对所选记录与当前简历…</template>
             <template v-else-if="controller.preparationError">数据范围核对失败，请重试后再授权。</template>
-            <template v-else-if="selectedFreshPreparation?.insufficient_data">数据不足，已禁止生成；不会调用模型。</template>
-            <template v-else-if="selectedFreshPreparation">已选择 {{ selectedIds.length }} 条记录；点击后还需在弹窗中明确授权。</template>
-            <template v-else>正在准备授权所需的数据范围…</template>
+            <template v-else-if="selectedFreshPreparation?.insufficient_data">数据不足，无法生成复盘。</template>
+            <template v-else-if="selectedFreshPreparation">已选择 {{ selectedIds.length }} 条记录；点击后需在弹窗中明确授权。</template>
+            <template v-else>正在准备本次数据范围…</template>
           </div>
           <Button
             size="sm"
@@ -543,7 +544,7 @@ onMounted(() => {
           <LoaderCircle :size="16" class="spin" />
           <div>
             <strong>模型请求进行中…</strong>
-            <p>完成前不会再次调用模型；如期间修改选择，旧结果会被丢弃且不会用于新选择。取消授权不会重新调用模型。</p>
+            <p>完成前不会重复调用模型；期间修改选择会丢弃旧结果。</p>
           </div>
         </div>
         <div v-if="visibleResult" class="result-wrap">
@@ -551,7 +552,7 @@ onMounted(() => {
         </div>
         <div v-else-if="!controller.generating" class="ai-empty-hint">
           <Sparkles :size="15" />
-          生成后，这里会分区展示：本次复盘摘要、有事实依据的发现、待验证的推测、下一步建议、岗位搜索调整建议、证据引用及校验警告。
+          生成后在这里查看复盘摘要、发现、推测、建议与证据。
         </div>
       </template>
       <div v-else-if="controller.overviewLoading" class="card-loading"><LoaderCircle :size="16" class="spin" /> 正在加载复盘所需数据…</div>
@@ -564,17 +565,17 @@ onMounted(() => {
           <span class="eyebrow">04 · NEXT ACTIONS</span>
           <h2 id="review-actions-title" class="section-heading">下一步行动</h2>
         </div>
-        <p class="actions-safety">只来自本次实际复盘结果 · 不自动搜索、发信、修改简历/意向或创建日程/投递</p>
+        <p class="actions-safety">仅来自本次复盘结果，不自动执行任何操作</p>
       </div>
       <template v-if="visibleResult && analysis">
         <div v-if="!visibleResult.is_current" class="actions-stale">
           <TriangleAlert :size="15" /> 当前结果已过期，不能应用其中的建议；请重新选择并明确授权生成。
         </div>
         <template v-else>
-          <div v-if="!hasActionableItems" class="actions-empty">本次复盘没有给出可执行的建议；可以补充更多真实反馈后重新生成。</div>
+          <div v-if="!hasActionableItems" class="actions-empty">本次复盘没有可执行的建议；可补充真实反馈后重新生成。</div>
           <div v-if="searchSuggestions.length" class="action-group">
             <h3 class="action-title">应用岗位搜索建议</h3>
-            <p class="action-hint">点击后只把关键词、城市与招聘类型预填到岗位探索，不自动发起搜索，也不写长期偏好。</p>
+            <p class="action-hint">只预填到岗位探索，不自动搜索，也不写长期偏好。</p>
             <div class="action-list">
               <article v-for="(suggestion, index) in searchSuggestions" :key="suggestion.suggestion_id || index" class="action-item">
                 <div class="action-item__copy">
@@ -595,7 +596,7 @@ onMounted(() => {
           </div>
           <div v-if="assistantActions.length" class="action-group">
             <h3 class="action-title">让 AI 助手协助制定提升计划</h3>
-            <p class="action-hint">只把自然语言提示词预填到 AI 助手输入框，由你检查后主动发送；不自动发送，也不自动授予任何授权。</p>
+            <p class="action-hint">只预填提示词到 AI 助手，由你检查后手动发送，不自动授权。</p>
             <div class="action-list">
               <article v-for="action in assistantActions" :key="action.key" class="action-item">
                 <div class="action-item__copy">
@@ -616,7 +617,7 @@ onMounted(() => {
           </div>
         </template>
       </template>
-      <div v-else class="actions-empty">完成一次 AI 复盘后，这里会根据本次实际结果列出可执行动作。</div>
+      <div v-else class="actions-empty">完成一次 AI 复盘后，这里会列出可执行动作。</div>
     </section>
 
     <ReviewFeedbackDialog
@@ -667,9 +668,14 @@ onMounted(() => {
 .range-tab:hover { color: #4f46e5; }
 .range-tab.is-active { background: #eef0ff; color: #4f46e5; font-weight: 600; }
 .range-tab:focus-visible { outline: 2px solid rgba(99, 102, 241, 0.4); outline-offset: 1px; }
-.scope-note { margin: 6px 0 0; color: #7f839a; font-size: 10.5px; line-height: 1.7; }
-.scope-note--secondary { margin-top: 2px; color: #8a8ea4; }
+.scope-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 6px; }
+.scope-note { margin: 0; color: #7f839a; font-size: 10.5px; line-height: 1.7; }
 .scope-note strong { color: #5a5f80; font-weight: 600; }
+.scope-details { color: #8a8ea4; font-size: 10px; line-height: 1.7; }
+.scope-details summary { cursor: pointer; color: #6366f1; font-size: 10px; list-style: none; }
+.scope-details summary::-webkit-details-marker { display: none; }
+.scope-details summary::before { content: 'ⓘ '; }
+.scope-details p { margin: 3px 0 0; max-width: 720px; }
 .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
 .stat-card { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 13px 14px; }
 .stat-icon { display: flex; width: 38px; height: 38px; flex: 0 0 auto; align-items: center; justify-content: center; border-radius: 11px; }

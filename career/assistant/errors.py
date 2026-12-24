@@ -46,8 +46,13 @@ class AssistantTrustedResumeManagedError(AssistantError):
     """已启用服务端确认简历记录，宿主不能再注入另一份简历事实。"""
 
 
+class AssistantApplicationBindingConflictError(AssistantError):
+    """会话与投递记录的绑定不存在、被占用或可信岗位快照不一致。"""
+
+
 __all__ = [
     "AssistantAgentUnavailableError",
+    "AssistantApplicationBindingConflictError",
     "AssistantApprovalUnavailableError",
     "AssistantConfirmedResumeRequiredError",
     "AssistantError",

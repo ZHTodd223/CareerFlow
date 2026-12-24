@@ -21,7 +21,7 @@ const items = computed(() =>
 
 <template>
   <div v-if="items.length" class="evidence-list" data-testid="review-evidence-list">
-    <div class="evidence-caption"><FileSearch :size="12" /> 证据引用（可展开查看原文与来源）</div>
+    <div class="evidence-caption"><FileSearch :size="12" /> 证据引用</div>
     <details v-for="item in items" :key="item.key" class="evidence" data-testid="review-evidence-item">
       <summary>
         <ChevronRight :size="13" class="chev" />

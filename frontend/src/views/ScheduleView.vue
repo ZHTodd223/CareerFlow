@@ -89,6 +89,7 @@ const {
   notice,
   isMock,
   loadWorkspace,
+  refreshWorkspace,
   clearFeedback,
   createItem,
   updateItem,
@@ -333,7 +334,14 @@ function handleEditFromDetail(item: ScheduleItem): void {
 }
 
 async function handleDeleteItem(itemId: string): Promise<void> {
-  const ok = await deleteItem(itemId)
+  const target = detailItem.value
+  if (!target || target.item_id !== itemId) {
+    detailItemId.value = null
+    await refreshWorkspace()
+    error.value = '日程详情已失效，已重新加载工作区，请重新打开后再操作。'
+    return
+  }
+  const ok = await deleteItem(itemId, target.updated_at)
   if (ok) detailItemId.value = null
 }
 
@@ -801,12 +809,12 @@ void describeConflictDetail
   <main class="schedule-page" data-testid="schedule-page">
     <div v-if="isMock" class="mock-mode-banner" role="status" data-testid="schedule-mock-banner">
       <span class="mock-pill">{{ SCHEDULE_MODE_LABEL }}</span>
-      <span>当前使用合成日程、课程表与邮件数据，所有操作仅保存在本页面内存；不访问真实后端、邮箱或模型，也不会发送任何邮件。</span>
+      <span>当前使用合成日程、课程表与邮件数据，所有操作仅保存在本页面内存；不访问真实邮箱或模型，也不会发送任何邮件。</span>
     </div>
 
     <div class="page-top">
       <div class="page-top-copy">
-        <p class="page-top-sub">统一管理课程、面试、笔试与准备任务；冲突和空闲时间均由后端基于真实日程计算。</p>
+        <p class="page-top-sub">统一管理课程、面试、笔试与准备任务。</p>
         <p class="page-top-meta">
           <span class="meta-pill">时区 {{ activeTimezone }}</span>
           <span class="meta-pill">按实际分钟排布 · 24 小时时间轴</span>
@@ -857,7 +865,6 @@ void describeConflictDetail
       <Button variant="outline" size="sm" :disabled="loading" @click="retryLoad">
         <RefreshCw :size="13" /> 重试
       </Button>
-      <p class="page-state-hint">真实模式不会在接口失败时自动降级为 Mock。</p>
     </div>
 
     <template v-else-if="workspace">
@@ -890,7 +897,7 @@ void describeConflictDetail
           <div class="stat-copy">
             <span class="stat-label">本周面试</span>
             <strong class="stat-value" data-testid="stat-week-interviews-value">{{ workspace.summary.week_interview_count }}</strong>
-            <span class="stat-sub">当前自然周 · 后端统计</span>
+            <span class="stat-sub">当前自然周</span>
           </div>
         </article>
         <article class="stat-card surface-card" data-testid="stat-pending">
@@ -909,7 +916,7 @@ void describeConflictDetail
           <div class="stat-copy">
             <span class="stat-label">时间冲突</span>
             <strong class="stat-value" data-testid="stat-conflicts-value">{{ workspace.summary.conflict_count }}</strong>
-            <span class="stat-sub">当前显示范围 · 后端检测</span>
+            <span class="stat-sub">当前显示范围</span>
           </div>
         </article>
       </section>

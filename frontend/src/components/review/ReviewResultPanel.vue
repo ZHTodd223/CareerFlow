@@ -88,10 +88,10 @@ const reviewTime = computed(() => {
         <li v-for="(issue, index) in sanitizedIssues" :key="index">{{ issue }}</li>
       </ul>
       <p v-if="review.status === 'failed'" class="muted">
-        原有投递记录与反馈未受影响；本次没有可展示的复盘结论。可以稍后重试，或补充真实反馈后再生成。
+        投递记录与反馈未受影响；可稍后重试，或补充真实反馈后再生成。
       </p>
       <p v-if="review.status === 'insufficient_data'" class="muted">
-        未调用模型：系统自动写入的状态推进原因不计入分析素材。请先新增真实反馈或个人总结（没有反馈可以留空），或改选有记录的投递。
+        未调用模型：系统自动写入的状态推进原因不计入分析素材，请补充真实反馈或改选其他有记录的投递。
       </p>
     </div>
 
@@ -106,7 +106,7 @@ const reviewTime = computed(() => {
         <ul class="note-list">
           <li v-for="(note, index) in sanitizedVersionNotes" :key="index">{{ note }}</li>
         </ul>
-        <p class="muted">本次只使用当前已确认简历，不代表历史投递时使用的简历版本。</p>
+        <p class="muted">本次使用当前已确认简历，不代表历史投递时使用的版本。</p>
       </section>
 
       <section class="result-section" aria-labelledby="review-findings-title" data-testid="review-findings-section">
@@ -126,7 +126,7 @@ const reviewTime = computed(() => {
           <Lightbulb :size="14" /> 待验证的推测
           <span class="count">{{ analysis.hypotheses.length }} 条</span>
         </h3>
-        <p class="section-hint">以下只是可能原因，不是招聘方结论，也不作为事实依据。</p>
+        <p class="section-hint">仅为可能原因，不是招聘方结论，也不作为事实依据。</p>
         <p v-if="!analysis.hypotheses.length" class="muted">本次没有需要验证的推测。</p>
         <article v-for="(hypothesis, index) in analysis.hypotheses" :key="index" class="hypothesis">
           <p class="hypothesis__statement">{{ displayIssue(hypothesis.statement) }}</p>
@@ -161,7 +161,7 @@ const reviewTime = computed(() => {
           <Search :size="14" /> 岗位搜索调整建议
           <span class="count">{{ analysis.search_suggestions.length }} 条</span>
         </h3>
-        <p class="section-hint">只有正向条件（关键词 / 城市 / 招聘类型）；不会自动搜索，也不会把一次拒绝变成永久排除。</p>
+        <p class="section-hint">仅正向条件与建议，不会自动搜索。</p>
         <p v-if="!analysis.search_suggestions.length" class="muted">本次没有搜索调整建议。</p>
         <article v-for="(suggestion, index) in analysis.search_suggestions" :key="suggestion.suggestion_id || index" class="suggestion">
           <div class="suggestion__chips">
@@ -192,8 +192,8 @@ const reviewTime = computed(() => {
         <CheckCircle2 :size="14" /> 本次展示的 {{ response.evidence.length }} 条证据引用均已通过逐字核对。
       </p>
       <p class="muted">
-        逐字核对只能证明原文在所选记录中存在，不能证明结论一定正确；请结合自己的判断核对后使用。
-        <template v-if="hasWarnings"> 有警告或过期提示时，相关结论不作为已确认事实。</template>
+        逐字核对只证明原文存在，不证明结论正确，请自行判断。
+        <template v-if="hasWarnings">有警告或过期提示时，相关结论不作为已确认事实。</template>
       </p>
     </section>
 

@@ -36,15 +36,21 @@ class ApplicationTrustedCreateRequest(BaseModel):
     note: str = Field(default="", max_length=2000)
 
 
+ApplicationAssistantPurpose = Literal["analysis", "materials", "approval"]
+
+
 class ApplicationAssistantHandoffRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    session_id: str = Field(min_length=1, max_length=200)
+    session_id: str | None = Field(default=None, min_length=1, max_length=200)
+    purpose: ApplicationAssistantPurpose = "analysis"
 
 
 class ApplicationAssistantHandoffResponse(BaseModel):
     session_id: str
     application_id: str
+    purpose: ApplicationAssistantPurpose = "analysis"
+    reused: bool = False
     job_identity: str
     snapshot_hash: str
     stored_count: int
@@ -200,6 +206,7 @@ __all__ = [
     "ApplicationActionResponse",
     "ApplicationAssistantHandoffRequest",
     "ApplicationAssistantHandoffResponse",
+    "ApplicationAssistantPurpose",
     "ApplicationDetailResponse",
     "ApplicationFeedbackResponse",
     "ApplicationListItemResponse",

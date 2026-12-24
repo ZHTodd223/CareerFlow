@@ -55,6 +55,7 @@ from career.review.models import (
 from career.workflows.errors import ApplicationApprovalRequiredError
 from career.assistant.errors import (
     AssistantAgentUnavailableError,
+    AssistantApplicationBindingConflictError,
     AssistantApprovalUnavailableError,
     AssistantConfirmedResumeRequiredError,
     AssistantInvalidRequestError,
@@ -166,6 +167,7 @@ ERROR_MAPPINGS: dict[type[Exception], tuple[int, str]] = {
     AssistantMessageNotFoundError: (404, "assistant_message_not_found"),
     AssistantRequestNotFoundError: (404, "assistant_request_not_found"),
     AssistantRequestConflictError: (409, "assistant_request_conflict"),
+    AssistantApplicationBindingConflictError: (409, "assistant_application_binding_conflict"),
     AssistantSessionBusyError: (409, "assistant_session_busy"),
     AssistantAgentUnavailableError: (503, "assistant_agent_unavailable"),
     AssistantConfirmedResumeRequiredError: (409, "confirmed_resume_required"),

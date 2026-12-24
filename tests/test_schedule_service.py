@@ -7,6 +7,7 @@ from career.schedule import FreeSlot, ScheduleItem, ScheduleService, TimeRange
 from career.schedule.conflict import MAX_BUFFER_MINUTES, detect_conflicts
 from career.schedule.models import (
     ConflictKind,
+    ScheduleConcurrencyError,
     ScheduleFlexibility,
     ScheduleKind,
     ScheduleValidationError,
@@ -84,6 +85,20 @@ class MemoryRepositoryTests(unittest.TestCase):
         self.repository.create(self.item)
         self.assertEqual(self.repository.get(self.item.item_id), self.item)
 
+    def test_delete_with_expected_version_rejects_stale_and_keeps_newer_item(self):
+        self.repository.create(self.item)
+        newer = self.item.model_copy(
+            update={"title": "其他页面修改后的日程", "updated_at": FIXED + timedelta(seconds=1)}
+        )
+        self.repository.update(newer)
+        with self.assertRaises(ScheduleConcurrencyError):
+            self.repository.delete(self.item.item_id, expected_updated_at=self.item.updated_at)
+        self.assertEqual(self.repository.get(self.item.item_id), newer)
+        self.assertTrue(
+            self.repository.delete(self.item.item_id, expected_updated_at=newer.updated_at)
+        )
+        self.assertIsNone(self.repository.get(self.item.item_id))
+
     def test_list_all_returns_isolated_copies_in_insertion_order(self):
         second = make_item("synthetic-2", at(hour=8), at(hour=8, minute=30))
         self.repository.create(self.item)
@@ -121,6 +136,19 @@ class ServiceCrudTests(unittest.TestCase):
         self.assertIsNone(self.service.get("synthetic-1"))
         self.assertFalse(self.service.delete("synthetic-1"))
         self.assertEqual(self.service.list_between(window), [])
+
+    def test_delete_version_check_delegates_and_blocks_stale(self):
+        item = make_item("synthetic-1", at(hour=10), at(hour=11))
+        self.service.create(item)
+        newer = item.model_copy(update={"updated_at": item.updated_at + timedelta(seconds=1)})
+        self.service.update(newer, expected_updated_at=item.updated_at)
+        with self.assertRaises(ScheduleConcurrencyError):
+            self.service.delete(item.item_id, expected_updated_at=item.updated_at)
+        self.assertEqual(self.service.get(item.item_id), newer)
+        self.assertTrue(
+            self.service.delete(item.item_id, expected_updated_at=newer.updated_at)
+        )
+        self.assertIsNone(self.service.get(item.item_id))
 
     def test_crud_error_semantics_delegate_to_repository(self):
         item = make_item("synthetic-1", at(hour=10), at(hour=11))

@@ -10,6 +10,7 @@ from career.business_services import (
     FavoriteService,
     build_business_services,
 )
+from career.assistant.service import AssistantService
 from career.api.errors import (
     TrustedMaterialContextConflictError,
     TrustedMaterialContextMissingError,
@@ -120,10 +121,37 @@ def get_dashboard_workspace(request: Request) -> DashboardWorkspaceService:
     return service
 
 
+def _verify_material_session_binding(
+    assistant_service: AssistantService,
+    *,
+    session_id: str,
+    application,
+    context: TrustedMaterialContext,
+) -> None:
+    """材料和投递必须绑定同一会话归属与同一可信岗位快照，拒绝串用其他投递会话。"""
+    binding = assistant_service.verify_application_session_binding(
+        session_id,
+        application.application_id,
+        allowed_purposes=("analysis", "materials"),
+    )
+    if binding["job_identity"] != application.job.identity:
+        raise TrustedMaterialContextConflictError(
+            "当前会话绑定的岗位与投递记录不一致，请重新从投递管理交接后再操作。"
+        )
+    if (
+        binding["snapshot_hash"] != job_snapshot_hash(context.job)
+        or JobSnapshot.from_job(context.job) != application.job
+    ):
+        raise TrustedMaterialContextConflictError(
+            "当前会话绑定的可信岗位快照与投递记录不一致，请重新从投递管理核对并交接后再操作。"
+        )
+
+
 def get_trusted_material_context(
     payload: MaterialGenerateRequest,
     applications: ApplicationService = Depends(get_application_service),
     provider: TrustedMaterialContextProvider = Depends(get_trusted_material_provider),
+    assistant_service: AssistantService = Depends(get_assistant_service),
 ) -> TrustedMaterialContext:
     """先按 application_id 找服务端投递，再按会话与该岗位 identity 取可信简历/岗位。"""
     application = applications.get(payload.application_id)
@@ -137,6 +165,12 @@ def get_trusted_material_context(
         raise TrustedMaterialContextMissingError(
             "当前会话缺少服务端已确认简历或可信岗位，请先在会话中完成简历确认并保存岗位。"
         )
+    _verify_material_session_binding(
+        assistant_service,
+        session_id=payload.session_id,
+        application=application,
+        context=context,
+    )
     # 模型调用前的授权与快照一致性校验：用户所见版本必须与可信上下文及投递快照完全一致。
     resume_confirmed_at = context.resume.confirmed_at
     if resume_confirmed_at.tzinfo is None or resume_confirmed_at.utcoffset() is None:
@@ -162,6 +196,7 @@ def get_trusted_material_draft_context(
     materials: MaterialRecordService = Depends(get_material_service),
     applications: ApplicationService = Depends(get_application_service),
     provider: TrustedMaterialContextProvider = Depends(get_trusted_material_provider),
+    assistant_service: AssistantService = Depends(get_assistant_service),
 ) -> TrustedMaterialContext:
     """编辑草稿时按材料所属投递定位岗位，并从服务端可信会话读取已确认简历。"""
     material = materials.get(material_id)
@@ -178,4 +213,10 @@ def get_trusted_material_draft_context(
         raise TrustedMaterialContextMissingError(
             "当前会话缺少服务端已确认简历或可信岗位，请先在会话中完成简历确认并保存岗位。"
         )
+    _verify_material_session_binding(
+        assistant_service,
+        session_id=payload.session_id,
+        application=application,
+        context=context,
+    )
     return context

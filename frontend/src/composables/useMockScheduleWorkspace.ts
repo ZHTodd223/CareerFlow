@@ -179,12 +179,16 @@ export function useMockScheduleWorkspace(timeZone: string): ScheduleWorkspaceCon
     return Boolean(result)
   }
 
-  async function deleteItem(itemId: string): Promise<boolean> {
+  async function deleteItem(itemId: string, expectedUpdatedAt: string): Promise<boolean> {
     const result = await runAction('item-delete', async () => {
       const index = state.items.findIndex((candidate) => candidate.item_id === itemId)
       if (index === -1) throw new Error('日程不存在或已被删除。')
       if (state.items[index].kind === 'course' || state.courseItemIds.has(itemId)) {
         throw new Error('课程日程由课程表维护，请移除或替换课程表。')
+      }
+      if (state.items[index].updated_at !== expectedUpdatedAt) {
+        rebuild(lastRange)
+        throw new Error('数据已变化：该日程已被更新，已重新加载，请核对后再决定是否删除。')
       }
       state.items.splice(index, 1)
       notice.value = '演示模式：日程已删除。'

@@ -159,6 +159,18 @@ class AssistantStore:
                         created_at TEXT NOT NULL,
                         PRIMARY KEY (session_id, scope)
                     );
+                    CREATE TABLE IF NOT EXISTS assistant_application_bindings (
+                        application_id TEXT NOT NULL,
+                        purpose TEXT NOT NULL,
+                        session_id TEXT NOT NULL UNIQUE REFERENCES assistant_sessions(id) ON DELETE CASCADE,
+                        job_identity TEXT NOT NULL,
+                        snapshot_hash TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY (application_id, purpose)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_assistant_application_bindings_session
+                        ON assistant_application_bindings(session_id);
                     """
                 )
                 self._ensure_request_columns(connection)
@@ -253,6 +265,69 @@ class AssistantStore:
         with self._connection() as connection:
             cursor = connection.execute("DELETE FROM assistant_sessions WHERE id = ?", (session_id,))
             return cursor.rowcount == 1
+
+    # ---- 投递与会话的稳定绑定 -------------------------------------------
+
+    @staticmethod
+    def _binding_from_row(row: sqlite3.Row | None) -> dict | None:
+        return dict(row) if row is not None else None
+
+    def get_application_binding(self, application_id: str, purpose: str) -> dict | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM assistant_application_bindings WHERE application_id = ? AND purpose = ?",
+                (application_id, purpose),
+            ).fetchone()
+        return self._binding_from_row(row)
+
+    def get_binding_for_session(self, session_id: str) -> dict | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM assistant_application_bindings WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return self._binding_from_row(row)
+
+    def bind_application_session(
+        self,
+        *,
+        application_id: str,
+        purpose: str,
+        session_id: str,
+        job_identity: str,
+        snapshot_hash: str,
+    ) -> dict | None:
+        """按投递 ID + 用途记录唯一会话绑定；返回 None 表示会话不存在或已绑定其他投递/用途。"""
+        now = utc_now()
+        with self._connection() as connection:
+            owner = connection.execute(
+                "SELECT application_id, purpose FROM assistant_application_bindings WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            if owner is not None and (
+                owner["application_id"] != application_id or owner["purpose"] != purpose
+            ):
+                return None
+            session_row = connection.execute(
+                "SELECT 1 FROM assistant_sessions WHERE id = ?",
+                (session_id,),
+            ).fetchone()
+            if session_row is None:
+                return None
+            try:
+                connection.execute(
+                    "DELETE FROM assistant_application_bindings WHERE application_id = ? AND purpose = ?",
+                    (application_id, purpose),
+                )
+                connection.execute(
+                    "INSERT INTO assistant_application_bindings "
+                    "(application_id, purpose, session_id, job_identity, snapshot_hash, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (application_id, purpose, session_id, job_identity, snapshot_hash, now, now),
+                )
+            except sqlite3.IntegrityError:
+                return None
+        return self.get_binding_for_session(session_id)
 
     # ---- 消息 ----------------------------------------------------------
 
