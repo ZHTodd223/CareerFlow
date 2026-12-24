@@ -20,3 +20,7 @@ class JobImportError(JobExplorationError):
 
 class JobExplorationInvalidRequestError(JobExplorationError):
     """请求参数不满足业务规则。"""
+
+
+class JobRegistryPersistenceError(JobExplorationError):
+    """可信岗位登记文件读写失败；原文件或原记录未被覆盖。"""

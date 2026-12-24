@@ -129,6 +129,9 @@ class FavoriteRepository(ABC):
     def add(self, favorite: JobFavorite) -> JobFavorite: ...
 
     @abstractmethod
+    def get(self, job_identity: str, *, user_id: str = "local") -> JobFavorite | None: ...
+
+    @abstractmethod
     def remove(self, job_identity: str, *, user_id: str = "local") -> bool: ...
 
     @abstractmethod

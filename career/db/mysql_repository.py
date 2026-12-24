@@ -521,6 +521,17 @@ class MySQLFavoriteRepository(FavoriteRepository):
             )
             return _row_to_favorite(cursor.fetchone())
 
+    def get(self, job_identity: str, *, user_id: str = "local") -> JobFavorite | None:
+        source, source_job_id = parse_job_identity(job_identity)
+        with self._db.transaction() as cursor:
+            cursor.execute(
+                f"SELECT {_FAVORITE_COLUMNS} FROM job_favorites "
+                "WHERE user_id = %s AND job_source = %s AND job_source_job_id = %s",
+                (user_id, source, source_job_id),
+            )
+            row = cursor.fetchone()
+            return _row_to_favorite(row) if row is not None else None
+
     def remove(self, job_identity: str, *, user_id: str = "local") -> bool:
         source, source_job_id = parse_job_identity(job_identity)
         with self._db.transaction() as cursor:

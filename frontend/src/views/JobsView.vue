@@ -519,7 +519,7 @@ function cityButtonText() {
                 <span>{{ item.source_label }} · {{ item.origin === "manual_import" ? "手动导入" : item.snapshot_kind === "historical_snapshot" ? "历史快照" : "实时搜索" }}</span>
                 <span class="rounded-full border px-1.5 py-0.5 font-medium" :class="MATCH_CATEGORY_META[item.match_category].className">{{ MATCH_CATEGORY_META[item.match_category].label }}</span>
               </div>
-              <p v-if="!item.trusted" class="mt-1 text-[10px] text-[#B26A16]">缺少可信来源记录，请重新搜索或人工核验导入</p>
+              <p v-if="!item.trusted" class="mt-1 text-[10px] text-[#B26A16]">{{ item.source_message || "缺少可信来源记录，请重新搜索或人工核验导入" }}</p>
             </button>
           </div>
 

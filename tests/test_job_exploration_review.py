@@ -275,6 +275,273 @@ class ReviewApiTests(unittest.TestCase):
         # 乙公司同名岗位不能通过会话目标校验。
         self.assertNotEqual(ref_a["snapshot_hash"], ref_b["snapshot_hash"])
 
+    def test_corrupt_registry_returns_503_and_keeps_file(self):
+        broken_path = Path(self.tmp.name) / "broken-registry.json"
+        broken = '{"records": ['
+        broken_path.write_text(broken, encoding="utf-8")
+        self.app.state.job_exploration_service.registry = TrustedJobRegistry(broken_path)
+        self.fake.result = JobSearchResult(
+            source="job_radar", status=JobSearchStatus.OK, jobs=[make_job(source_job_id="corrupt")],
+        )
+        response = self.client.post(
+            "/api/jobs/search", json={"cities": ["杭州"], "sources": ["job_radar"]},
+        )
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["detail"]["code"], "job_registry_unavailable")
+        self.assertEqual(broken_path.read_text(encoding="utf-8"), broken)
+
+
+class FavoriteSnapshotConsistencyTests(unittest.TestCase):
+    """同岗位重复收藏、正文变化、标题变化、旧收藏缺摘要四种情况响应与刷新一致。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.services = build_business_services(storage_backend="memory")
+        self.registry = TrustedJobRegistry(Path(self.tmp.name) / "trusted.json")
+        self.resume = make_resume()
+        self.service = JobExplorationService(
+            job_service=JobService({"job_radar": FakeProvider("job_radar", JobSearchResult(
+                source="job_radar", status=JobSearchStatus.EMPTY,
+            ))}),
+            favorite_service=self.services.favorites,
+            matching_service=MatchingService(),
+            confirmed_resume_provider=lambda: self.resume,
+            registry=self.registry,
+        )
+
+    def register(self, job: Job):
+        self.registry.record_jobs(
+            [job], origin="search", source_label="Job Radar", snapshot_kind="historical_snapshot",
+        )
+        return JobReference(job_identity=job.identity, snapshot_hash=job_snapshot_hash(job))
+
+    def assert_favorite_matches(self, response, refreshed):
+        self.assertEqual(response.trusted, refreshed.trusted)
+        self.assertEqual(response.snapshot_hash, refreshed.snapshot_hash)
+        self.assertEqual(response.source_message, refreshed.source_message)
+        self.assertEqual(response.job.model_dump(mode="json"), refreshed.job.model_dump(mode="json"))
+
+    def test_same_job_repeat_favorite_keeps_snapshot_and_can_match(self):
+        job = make_job(source_job_id="repeat")
+        ref = self.register(job)
+        first = self.service.add_favorite_by_reference(ref)
+        second = self.service.add_favorite_by_reference(ref)
+        refreshed = self.service.list_favorites()[0]
+        self.assertTrue(first.trusted)
+        self.assertTrue(second.trusted)
+        self.assert_favorite_matches(second, refreshed)
+        self.assertEqual(second.snapshot_hash, ref.snapshot_hash)
+        batch = self.service.match_batch(type("Req", (), {
+            "scope": "favorites", "job_refs": [ref], "confirmed": True, "as_of": date.today(),
+        })())
+        self.assertEqual(batch.counts["condition_match"], 1)
+
+    def test_body_change_keeps_historical_favorite_until_explicit_remove_and_readd(self):
+        job = make_job(source_job_id="body-change")
+        old_ref = self.register(job)
+        self.assertTrue(self.service.add_favorite_by_reference(old_ref).trusted)
+
+        changed = job.model_copy(update={"description": "岗位正文已更新，摘要字段未变"})
+        new_ref = self.register(changed)
+        refreshed = self.service.list_favorites()[0]
+        self.assertFalse(refreshed.trusted)
+        self.assertEqual(refreshed.snapshot_hash, "")
+        self.assertIn("保留历史收藏", refreshed.source_message)
+        self.assertEqual(refreshed.job.title, job.title)
+
+        duplicate = self.service.add_favorite_by_reference(new_ref)
+        self.assert_favorite_matches(duplicate, refreshed)
+        self.assertEqual(self.registry.favorite_snapshot_hash(job.identity), old_ref.snapshot_hash)
+        # 旧引用匹配仍失败，不会静默升级到新正文。
+        with self.assertRaises(Exception):
+            self.service.match_batch(type("Req", (), {
+                "scope": "favorites", "job_refs": [old_ref], "confirmed": True, "as_of": date.today(),
+            })())
+        self.services.favorites.remove(job.identity)
+        rebound = self.service.add_favorite_by_reference(new_ref)
+        self.assertTrue(rebound.trusted)
+        self.assertEqual(rebound.snapshot_hash, new_ref.snapshot_hash)
+        self.assertEqual(self.registry.favorite_snapshot_hash(job.identity), new_ref.snapshot_hash)
+        self.assert_favorite_matches(rebound, self.service.list_favorites()[0])
+
+    def test_title_change_preserves_old_favorite_summary_and_requires_remove(self):
+        job = make_job(source_job_id="title-change", title="原岗位名称")
+        old_ref = self.register(job)
+        self.assertTrue(self.service.add_favorite_by_reference(old_ref).trusted)
+
+        changed = job.model_copy(update={"title": "更新后的岗位名称"})
+        new_ref = self.register(changed)
+        refreshed = self.service.list_favorites()[0]
+        self.assertFalse(refreshed.trusted)
+        self.assertEqual(refreshed.job.title, "原岗位名称")
+        self.assertIn("保留历史收藏", refreshed.source_message)
+        duplicate = self.service.add_favorite_by_reference(new_ref)
+        self.assert_favorite_matches(duplicate, refreshed)
+        self.services.favorites.remove(job.identity)
+        rebound = self.service.add_favorite_by_reference(new_ref)
+        self.assertTrue(rebound.trusted)
+        self.assertEqual(rebound.job.title, "更新后的岗位名称")
+        self.assertEqual(rebound.snapshot_hash, new_ref.snapshot_hash)
+
+    def test_old_favorite_without_summary_is_not_silently_upgraded(self):
+        job = make_job(source_job_id="old-favorite")
+        ref = self.register(job)
+        self.services.favorites.add(job)
+        refreshed = self.service.list_favorites()[0]
+        self.assertFalse(refreshed.trusted)
+        self.assertEqual(refreshed.snapshot_hash, "")
+        self.assertIn("重新搜索", refreshed.source_message)
+        duplicate = self.service.add_favorite_by_reference(ref)
+        self.assert_favorite_matches(duplicate, refreshed)
+        self.assertIsNone(self.registry.favorite_snapshot_hash(job.identity))
+        self.services.favorites.remove(job.identity)
+        rebound = self.service.add_favorite_by_reference(ref)
+        self.assertTrue(rebound.trusted)
+        self.assertEqual(rebound.snapshot_hash, ref.snapshot_hash)
+
+
+class TrustedJobRegistryReliabilityTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.path = self.dir / "trusted.json"
+
+    def test_corrupt_registry_is_reported_and_never_overwritten_with_empty_table(self):
+        from career.jobs.exploration_errors import JobRegistryPersistenceError
+
+        broken = '{"records": ['
+        self.path.write_text(broken, encoding="utf-8")
+        registry = TrustedJobRegistry(self.path)
+        with self.assertRaises(JobRegistryPersistenceError):
+            registry.list_records()
+        with self.assertRaises(JobRegistryPersistenceError):
+            registry.get("job_radar:synthetic-1")
+        with self.assertRaises(JobRegistryPersistenceError):
+            registry.record_jobs(
+                [make_job()], origin="search", source_label="Job Radar",
+                snapshot_kind="historical_snapshot",
+            )
+        with self.assertRaises(JobRegistryPersistenceError):
+            registry.remember_favorite_reference("job_radar:synthetic-1", "a" * 64)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), broken)
+        self.assertEqual(list(self.dir.glob("*.tmp")), [])
+
+    def test_save_failure_rolls_back_memory_and_disk_then_retry_succeeds(self):
+        from career.jobs.exploration_errors import JobRegistryPersistenceError
+
+        registry = TrustedJobRegistry(self.path)
+        original = make_job(source_job_id="original")
+        registry.record_jobs(
+            [original], origin="search", source_label="Job Radar",
+            snapshot_kind="historical_snapshot",
+        )
+        before = self.path.read_text(encoding="utf-8")
+        added = make_job(source_job_id="added")
+        with patch("career.jobs.exploration_service.os.replace", side_effect=OSError("disk full")):
+            with self.assertRaises(JobRegistryPersistenceError):
+                registry.record_jobs(
+                    [added], origin="search", source_label="Job Radar",
+                    snapshot_kind="historical_snapshot",
+                )
+        self.assertEqual(self.path.read_text(encoding="utf-8"), before)
+        self.assertIsNone(registry.get(added.identity))
+        self.assertIsNotNone(registry.get(original.identity))
+        self.assertEqual(list(self.dir.glob("*.tmp")), [])
+        # 恢复写入后同一操作可重试。
+        registry.record_jobs(
+            [added], origin="search", source_label="Job Radar",
+            snapshot_kind="historical_snapshot",
+        )
+        reloaded = TrustedJobRegistry(self.path)
+        self.assertIsNotNone(reloaded.get(added.identity))
+
+    def test_favorite_saved_but_binding_save_failed_can_retry(self):
+        from career.jobs.exploration_errors import JobRegistryPersistenceError
+
+        services = build_business_services(storage_backend="memory")
+        registry = TrustedJobRegistry(self.path)
+        job = make_job(source_job_id="retry-binding")
+        registry.record_jobs(
+            [job], origin="search", source_label="Job Radar",
+            snapshot_kind="historical_snapshot",
+        )
+        service = JobExplorationService(
+            job_service=JobService({"job_radar": FakeProvider("job_radar", JobSearchResult(
+                source="job_radar", status=JobSearchStatus.EMPTY,
+            ))}),
+            favorite_service=services.favorites,
+            matching_service=MatchingService(),
+            confirmed_resume_provider=lambda: make_resume(),
+            registry=registry,
+        )
+        ref = JobReference(job_identity=job.identity, snapshot_hash=job_snapshot_hash(job))
+        with patch("career.jobs.exploration_service.os.replace", side_effect=OSError("disk full")):
+            with self.assertRaises(JobRegistryPersistenceError) as caught:
+                service.add_favorite_by_reference(ref)
+        self.assertIn("收藏已保存", str(caught.exception))
+        self.assertIsNotNone(services.favorites.get(job.identity))
+        self.assertIsNone(registry.favorite_snapshot_hash(job.identity))
+        self.assertFalse(service.list_favorites()[0].trusted)
+        # 重试补写可信绑定，不需要移除重新收藏。
+        retried = service.add_favorite_by_reference(ref)
+        self.assertTrue(retried.trusted)
+        self.assertEqual(retried.snapshot_hash, ref.snapshot_hash)
+        self.assertEqual(registry.favorite_snapshot_hash(job.identity), ref.snapshot_hash)
+        self.assertTrue(service.list_favorites()[0].trusted)
+
+    def test_concurrent_writers_keep_valid_registry_without_temp_leftovers(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        registry = TrustedJobRegistry(self.path)
+
+        def write(index: int):
+            job = make_job(source_job_id=f"concurrent-{index}", title=f"并发岗位 {index}")
+            registry.record_jobs(
+                [job], origin="search", source_label="Job Radar",
+                snapshot_kind="historical_snapshot",
+            )
+            registry.remember_favorite_reference(job.identity, job_snapshot_hash(job))
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(write, range(40)))
+        import json
+
+        payload = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(len(payload["records"]), 40)
+        self.assertEqual(len(payload["favorite_refs"]), 40)
+        self.assertEqual(list(self.dir.glob("*.tmp")), [])
+        reloaded = TrustedJobRegistry(self.path)
+        self.assertEqual(len(reloaded.list_records(limit=100)), 40)
+
+    def test_capacity_eviction_never_removes_manual_import_records(self):
+        from unittest.mock import patch as mock_patch
+
+        registry = TrustedJobRegistry(self.path)
+        manual = make_job(source="manual", source_job_id="manual-1", title="人工核验岗位")
+        with mock_patch("career.jobs.exploration_service.MAX_TRUSTED_RECORDS", 3):
+            registry.record_jobs(
+                [manual], origin="manual_import", source_label="手动导入",
+                snapshot_kind="manual_import", source_status="saved",
+            )
+            for index in range(5):
+                registry.record_jobs(
+                    [make_job(source_job_id=f"search-{index}")],
+                    origin="search", source_label="Job Radar",
+                    snapshot_kind="historical_snapshot",
+                )
+        ids = {record.identity for record in registry.list_records(limit=100)}
+        self.assertIn(manual.identity, ids)
+        self.assertEqual(len(ids), 3)
+
+    def test_registry_path_uses_configured_env_override(self):
+        import os
+
+        custom = self.dir / "custom" / "trusted.json"
+        with patch.dict(os.environ, {"CAREERFLOW_TRUSTED_JOBS_FILE": str(custom)}):
+            self.assertEqual(TrustedJobRegistry().path, custom)
+
 
 if __name__ == "__main__":
     unittest.main()

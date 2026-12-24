@@ -73,6 +73,9 @@ class FavoriteService:
         )
         return self._repository.add(favorite)
 
+    def get(self, job_identity: str, *, user_id: str = "local") -> JobFavorite | None:
+        return self._repository.get(job_identity, user_id=user_id)
+
     def remove(self, job_identity: str, *, user_id: str = "local") -> bool:
         return self._repository.remove(job_identity, user_id=user_id)
 

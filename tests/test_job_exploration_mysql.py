@@ -129,6 +129,37 @@ class JobExplorationMySQLTests(unittest.TestCase):
             cursor.execute("SELECT COUNT(*) AS count FROM job_favorites")
             self.assertEqual(int(cursor.fetchone()["count"]), 0)
 
+    def test_duplicate_favorite_keeps_old_snapshot_until_explicit_remove(self):
+        job = make_job(source_job_id="synthetic-mysql-duplicate", title="原岗位名称")
+        writer = self.make_service()
+        writer.registry.record_jobs(
+            [job], origin="search", source_label="Job Radar",
+            snapshot_kind="historical_snapshot",
+        )
+        old_ref = JobReference(job_identity=job.identity, snapshot_hash=job_snapshot_hash(job))
+        self.assertTrue(writer.add_favorite_by_reference(old_ref).trusted)
+
+        changed = job.model_copy(update={"title": "更新后的岗位名称"})
+        new_ref = JobReference(job_identity=changed.identity, snapshot_hash=job_snapshot_hash(changed))
+        writer.registry.record_jobs(
+            [changed], origin="search", source_label="Job Radar",
+            snapshot_kind="historical_snapshot",
+        )
+        duplicate = writer.add_favorite_by_reference(new_ref)
+        refreshed = self.make_service().list_favorites()[0]
+        self.assertFalse(duplicate.trusted)
+        self.assertEqual(duplicate.source_message, refreshed.source_message)
+        self.assertIn("保留历史收藏", duplicate.source_message)
+        self.assertEqual(refreshed.job.title, "原岗位名称")
+        self.assertEqual(writer.registry.favorite_snapshot_hash(job.identity), old_ref.snapshot_hash)
+
+        writer.favorite_service.remove(job.identity)
+        rebound = writer.add_favorite_by_reference(new_ref)
+        self.assertTrue(rebound.trusted)
+        self.assertEqual(rebound.snapshot_hash, new_ref.snapshot_hash)
+        self.assertEqual(rebound.job.title, "更新后的岗位名称")
+        self.assertTrue(self.make_service().list_favorites()[0].trusted)
+
 
 if __name__ == "__main__":
     unittest.main()
