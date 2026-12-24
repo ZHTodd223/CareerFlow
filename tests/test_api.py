@@ -267,6 +267,22 @@ class ApiDocsAndHealthTests(ApiTestBase):
             "/api/review/prepare": {"post"},
             "/api/review/run": {"post"},
             "/api/dashboard/overview": {"get"},
+            "/api/settings": {"get"},
+            "/api/settings/ai": {"put"},
+            "/api/settings/ai/test": {"post"},
+            "/api/settings/ai/models": {"post"},
+            "/api/settings/mail": {"put"},
+            "/api/settings/mail/test": {"post"},
+            "/api/settings/offerdao": {"put"},
+            "/api/settings/offerdao/test": {"post"},
+            "/api/settings/jobradar": {"put"},
+            "/api/settings/jobradar/test": {"post"},
+            "/api/settings/embedding": {"put"},
+            "/api/settings/embedding/test": {"post"},
+            "/api/settings/memory": {"put"},
+            "/api/settings/database": {"put"},
+            "/api/settings/database/test": {"post"},
+            "/api/settings/database/schema": {"post"},
         }
         actual = {
             path: {method for method in operations if method != "parameters"}

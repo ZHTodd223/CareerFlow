@@ -90,15 +90,29 @@ class ScreenshotCourseRecognizer:
         from config import settings
 
         self._model = model
+        # 未显式传入时在 capability() 每次读取当前 Settings，聊天模型配置保存后
+        # 已创建的服务实例也能看到最新模型名与是否已配置。
+        self._explicit_model_name = model_name is not None
+        self._explicit_api_configured = api_configured is not None
         self._model_name = model_name if model_name is not None else settings.chat_model_name
         self._api_configured = (
             api_configured
             if api_configured is not None
-            else bool(settings.chat_api_key.get_secret_value() and settings.chat_base_url and settings.chat_model_name),
+            else bool(settings.chat_api_key.get_secret_value() and settings.chat_base_url and settings.chat_model_name)
         )
 
     def capability(self) -> VisionCapability:
-        return current_model_vision_capability(self._model_name, api_configured=self._api_configured)
+        if self._explicit_model_name and self._explicit_api_configured:
+            return current_model_vision_capability(self._model_name, api_configured=self._api_configured)
+        from config import settings
+
+        model_name = self._model_name if self._explicit_model_name else settings.chat_model_name
+        configured = (
+            self._api_configured
+            if self._explicit_api_configured
+            else bool(settings.chat_api_key.get_secret_value() and settings.chat_base_url and settings.chat_model_name)
+        )
+        return current_model_vision_capability(model_name, api_configured=configured)
 
     @staticmethod
     def _detect_mime(data: bytes) -> str | None:

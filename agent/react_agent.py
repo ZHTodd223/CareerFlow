@@ -74,13 +74,21 @@ def build_tools(
 
     embedding = get_embedding_model()
     knowledge = open_store("knowledge", embedding)
-    preferences = open_store("preferences", embedding)
 
     knowledge_search = knowledge_tool(knowledge, model, settings.top_k)
-    preference_tools = memory_tools(preferences, user, settings.top_k)
-
     tools.append(knowledge_search)
-    tools.extend(preference_tools)
+    # 长期记忆是可独立停用的开关；停用后不再打开偏好集合，也不再注册记忆读写工具。
+    # 用 getattr 兼容只声明了 vectors_enabled/top_k 的测试替身，默认保持原行为（启用）。
+    if getattr(settings, "long_term_memory_enabled", True):
+        preferences = open_store("preferences", embedding)
+        preference_tools = memory_tools(
+            preferences,
+            user,
+            settings.top_k,
+            # 已创建的长驻 Agent（如 Streamlit 会话）在下次调用工具时也能看到最新开关。
+            enabled=lambda: getattr(settings, "long_term_memory_enabled", True),
+        )
+        tools.extend(preference_tools)
     return tools
 
 

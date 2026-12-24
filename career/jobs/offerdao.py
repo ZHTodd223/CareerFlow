@@ -258,8 +258,10 @@ class OfferDaoProvider(JobProvider):
         if isinstance(max_requests, bool) or not 1 <= max_requests <= MAX_REQUESTS_ALLOWED:
             raise ValueError(f"OfferDao 单次查询最多请求次数须为 1–{MAX_REQUESTS_ALLOWED}")
         if isinstance(max_scan, bool) or not 1 <= max_scan <= MAX_SCAN_ALLOWED:
-            raise ValueError(f"OfferDao 单次查询最多读取条数须为 1–{MAX_SCAN_ALLOWED}")
+           raise ValueError(f"OfferDao 单次查询最多读取条数须为 1–{MAX_SCAN_ALLOWED}")
         key_value: str | None = None
+        self._api_key_explicit = api_key is not None
+        self._settings_source = None
         if api_key is not None:
             if hasattr(api_key, "get_secret_value"):
                 api_key = api_key.get_secret_value()
@@ -268,6 +270,9 @@ class OfferDaoProvider(JobProvider):
         else:
             from config import settings
 
+            # 保存当前 Settings 单例（生产环境会被设置中心原地更新）；测试可能
+            # 用临时命名空间替换 config.settings，捕获它可保持测试隔离。
+            self._settings_source = settings
             configured = settings.offerdao_api_key
             value = configured.get_secret_value() if hasattr(configured, "get_secret_value") else configured
             if isinstance(value, str) and value.strip():
@@ -287,18 +292,29 @@ class OfferDaoProvider(JobProvider):
             trust_env=False,
         )
 
+    def _current_api_key(self) -> SecretStr | None:
+        """显式注入的 Key 不变；否则读取捕获的 Settings 当前值以支持热更新。"""
+        if self._api_key_explicit or self._settings_source is None:
+            return self._api_key
+        configured = getattr(self._settings_source, "offerdao_api_key", None)
+        value = configured.get_secret_value() if hasattr(configured, "get_secret_value") else configured
+        if isinstance(value, str) and value.strip():
+            return SecretStr(value.strip())
+        return None
+
     def _unavailable(self, message: str) -> JobSearchResult:
         return JobSearchResult(source=SOURCE, status=JobSearchStatus.UNAVAILABLE, message=message)
 
     def _failed(self, message: str) -> JobSearchResult:
         return JobSearchResult(source=SOURCE, status=JobSearchStatus.FAILED, message=message)
 
-    def _request_page(self, client: httpx.Client, params: dict, count: int) -> dict:
+    def _request_page(self, client: httpx.Client, params: dict, count: int, api_key: SecretStr | None = None) -> dict:
         """每次只发一页；不自动重试，让 401/403/429/5xx 保持真实结果。"""
-        if self._api_key is None:
+        key = api_key if api_key is not None else self._api_key
+        if key is None:
             raise OfferDaoError("OfferDao 尚未配置 API Key")
         headers = {
-            "Authorization": f"Bearer {self._api_key.get_secret_value()}",
+            "Authorization": f"Bearer {key.get_secret_value()}",
             "Accept": "application/json",
         }
         try:
@@ -478,6 +494,8 @@ class OfferDaoProvider(JobProvider):
         return selected
 
     def search(self, query: JobQuery) -> JobSearchResult:
+        # 设置中心保存后：未显式注入 Key 的 Provider 在下次查询时使用新值。
+        self._api_key = self._current_api_key()
         if self._api_key is None:
             return self._unavailable(
                 "OfferDao 尚未配置。请在本机 .env 设置 OFFERDAO_API_KEY（个人 API Key）；未发送请求。"
@@ -495,3 +513,31 @@ class OfferDaoProvider(JobProvider):
             # 不把原始响应、请求头或字符串化敏感对象带回给上层。
             return self._failed(f"OfferDao 查询或数据解析失败（{type(error).__name__}），未返回不完整结果。")
         return JobSearchResult(source=SOURCE, status=JobSearchStatus.OK, jobs=jobs)
+
+    def probe(self) -> tuple[bool, str]:
+        """最小连接检测：只读 1 条岗位列表，不展开搜索、不写任何业务记录。"""
+        key = self._current_api_key()
+        if key is None:
+            return False, "OfferDao 尚未配置 API Key，未发送请求。"
+        try:
+            with self._client_factory(self._timeout) as client:
+                page = self._request_page(client, {"limit": 1, "offset": 0}, 1, api_key=key)
+        except OfferDaoError as error:
+            return False, str(error)
+        except (httpx.HTTPError, httpx.InvalidURL):
+            return False, "OfferDao 网络请求失败，未自动重试。"
+        except Exception as error:
+            return False, f"OfferDao 连接检测失败（{type(error).__name__}）。"
+        kind = page.get("error")
+        if kind == "auth":
+            return False, f"OfferDao 认证失败或无权限（HTTP {page.get('status')}），请检查 API Key。"
+        if kind == "rate":
+            return False, "OfferDao 限流或额度不足（HTTP 429），请稍后再试。"
+        if kind == "server":
+            return False, f"OfferDao 服务异常（HTTP {page.get('status')}）。"
+        if kind == "http":
+            return False, f"OfferDao 请求未成功（HTTP {page.get('status')}）。"
+        payload = page.get("payload")
+        if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+            return False, "OfferDao 响应格式不符合预期，未确认连接成功。"
+        return True, "OfferDao 认证成功，官方岗位搜索服务可用（仅检测，未登记岗位）。"

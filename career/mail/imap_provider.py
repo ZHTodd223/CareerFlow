@@ -220,13 +220,47 @@ class ImapMailProvider(MailProvider):
             fallback_received_at=internal_at,
         )
 
+    def probe_mailbox(self, mailbox_name: str) -> tuple[bool, str]:
+        """最小只读检测：SSL 连接、登录、EXAMINE 目标文件夹，不拉取/修改任何邮件。
+
+        不调用 UID SEARCH、FETCH 或 STORE；只确认登录与文件夹可访问。"""
+        try:
+            mailbox_argument = _imap_mailbox_argument(mailbox_name)
+        except ValueError:
+            return False, "邮箱文件夹名不合法，未连接服务器。"
+        connection = None
+        try:
+            try:
+                connection = self._connect()
+            except (imaplib.IMAP4.error, OSError, TimeoutError) as exc:
+                return False, f"无法连接邮箱服务（{type(exc).__name__}）。"
+            try:
+                login_response = connection.login(self._username, self._password)
+            except imaplib.IMAP4.error:
+                return False, "邮箱认证失败：授权码无效或已过期，请检查本地配置。"
+            except UnicodeError:
+                return False, "邮箱用户名或授权码包含无法安全发送的字符，请检查本地配置。"
+            except (OSError, TimeoutError) as exc:
+                return False, f"登录邮箱时网络异常（{type(exc).__name__}）。"
+            if not _is_ok(login_response):
+                return False, "邮箱认证失败：授权码无效或已过期，请检查本地配置。"
+            try:
+                selected = connection.select(mailbox_argument, readonly=True)
+            except (imaplib.IMAP4.error, OSError, TimeoutError) as exc:
+                return False, f"读取邮箱文件夹失败（{type(exc).__name__}）。"
+            if not _is_ok(selected):
+                return False, "邮箱文件夹不存在或当前不可访问。"
+            return True, "IMAP 登录成功，目标文件夹可只读访问（未同步邮件、未修改已读状态）。"
+        finally:
+            self._logout(connection)
+
     def fetch_since(
-        self,
-        mailbox: MailboxKey,
-        cursor: MailCursor | None,
-        *,
-        limit: int = 50,
-    ) -> MailFetchResult:
+       self,
+       mailbox: MailboxKey,
+       cursor: MailCursor | None,
+       *,
+       limit: int = 50,
+   ) -> MailFetchResult:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
             raise ValueError("limit 必须是正整数")
         fallback_validity = cursor.uid_validity if cursor is not None else 1

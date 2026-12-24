@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     embedding_base_url: str = ""
     embedding_model_name: str = ""
     embedding_check_ctx_length: bool = False
+    # 长期偏好记忆（偏好向量集合与 save_memory / recall_memory 工具）总开关；
+    # 默认开启以保持原行为。关闭不删除任何既有偏好或向量。
+    long_term_memory_enabled: bool = True
     max_history_turns: int = Field(default=10, ge=1)
     top_k: int = Field(default=3, ge=1)
     # Job Radar 官方数据根目录（其 SDK 读取 JOBRADAR_HOME）。留空表示未配置。
@@ -49,6 +52,30 @@ class Settings(BaseSettings):
     # 可信宿主令牌：仅受信任的本地宿主进程用它调用 /trusted-resume、/trusted-jobs。
     # 留空时两个接口一律拒绝（403），普通浏览器请求不能注入已确认简历或岗位快照。
     careerflow_host_token: SecretStr = SecretStr("")
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls,
+        init_settings,
+        env_settings,
+        dotenv_settings,
+        file_secret_settings,
+    ):
+        """优先级：显式初始化参数 > 页面持久化配置 > 环境变量 > .env > 默认值。
+
+        持久化配置必须高于环境变量与 .env，避免页面保存成功后又被旧配置覆盖；
+        命令行/测试显式传入的初始化参数仍最高，保持现有调用兼容。
+        """
+        from career.settings.store import persisted_settings_values
+
+        return (
+            init_settings,
+            persisted_settings_values,
+            env_settings,
+            dotenv_settings,
+            file_secret_settings,
+        )
 
     @property
     def vectors_enabled(self) -> bool:

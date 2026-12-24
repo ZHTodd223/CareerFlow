@@ -889,7 +889,19 @@ class AssistantService:
             if not active.completed and not active.subscribers:
                 self._signal_cancel(active)
 
-    # ---- 真实 Agent 执行 -----------------------------------------------
+   # ---- 真实 Agent 执行 -----------------------------------------------
+
+    def invalidate_configuration_cache(self) -> None:
+        """模型/Embedding/长期记忆配置保存后丢弃缓存的 Agent，下一次请求重建。
+
+        已启动的运行在开始处持有旧 Agent 引用，不会被打断；只有后续新请求使用
+        新配置。显式注入 model / agent_factory 的测试或宿主不在此清理。
+        """
+        if self._agent_factory is not None or self._model is not None:
+            return
+        with self._agent_lock:
+            self._agent = None
+            self._career_tools = None
 
     def _ensure_agent(self) -> ReactAgent:
         if self._agent is not None:

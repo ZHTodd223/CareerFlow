@@ -8,7 +8,7 @@ from fastapi import FastAPI
 
 from career.api.deps import ApiServices, build_services
 from career.api.errors import register_exception_handlers
-from career.api.routers import applications, approvals, assistant, dashboard as dashboard_router, favorites, health, jobs_exploration, materials, resumes, review as review_router, schedule as schedule_router
+from career.api.routers import applications, approvals, assistant, dashboard as dashboard_router, favorites, health, jobs_exploration, materials, resumes, review as review_router, schedule as schedule_router, settings as settings_router
 from career.application_workspace import ApplicationManagementService
 from career.dashboard.service import DashboardWorkspaceService
 from career.jobs.exploration_service import JobExplorationService
@@ -31,6 +31,7 @@ from career.schedule.planning_workspace_service import SchedulePlanningWorkspace
 from career.schedule.repository import build_schedule_repository
 from career.schedule.workspace_service import ScheduleWorkspaceService
 from career.api.trusted_inputs import ToolSessionMaterialContextProvider, TrustedMaterialContextProvider
+from career.settings.service import SettingsService
 from config import settings
 
 DESCRIPTION = (
@@ -50,6 +51,7 @@ TAGS_METADATA = [
     {"name": "智能日程", "description": "真实日程、课程表导入核验、只读招聘邮件与 LangGraph 规划工作流"},
     {"name": "求职复盘", "description": "真实投递统计、反馈记录、授权复盘与证据核对"},
     {"name": "求职工作台", "description": "真实统计、只读待办、月历与投递进度聚合"},
+    {"name": "系统设置", "description": "受本地保护的配置中心：密钥不回显、候选检测、原子持久化与生效状态"},
 ]
 
 
@@ -69,6 +71,7 @@ def create_app(
     schedule_workspace: ScheduleWorkspaceService | None = None,
     review_workspace: ReviewWorkspaceService | None = None,
     dashboard_workspace: DashboardWorkspaceService | None = None,
+    settings_service: SettingsService | None = None,
 ) -> FastAPI:
     owned_mail_events: SqliteMailEventRepository | None = None
     if mail_event_repository is None:
@@ -210,6 +213,23 @@ def create_app(
             clock=workspace_service.now,
         )
     app.state.dashboard_workspace = dashboard_workspace
+    if settings_service is None:
+        def _invalidate_agent_configuration() -> None:
+            invalidate = getattr(assistant_service, "invalidate_configuration_cache", None)
+            if callable(invalidate):
+                invalidate()
+
+        def _reload_mail_configuration() -> None:
+            mail = getattr(workspace_service, "mail", None)
+            reload_mail = getattr(mail, "reload_from_settings", None)
+            if callable(reload_mail):
+                reload_mail()
+
+        settings_service = SettingsService(
+            on_agent_configuration_changed=_invalidate_agent_configuration,
+            on_mail_configuration_changed=_reload_mail_configuration,
+        )
+    app.state.settings_service = settings_service
     register_exception_handlers(app)
     app.include_router(health.router)
     app.include_router(resumes.router)
@@ -222,6 +242,7 @@ def create_app(
     app.include_router(schedule_router.router)
     app.include_router(review_router.router)
     app.include_router(dashboard_router.router)
+    app.include_router(settings_router.router)
     return app
 
 
