@@ -17,10 +17,10 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from career.db.errors import RepositoryUnavailableError
+from career.business_services import build_planning_store, build_schedule_repository
 from career.db.planning_repository import (
     MemoryPlanningStore,
     MySQLPlanningStore,
-    build_planning_store,
 )
 from career.db.session import MySQLConfig, MySQLDatabase
 from career.planning import TargetSchedule
@@ -34,10 +34,7 @@ from career.schedule.models import (
     TimeRange,
 )
 from career.schedule.mysql_repository import MySQLScheduleRepository
-from career.schedule.repository import (
-    MemoryScheduleRepository,
-    build_schedule_repository,
-)
+from career.schedule.repository import MemoryScheduleRepository
 from career.schedule.service import ScheduleService
 from career.schedule_page import SCHEDULE_REPO_KEY
 from career.workflows.planning_errors import (

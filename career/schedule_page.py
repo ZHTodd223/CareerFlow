@@ -21,11 +21,16 @@ from career.schedule.models import (
     ScheduleKind,
 )
 from career.schedule.mail_models import ScheduleMailSource
-from career.schedule.repository import ScheduleRepository, build_schedule_repository
+from career.business_state import (
+    SCHEDULE_REPO_KEY,
+    get_planning_store,
+    get_schedule_repository,
+    get_schedule_service,
+)
+from career.schedule.repository import ScheduleRepository
 from career.ui import md
 
 BEIJING = ZoneInfo("Asia/Shanghai")
-SCHEDULE_REPO_KEY = "b4_schedule_repository"
 SCHEDULE_DRAFT_KEY = "b4_schedule_draft"
 NOTICE_KEY = "b4_schedule_notice"
 CONFLICT_KEY = "b4_schedule_conflict_result"
@@ -178,23 +183,6 @@ def _clear_query_results() -> None:
     st.session_state.pop(FREE_KEY, None)
 
 
-def get_schedule_repository() -> ScheduleRepository:
-    """获取或初始化当前会话唯一共享的日程仓储（统一入口）。
-
-    所有应用层入口（B4 日程页、ReactAgent 注入的 ScheduleService、后续
-    SchedulePlanningWorkflow 的 schedules 参数）都通过这里取同一个
-    ``st.session_state[SCHEDULE_REPO_KEY]`` 实例；页面切换/聊天切换/普通重跑
-    不替换已有实例。按 CAREERFLOW_STORAGE_BACKEND 装配 MemoryScheduleRepository 或
-    MySQLScheduleRepository；MySQL 失败直接抛出，不静默回退内存。
-    """
-    repository = st.session_state.get(SCHEDULE_REPO_KEY)
-    if isinstance(repository, ScheduleRepository):
-        return repository
-    repository = build_schedule_repository()
-    st.session_state[SCHEDULE_REPO_KEY] = repository
-    return repository
-
-
 def render_schedule_page() -> None:
     """B4 日程页：增删改查、冲突检测、空闲查询，全部调用 B3 ScheduleService。"""
     st.header("日程")
@@ -203,10 +191,10 @@ def render_schedule_page() -> None:
         "不做优先级选择、动态重规划、自动改期或自动创建日程。时间按 Asia/Shanghai 输入。")
     try:
         repository = get_schedule_repository()
+        service = get_schedule_service()
     except (RepositoryError, ValueError) as exc:
         st.error(f"无法初始化日程仓储：{exc}")
         return
-    service = ScheduleService(repository)
     version = st.session_state.get(CREATE_VERSION_KEY, 0)
     if not isinstance(version, int) or isinstance(version, bool) or version < 0:
         version = 0
@@ -282,7 +270,6 @@ def render_schedule_page() -> None:
             draft = st.session_state.get(SCHEDULE_DRAFT_KEY)
             source_raw = draft.get("source_mail_event") if isinstance(draft, dict) else None
             if isinstance(source_raw, dict):
-                from career.planning_page import get_planning_store
                 from career.schedule.mail_service import create_mail_schedule
 
                 create_mail_schedule(
@@ -426,8 +413,6 @@ def render_schedule_page() -> None:
                 else:
                     if deleted:
                         try:
-                            from career.planning_page import get_planning_store
-
                             get_planning_store().remove_direct_schedule_source(item.item_id)
                         except RepositoryError as exc:
                             st.error(f"日程已删除，但清理邮件来源关联失败：{exc}")

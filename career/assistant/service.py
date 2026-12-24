@@ -181,6 +181,11 @@ class AssistantService:
         # 使仍在运行的任务在下一个模型/工具边界停止，而不是继续使用新快照。
         self._context_versions: dict[str, int] = {}
 
+    @property
+    def confirmed_resume_provider(self):
+        """公开只读依赖状态，供装配层判断是否启用可信简历上下文。"""
+        return self._confirmed_resume_provider
+
     # ---- 初始化与重启恢复 ---------------------------------------------
 
     def _ensure_ready(self) -> None:

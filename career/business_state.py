@@ -8,12 +8,23 @@ from __future__ import annotations
 
 import streamlit as st
 
-from career.business_services import BusinessServices, build_business_services
+from career.business_services import (
+    BusinessServices,
+    build_business_services,
+    build_planning_store,
+    build_schedule_repository,
+)
+from career.db.planning_repository import PlanningStore
 from career.jobs.manual_job_models import ManualJobStore
 from career.jobs.models import Job
+from career.schedule import ScheduleService
+from career.schedule.repository import ScheduleRepository
 from career.schemas import ConfirmedResume
 
 BUSINESS_SERVICES_KEY = "a4_business_services"
+SCHEDULE_REPO_KEY = "b4_schedule_repository"
+SCHEDULE_SERVICE_KEY = "b4_schedule_service"
+PLANNING_STORE_KEY = "l5c_planning_store"
 
 
 def get_business_services() -> BusinessServices:
@@ -23,6 +34,38 @@ def get_business_services() -> BusinessServices:
         services = build_business_services()
         st.session_state[BUSINESS_SERVICES_KEY] = services
     return services
+
+
+def get_schedule_repository() -> ScheduleRepository:
+    """当前会话唯一共享的日程仓储；memory/mysql 由统一装配入口创建，失败不降级。"""
+    repository = st.session_state.get(SCHEDULE_REPO_KEY)
+    if isinstance(repository, ScheduleRepository):
+        return repository
+    repository = build_schedule_repository()
+    st.session_state[SCHEDULE_REPO_KEY] = repository
+    st.session_state.pop(SCHEDULE_SERVICE_KEY, None)
+    return repository
+
+
+def get_schedule_service() -> ScheduleService:
+    """当前会话共享的日程服务；仓储实例被替换时同步重建服务。"""
+    repository = get_schedule_repository()
+    service = st.session_state.get(SCHEDULE_SERVICE_KEY)
+    if isinstance(service, ScheduleService) and service.repository is repository:
+        return service
+    service = ScheduleService(repository)
+    st.session_state[SCHEDULE_SERVICE_KEY] = service
+    return service
+
+
+def get_planning_store() -> PlanningStore:
+    """当前会话唯一共享的规划业务仓储；memory/mysql 由统一装配入口创建，失败不降级。"""
+    store = st.session_state.get(PLANNING_STORE_KEY)
+    if isinstance(store, PlanningStore):
+        return store
+    store = build_planning_store()
+    st.session_state[PLANNING_STORE_KEY] = store
+    return store
 
 
 def session_confirmed_resume() -> ConfirmedResume | None:
@@ -58,8 +101,14 @@ def collect_session_jobs() -> list[Job]:
 __all__ = [
     "BUSINESS_SERVICES_KEY",
     "BusinessServices",
+    "PLANNING_STORE_KEY",
+    "SCHEDULE_REPO_KEY",
+    "SCHEDULE_SERVICE_KEY",
     "build_business_services",
     "collect_session_jobs",
     "get_business_services",
+    "get_planning_store",
+    "get_schedule_repository",
+    "get_schedule_service",
     "session_confirmed_resume",
 ]

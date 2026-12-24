@@ -7,6 +7,7 @@ from agent.react_agent import ReactAgent
 from career.application_page import render_application_page
 from career.business_state import get_business_services
 from career.business_state import collect_session_jobs
+from career.business_state import get_schedule_repository, get_schedule_service
 from career.job_import_page import render_job_import_page
 from career.job_search_page import render_job_search_page
 from career.mail_page import render_mail_page
@@ -14,8 +15,7 @@ from career.materials_page import render_materials_page
 from career.planning_page import planning_page
 from career.resume_page import render_resume_page
 from career.review_page import render_review_page
-from career.schedule import ScheduleService
-from career.schedule_page import get_schedule_repository, render_schedule_page
+from career.schedule_page import render_schedule_page
 from config import settings
 from memory.conversation import Conversation
 
@@ -292,7 +292,7 @@ def chat_page():
             business_services = get_business_services()
             st.session_state.agent = ReactAgent(
                 conversation=store,
-                schedule_service=ScheduleService(get_schedule_repository()),
+                schedule_service=get_schedule_service(),
                 application_service=business_services.applications,
             )
     except ValueError as exc:

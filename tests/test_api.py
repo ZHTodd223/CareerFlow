@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from career.agent_tools.session_state import ToolSessionStore
 from career.api.app import create_app
 from career.api.deps import ApiServices
-from career.api.services import FavoriteService
+from career.business_services import FavoriteService
 from career.api.trusted_inputs import ToolSessionMaterialContextProvider
 from career.db import (
     MemoryApplicationRepository,

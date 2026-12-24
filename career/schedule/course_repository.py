@@ -17,7 +17,7 @@ import pymysql
 
 from career.db.schedule_lock import acquire_schedule_write_lock
 from career.db.session import MySQLDatabase
-from career.schedule.conflict import detect_conflicts
+from career.schedule.conflict import detect_conflicts, validate_schedule_items
 from career.schedule.course_models import (
     CourseConfirmationRequiredError,
     CourseDraft,
@@ -37,7 +37,6 @@ from career.schedule.mysql_repository import (
     _row_to_item,
 )
 from career.schedule.repository import MemoryScheduleRepository
-from career.schedule.service import ScheduleService
 
 
 @dataclass(frozen=True)
@@ -178,9 +177,7 @@ class MemoryCourseStore:
                     raise CourseReplacementRequiredError("已有课程表，请明确选择替换课程表")
                 new_items = [entry.item for entry in schedules]
                 try:
-                    ScheduleService._validate_stored_state([
-                        *self._schedules.list_all(), *new_items
-                    ])
+                    validate_schedule_items([*self._schedules.list_all(), *new_items])
                     detect_conflicts([*self._schedules.list_all(), *new_items], buffer_minutes=0)
                 except ScheduleError as exc:
                     raise CourseError(f"课程时间与现有日程无法统一校验：{exc}") from exc
@@ -352,7 +349,7 @@ class MySQLCourseStore:
             snapshot = [_row_to_item(item) for item in cursor.fetchall()]
             new_items = [owned.item for owned in schedules]
             try:
-                ScheduleService._validate_stored_state([*snapshot, *new_items])
+                validate_schedule_items([*snapshot, *new_items])
                 detect_conflicts([*snapshot, *new_items], buffer_minutes=0)
             except ScheduleError as exc:
                 raise CourseError(f"课程时间与现有日程无法统一校验：{exc}") from exc

@@ -12,8 +12,8 @@ from career.schedule.conflict import (
     _buffer_padding,
     _detect_conflicts,
     _normalize_range,
-    _normalize_schedule_items,
     find_free_slots,
+    validate_schedule_items,
 )
 from career.schedule.models import (
     ConflictCheckResult,
@@ -41,9 +41,14 @@ class ScheduleService:
         # clock 只用于 ConflictCheckResult.checked_at 的观测时间，不参与冲突判定。
         self._clock = clock or _utc_now
 
+    @property
+    def repository(self) -> ScheduleRepository:
+        """只读仓储引用；供共享会话入口确认服务与仓储仍指向同一实例。"""
+        return self._repository
+
     def create(self, item: ScheduleItem) -> ScheduleItem:
         """校验新日程与既有日程能否共同计算后保存；不合法时不写入。"""
-        self._validate_stored_state([*self._repository.list_all(), item])
+        validate_schedule_items([*self._repository.list_all(), item])
         return self._repository.create(item)
 
     def update(self, item: ScheduleItem) -> ScheduleItem:
@@ -59,17 +64,10 @@ class ScheduleService:
                 resulting.append(existing)
         if not replaced:
             # 不存在的更新目标交给仓储按原语义抛 KeyError；仍先校验输入本身。
-            self._validate_stored_state([item])
+            validate_schedule_items([item])
         else:
-            self._validate_stored_state(resulting)
+            validate_schedule_items(resulting)
         return self._repository.update(item)
-
-    @staticmethod
-    def _validate_stored_state(items: list[ScheduleItem]) -> None:
-        """写入门槛：合法整秒区间，且整库能被同一时区规则解释。"""
-        _normalize_schedule_items(
-            items, label="schedule", infer_iana_rules=True
-        )
 
     def delete(self, item_id: str) -> bool:
         """删除日程；返回是否删除了已有记录。"""

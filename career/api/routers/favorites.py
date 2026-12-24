@@ -11,7 +11,7 @@ from career.api.schemas import (
     FavoriteRemovedResponse,
     JobFavoriteResponse,
 )
-from career.api.services import FavoriteService
+from career.business_services import FavoriteService
 
 router = APIRouter(
     prefix="/api/favorites",

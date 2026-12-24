@@ -14,14 +14,16 @@ from zoneinfo import ZoneInfo
 from fastapi.testclient import TestClient
 
 from career.api.app import create_app
-from career.business_services import build_business_services
+from career.business_services import (
+    build_business_services,
+    build_course_schedule_service,
+    build_planning_store,
+)
 from career.db.models import ApplicationStatus
-from career.db.planning_repository import build_planning_store
 from career.db.session import MySQLConfig, MySQLDatabase
 from career.mail.event_repository import MemoryMailEventRepository
 from career.mail.schedule_service import MailScheduleService
 from career.mail.settings import MailSettings
-from career.schedule.course_service import build_course_schedule_service
 from career.schedule.planning_workspace_service import SchedulePlanningWorkspaceService
 from career.schedule.service import ScheduleService
 from career.schedule.workspace_service import ScheduleWorkspaceService
