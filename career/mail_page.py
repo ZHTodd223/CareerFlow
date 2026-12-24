@@ -64,6 +64,7 @@ EVENT_STATUS_COLORS = {
 SYNC_STATUS_LABELS = {
     MailFetchStatus.OK: "成功",
     MailFetchStatus.EMPTY: "无新邮件",
+    MailFetchStatus.PARTIAL: "部分成功",
     MailFetchStatus.FAILED: "失败",
     MailFetchStatus.UNAVAILABLE: "不可用",
 }
@@ -97,6 +98,13 @@ def _render_sync_result(result: MailSyncResult) -> None:
         )
     elif result.status is MailFetchStatus.EMPTY:
         st.info(f"邮箱当前没有新邮件；游标保持在 UID {result.cursor_advanced_to}。")
+    elif result.status is MailFetchStatus.PARTIAL:
+        st.warning(
+            f"同步部分成功：本次读取 {result.fetched} 封，新入库 {result.new_messages} 封，"
+            f"重复 {result.duplicates} 封，解析失败/待重试 {result.parse_failed} 封；"
+            f"游标推进到 UID {result.cursor_advanced_to}。"
+            f"{result.message}"
+        )
     else:
         reason = result.message or "未提供可读原因"
         st.error(f"同步未成功（{SYNC_STATUS_LABELS[result.status]}）：{reason}")

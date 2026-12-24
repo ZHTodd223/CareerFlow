@@ -34,6 +34,8 @@ class FakeMailProvider(MailProvider):
         self.message = message
         self.parse_failed_uids = set(parse_failed_uids or ())
         self.calls: list[MailCursor | None] = []
+        self.retry_calls: list[tuple[MailboxKey, int, list[int]]] = []
+        self.retry_error: Exception | None = None
 
     def fetch_since(
         self,
@@ -97,5 +99,63 @@ class FakeMailProvider(MailProvider):
             messages=parsed,
             uid_validity_changed=changed,
             scope=scope,
+            parse_failed_uids=failed_uids,
+        )
+
+    def fetch_uids(
+        self,
+        mailbox: MailboxKey,
+        uid_validity: int,
+        uids: list[int],
+    ) -> MailFetchResult:
+        requested = sorted(set(uids))
+        self.retry_calls.append((mailbox, uid_validity, list(requested)))
+        if self.retry_error is not None:
+            raise self.retry_error
+        if self.error is not None:
+            raise self.error
+        if self.status != MailFetchStatus.OK:
+            status = (
+                self.status
+                if self.status in (MailFetchStatus.FAILED, MailFetchStatus.UNAVAILABLE)
+                else MailFetchStatus.EMPTY
+            )
+            return MailFetchResult(
+                status=status,
+                mailbox=mailbox,
+                uid_validity=self.uid_validity,
+                message=self.message,
+            )
+        if self.uid_validity != uid_validity:
+            return MailFetchResult(
+                status=MailFetchStatus.FAILED,
+                mailbox=mailbox,
+                uid_validity=self.uid_validity,
+                message="UIDVALIDITY 已变化，旧失败邮件记录不再适用。",
+            )
+        by_uid = {
+            item.uid: item for item in self.messages if item.mailbox == mailbox
+        }
+        if not requested:
+            return MailFetchResult(
+                status=MailFetchStatus.EMPTY,
+                mailbox=mailbox,
+                uid_validity=uid_validity,
+            )
+        failed_uids = sorted(
+            uid
+            for uid in requested
+            if uid not in by_uid or uid in self.parse_failed_uids
+        )
+        parsed = [
+            by_uid[uid]
+            for uid in requested
+            if uid in by_uid and uid not in self.parse_failed_uids
+        ]
+        return MailFetchResult(
+            status=MailFetchStatus.OK,
+            mailbox=mailbox,
+            uid_validity=uid_validity,
+            messages=parsed,
             parse_failed_uids=failed_uids,
         )

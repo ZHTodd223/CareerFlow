@@ -148,7 +148,7 @@ export interface MailWorkspaceView {
   events: JobMailEvent[]
 }
 
-export type MailFetchStatus = 'ok' | 'empty' | 'failed' | 'unavailable'
+export type MailFetchStatus = 'ok' | 'empty' | 'partial' | 'failed' | 'unavailable'
 
 export interface MailSyncResult {
   status: MailFetchStatus

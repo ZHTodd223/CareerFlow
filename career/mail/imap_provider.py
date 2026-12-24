@@ -220,6 +220,24 @@ class ImapMailProvider(MailProvider):
             fallback_received_at=internal_at,
         )
 
+    def _fetch_selected(
+        self,
+        connection,
+        mailbox: MailboxKey,
+        uids: list[int],
+        uid_validity: int,
+    ) -> tuple[list[MailMessage], list[int]]:
+        messages: list[MailMessage] = []
+        failed_uids: list[int] = []
+        for uid in uids:
+            try:
+                messages.append(
+                    self._fetch_one(connection, mailbox, uid, uid_validity)
+                )
+            except (MailError, ValueError, TypeError, KeyError):
+                failed_uids.append(uid)
+        return messages, failed_uids
+
     def probe_mailbox(self, mailbox_name: str) -> tuple[bool, str]:
         """最小只读检测：SSL 连接、登录、EXAMINE 目标文件夹，不拉取/修改任何邮件。
 
@@ -369,15 +387,9 @@ class ImapMailProvider(MailProvider):
                         scope=scope,
                     )
 
-                messages: list[MailMessage] = []
-                failed_uids: list[int] = []
-                for uid in selected_uids:
-                    try:
-                        messages.append(
-                            self._fetch_one(connection, mailbox, uid, uid_validity)
-                        )
-                    except (MailError, ValueError, TypeError, KeyError):
-                        failed_uids.append(uid)
+                messages, failed_uids = self._fetch_selected(
+                    connection, mailbox, selected_uids, uid_validity
+                )
                 return MailFetchResult(
                     status=MailFetchStatus.OK,
                     mailbox=mailbox,
@@ -393,6 +405,125 @@ class ImapMailProvider(MailProvider):
                     mailbox=mailbox,
                     uid_validity=fallback_validity,
                     message=f"读取邮箱失败（{type(exc).__name__}），游标保持不变。",
+                )
+        finally:
+            self._logout(connection)
+
+    def fetch_uids(
+        self,
+        mailbox: MailboxKey,
+        uid_validity: int,
+        uids: list[int],
+    ) -> MailFetchResult:
+        if (
+            isinstance(uid_validity, bool)
+            or not isinstance(uid_validity, int)
+            or uid_validity < 1
+        ):
+            raise ValueError("uid_validity 必须是正整数")
+        if not isinstance(uids, list) or any(
+            isinstance(uid, bool) or not isinstance(uid, int) or uid < 1
+            for uid in uids
+        ):
+            raise ValueError("uids 必须是正整数 UID 列表")
+        requested_uids = sorted(set(uids))
+        if not requested_uids:
+            return MailFetchResult(
+                status=MailFetchStatus.EMPTY,
+                mailbox=mailbox,
+                uid_validity=uid_validity,
+            )
+        fallback_validity = uid_validity
+        try:
+            mailbox_argument = _imap_mailbox_argument(mailbox.mailbox)
+        except ValueError:
+            return MailFetchResult(
+                status=MailFetchStatus.FAILED,
+                mailbox=mailbox,
+                uid_validity=fallback_validity,
+                message="邮箱文件夹名不合法，未连接服务器。",
+            )
+        connection = None
+        try:
+            try:
+                connection = self._connect()
+            except (imaplib.IMAP4.error, OSError, TimeoutError) as exc:
+                return MailFetchResult(
+                    status=MailFetchStatus.FAILED,
+                    mailbox=mailbox,
+                    uid_validity=fallback_validity,
+                    message=f"无法连接邮箱服务（{type(exc).__name__}）。",
+                )
+            try:
+                login_response = connection.login(self._username, self._password)
+            except imaplib.IMAP4.error:
+                return MailFetchResult(
+                    status=MailFetchStatus.FAILED,
+                    mailbox=mailbox,
+                    uid_validity=fallback_validity,
+                    message="邮箱认证失败：授权码无效或已过期，请更新本地配置。",
+                )
+            except UnicodeError:
+                return MailFetchResult(
+                    status=MailFetchStatus.FAILED,
+                    mailbox=mailbox,
+                    uid_validity=fallback_validity,
+                    message="邮箱用户名或授权码包含无法安全发送的字符，请检查本地配置。",
+                )
+            except (OSError, TimeoutError) as exc:
+                return MailFetchResult(
+                    status=MailFetchStatus.FAILED,
+                    mailbox=mailbox,
+                    uid_validity=fallback_validity,
+                    message=f"登录邮箱时网络异常（{type(exc).__name__}）。",
+                )
+            if not _is_ok(login_response):
+                return MailFetchResult(
+                    status=MailFetchStatus.FAILED,
+                    mailbox=mailbox,
+                    uid_validity=fallback_validity,
+                    message="邮箱认证失败：授权码无效或已过期，请更新本地配置。",
+                )
+            try:
+                selected = connection.select(mailbox_argument, readonly=True)
+                if not _is_ok(selected):
+                    return MailFetchResult(
+                        status=MailFetchStatus.UNAVAILABLE,
+                        mailbox=mailbox,
+                        uid_validity=fallback_validity,
+                        message="邮箱文件夹不存在或当前不可用。",
+                    )
+                current_validity = self._read_uid_validity(connection)
+                if current_validity is None:
+                    return MailFetchResult(
+                        status=MailFetchStatus.FAILED,
+                        mailbox=mailbox,
+                        uid_validity=fallback_validity,
+                        message="邮箱服务器未返回有效的 UIDVALIDITY。",
+                    )
+                if current_validity != uid_validity:
+                    return MailFetchResult(
+                        status=MailFetchStatus.FAILED,
+                        mailbox=mailbox,
+                        uid_validity=current_validity,
+                        message="UIDVALIDITY 已变化，旧失败邮件记录不再适用。",
+                    )
+                messages, failed_uids = self._fetch_selected(
+                    connection, mailbox, requested_uids, current_validity
+                )
+                return MailFetchResult(
+                    status=MailFetchStatus.OK,
+                    mailbox=mailbox,
+                    uid_validity=current_validity,
+                    messages=messages,
+                    parse_failed_uids=failed_uids,
+                )
+            except (imaplib.IMAP4.error, OSError, TimeoutError) as exc:
+                return MailFetchResult(
+                    status=MailFetchStatus.FAILED,
+                    mailbox=mailbox,
+                    uid_validity=fallback_validity,
+                    message=f"读取邮箱失败（{type(exc).__name__}），失败记录保留。",
                 )
         finally:
             self._logout(connection)

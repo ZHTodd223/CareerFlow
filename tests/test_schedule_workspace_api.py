@@ -231,6 +231,47 @@ class ScheduleWorkspaceApiTests(unittest.TestCase):
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
 
+    def test_mail_sync_partial_failure_is_reported_and_new_mail_continues(self):
+        second = make_message(
+            uid=2,
+            message_id="<p6c6-synthetic-2@example.invalid>",
+            subject="合成第二批笔试通知",
+        )
+        self.h.mail_provider.messages.append(second)
+        self.h.mail_provider.parse_failed_uids = {2}
+        partial = self.client.post("/api/schedule/mail/sync")
+        self.assertEqual(partial.status_code, 200, partial.text)
+        body = partial.json()
+        self.assertEqual(body["status"], "partial")
+        self.assertEqual((body["new_messages"], body["parse_failed"]), (1, 1))
+        self.assertEqual(body["cursor_advanced_to"], 2)
+        workspace = self.client.get("/api/schedule/workspace", params=self.h.range_params()).json()
+        self.assertEqual(workspace["mail"]["status"]["status"], "partial")
+        self.assertEqual(
+            [item["message_id"] for item in workspace["mail"]["messages"]],
+            [self.h.message.message_id],
+        )
+
+        third = make_message(
+            uid=3,
+            message_id="<p6c6-synthetic-3@example.invalid>",
+            subject="合成第三批面试邀请",
+        )
+        self.h.mail_provider.messages.append(third)
+        still_partial = self.client.post("/api/schedule/mail/sync").json()
+        self.assertEqual(still_partial["status"], "partial")
+        self.assertEqual((still_partial["new_messages"], still_partial["parse_failed"]), (1, 1))
+        self.assertEqual(still_partial["cursor_advanced_to"], 3)
+
+        self.h.mail_provider.parse_failed_uids.clear()
+        recovered = self.client.post("/api/schedule/mail/sync").json()
+        self.assertEqual(recovered["status"], "ok")
+        self.assertEqual((recovered["new_messages"], recovered["parse_failed"]), (1, 0))
+        self.assertEqual(recovered["cursor_advanced_to"], 3)
+        final_workspace = self.client.get("/api/schedule/workspace", params=self.h.range_params()).json()
+        self.assertEqual(final_workspace["mail"]["status"]["status"], "ok")
+        self.assertEqual(len(final_workspace["mail"]["messages"]), 3)
+
     def test_concurrent_same_version_updates_only_one_succeeds_and_version_changes(self):
         created = self.client.post(
             "/api/schedule/items",
