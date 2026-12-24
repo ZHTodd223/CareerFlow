@@ -107,6 +107,40 @@ class CoreTests(unittest.TestCase):
             ["撤销后的问题", "回答", "撤销后的下一问"],
         )
 
+    def test_authorization_token_round_trip_a_b_a_is_not_reused(self):
+        """授权 A→B→A 恢复原状态后，旧代次历史不得重新进入模型上下文。"""
+        from career.agent_tools.session_state import ToolSessionStore
+
+        seen = []
+
+        class FakeGraph:
+            def invoke(self, graph_input, config=None):
+                seen.append(list(graph_input["messages"]))
+                return {"messages": [AIMessage(content="回答")]}
+
+        store = ToolSessionStore()
+        state = store.for_session("s")
+        agent = ReactAgent(
+            model=ScriptedModel(responses=[]),
+            tools=[],
+            conversation=self.history,
+            session_store=store,
+        )
+        agent.agent = FakeGraph()
+        state.grant_schedule_consent()
+        token_a = state.authorization_context_token()
+        agent.ask("A 授权时的问题", "s")
+        state.revoke_schedule_consent()
+        token_b = state.authorization_context_token()
+        agent.ask("B 撤销后的问题", "s")
+        state.grant_schedule_consent()
+        token_a_again = state.authorization_context_token()
+        agent.ask("A 恢复后的问题", "s")
+        self.assertNotEqual(token_a, token_b)
+        self.assertNotEqual(token_a, token_a_again)
+        # 重新授权虽恢复原授权状态，但代次不复用，首个 A 轮次不会再次发送。
+        self.assertEqual([m["content"] for m in seen[2]], ["A 恢复后的问题"])
+
     def test_memory_scope_and_duplicate(self):
         """相同内容去重，同用户能召回，其他用户无法召回。"""
         db = open_store("prefs", DeterministicFakeEmbedding(size=16), self.root)

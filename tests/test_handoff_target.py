@@ -100,6 +100,38 @@ class HandoffTargetToolTests(unittest.TestCase):
     def runtime(self, session_id: str = SESSION_A):
         return SimpleNamespace(config={"configurable": {SESSION_CONFIG_KEY: session_id}})
 
+    def test_authorization_token_not_reused_for_resume_and_handoff_round_trip(self):
+        state = ToolSessionStore().for_session("round-trip")
+        resume_a = make_resume()
+        resume_b = resume_a.model_copy(update={
+            "confirmed_at": datetime(2027, 2, 1, 9, 0, tzinfo=timezone.utc),
+        })
+        state.confirmed_resume = resume_a
+        token_a = state.authorization_context_token()
+        state.confirmed_resume = resume_b
+        token_b = state.authorization_context_token()
+        state.confirmed_resume = resume_a
+        token_a_again = state.authorization_context_token()
+        self.assertNotEqual(token_a, token_b)
+        self.assertNotEqual(token_a, token_a_again)
+
+        target_a = make_job(source_job_id="round-trip-a")
+        target_b = make_job(source_job_id="round-trip-b")
+        state.remember_jobs([target_a, target_b])
+        state.bind_handoff_target(
+            target_a.identity, job_snapshot_hash(target_a), validator=lambda *_: True,
+        )
+        handoff_a = state.authorization_context_token()
+        state.bind_handoff_target(
+            target_b.identity, job_snapshot_hash(target_b), validator=lambda *_: True,
+        )
+        state.bind_handoff_target(
+            target_a.identity, job_snapshot_hash(target_a), validator=lambda *_: True,
+        )
+        handoff_a_again = state.authorization_context_token()
+        self.assertNotEqual(handoff_a, handoff_a_again)
+        self.assertNotEqual(token_a_again, handoff_a)
+
     def invoke(self, tool, arguments: dict | None = None, *, session_id: str = SESSION_A) -> dict:
         return tool.func(runtime=self.runtime(session_id), **(arguments or {}))
 

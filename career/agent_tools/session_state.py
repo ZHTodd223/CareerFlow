@@ -40,7 +40,6 @@ B4 邮件页对单封邮件的识别授权，也不与简历/材料/日程授权
 工具与模型无法修改。
 """
 
-import json
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -81,7 +80,10 @@ class ToolSessionState:
         self._handoff_target: HandoffTarget | None = None
         self._handoff_target_validator: Callable[[str, str], bool] | None = None
         self.handoff_snapshot_preserved = 0
-        self.confirmed_resume: ConfirmedResume | None = None
+        self._confirmed_resume: ConfirmedResume | None = None
+        # 授权上下文代次：任何授权/画像/交接目标变化都会递增，且不复用；
+        # 用于隔离旧聊天历史，避免 A→B→A 恢复原状态后旧轮次重新进入模型上下文。
+        self._authorization_generation = 0
         # 授权针对的简历版本（ConfirmedResume.confirmed_at）；None 表示未授权。
         self._consent_resume_confirmed_at: datetime | None = None
         # 日程数据授权独立于简历画像授权；默认未授权，由应用层显式开启。
@@ -92,6 +94,19 @@ class ToolSessionState:
         self._mail_event_consent_for_external_model: bool = False
         # 投递记录数据授权独立于简历/材料/日程/邮件事件授权。
         self._application_consent_for_external_model: bool = False
+
+    def _bump_authorization_generation(self) -> None:
+        self._authorization_generation += 1
+
+    @property
+    def confirmed_resume(self) -> ConfirmedResume | None:
+        return self._confirmed_resume
+
+    @confirmed_resume.setter
+    def confirmed_resume(self, value: ConfirmedResume | None) -> None:
+        if value != self._confirmed_resume:
+            self._confirmed_resume = value
+            self._bump_authorization_generation()
 
     # ---- 岗位 ----------------------------------------------------------
 
@@ -158,7 +173,10 @@ class ToolSessionState:
             raise ValueError("交接目标岗位必须先写入当前会话的可信岗位存储")
         if job_snapshot_hash(job) != snapshot_hash:
             raise ValueError("交接目标快照摘要与当前会话岗位不一致")
-        self._handoff_target = HandoffTarget(identity=identity, snapshot_hash=snapshot_hash)
+        new_target = HandoffTarget(identity=identity, snapshot_hash=snapshot_hash)
+        if new_target != self._handoff_target:
+            self._handoff_target = new_target
+            self._bump_authorization_generation()
         self._handoff_target_validator = validator
 
     def handoff_target_is_current(self) -> bool:
@@ -201,15 +219,17 @@ class ToolSessionState:
         记录的是画像版本而不是单纯的 True：换一份简历后旧授权不该继续生效。
         """
         resume = self.confirmed_resume
-        if not isinstance(resume, ConfirmedResume):
-            self._consent_resume_confirmed_at = None
-            return False
-        self._consent_resume_confirmed_at = resume.confirmed_at
-        return True
+        target = resume.confirmed_at if isinstance(resume, ConfirmedResume) else None
+        if target != self._consent_resume_confirmed_at:
+            self._consent_resume_confirmed_at = target
+            self._bump_authorization_generation()
+        return target is not None
 
     def revoke_consent(self) -> None:
-        """撤销授权。只阻止后续工具访问画像，不追溯已发送的聊天历史。"""
-        self._consent_resume_confirmed_at = None
+        """撤销授权。只阻止后续工具访问画像，并递增历史授权代次。"""
+        if self._consent_resume_confirmed_at is not None:
+            self._consent_resume_confirmed_at = None
+            self._bump_authorization_generation()
 
     def consent_matches_resume(self) -> bool:
         """授权记录是否仍对应当前画像版本。
@@ -257,15 +277,17 @@ class ToolSessionState:
     def grant_material_consent(self) -> bool:
         """为当前已确认画像授权生成材料草稿；没有画像时不授权并返回 False。"""
         resume = self.confirmed_resume
-        if not isinstance(resume, ConfirmedResume):
-            self._material_consent_resume_confirmed_at = None
-            return False
-        self._material_consent_resume_confirmed_at = resume.confirmed_at
-        return True
+        target = resume.confirmed_at if isinstance(resume, ConfirmedResume) else None
+        if target != self._material_consent_resume_confirmed_at:
+            self._material_consent_resume_confirmed_at = target
+            self._bump_authorization_generation()
+        return target is not None
 
     def revoke_material_consent(self) -> None:
-        """撤销材料生成授权；不影响匹配/解释或日程授权，也不追溯聊天历史。"""
-        self._material_consent_resume_confirmed_at = None
+        """撤销材料生成授权；不影响匹配/解释或日程授权，并递增历史授权代次。"""
+        if self._material_consent_resume_confirmed_at is not None:
+            self._material_consent_resume_confirmed_at = None
+            self._bump_authorization_generation()
 
     def material_consent_matches_resume(self) -> bool:
         """材料授权记录是否仍对应当前画像版本；无记录时返回 True。"""
@@ -310,11 +332,15 @@ class ToolSessionState:
         只由应用层在用户显式授权后调用；工具与模型无法修改该状态。
         此授权与邮件页的单封邮件识别授权互不复用。
         """
-        self._mail_event_consent_for_external_model = True
+        if not self._mail_event_consent_for_external_model:
+            self._mail_event_consent_for_external_model = True
+            self._bump_authorization_generation()
 
     def revoke_mail_event_consent(self) -> None:
-        """撤销邮件事件数据授权；不影响其它授权，也不追溯已发送的聊天历史。"""
-        self._mail_event_consent_for_external_model = False
+        """撤销邮件事件数据授权；不影响其它授权，并递增历史授权代次。"""
+        if self._mail_event_consent_for_external_model:
+            self._mail_event_consent_for_external_model = False
+            self._bump_authorization_generation()
 
     @property
     def mail_event_consent_for_external_model(self) -> bool:
@@ -324,7 +350,10 @@ class ToolSessionState:
     @mail_event_consent_for_external_model.setter
     def mail_event_consent_for_external_model(self, value: bool) -> None:
         """布尔写入口；只有严格 ``True`` 才授权。"""
-        self._mail_event_consent_for_external_model = value is True
+        if value is True:
+            self.grant_mail_event_consent()
+        else:
+            self.revoke_mail_event_consent()
 
     # ---- 投递记录数据授权（独立于简历/材料/日程/邮件事件授权） -----------
 
@@ -333,11 +362,15 @@ class ToolSessionState:
 
         只由应用层在用户显式授权后调用；工具与模型无法修改该状态。
         """
-        self._application_consent_for_external_model = True
+        if not self._application_consent_for_external_model:
+            self._application_consent_for_external_model = True
+            self._bump_authorization_generation()
 
     def revoke_application_consent(self) -> None:
-        """撤销投递记录数据授权；不影响其它授权，也不追溯已发送的聊天历史。"""
-        self._application_consent_for_external_model = False
+        """撤销投递记录数据授权；不影响其它授权，并递增历史授权代次。"""
+        if self._application_consent_for_external_model:
+            self._application_consent_for_external_model = False
+            self._bump_authorization_generation()
 
     @property
     def application_consent_for_external_model(self) -> bool:
@@ -347,7 +380,10 @@ class ToolSessionState:
     @application_consent_for_external_model.setter
     def application_consent_for_external_model(self, value: bool) -> None:
         """布尔写入口；只有严格 ``True`` 才授权。"""
-        self._application_consent_for_external_model = value is True
+        if value is True:
+            self.grant_application_consent()
+        else:
+            self.revoke_application_consent()
 
     # ---- 日程数据授权（独立于简历画像授权） ------------------------------
 
@@ -356,11 +392,15 @@ class ToolSessionState:
 
         只由应用层在用户显式授权后调用；工具与模型都无法修改该状态。
         """
-        self._schedule_consent_for_external_model = True
+        if not self._schedule_consent_for_external_model:
+            self._schedule_consent_for_external_model = True
+            self._bump_authorization_generation()
 
     def revoke_schedule_consent(self) -> None:
-        """撤销日程数据授权；不影响简历画像授权，也不追溯已发送的聊天历史。"""
-        self._schedule_consent_for_external_model = False
+        """撤销日程数据授权；不影响简历画像授权，并递增历史授权代次。"""
+        if self._schedule_consent_for_external_model:
+            self._schedule_consent_for_external_model = False
+            self._bump_authorization_generation()
 
     @property
     def schedule_consent_for_external_model(self) -> bool:
@@ -370,30 +410,18 @@ class ToolSessionState:
     @schedule_consent_for_external_model.setter
     def schedule_consent_for_external_model(self, value: bool) -> None:
         """布尔写入口；只有严格 ``True`` 才授权。"""
-        self._schedule_consent_for_external_model = value is True
+        if value is True:
+            self.grant_schedule_consent()
+        else:
+            self.revoke_schedule_consent()
 
     def authorization_context_token(self) -> str:
-        """当前对话授权上下文的稳定标记。
+        """当前对话授权上下文的不可复用代次标记。
 
-        用于旧聊天历史隔离：授权撤销/变更、画像版本变化或岗位交接目标变化后，
-        标记随之改变，旧轮次不会再作为模型上下文发送给模型。
+        用于旧聊天历史隔离：授权撤销/变更、画像版本变化或岗位交接目标变化都会
+        递增代次（含 A→B→A 恢复原状态），旧轮次不会重新进入模型上下文。
         """
-        resume = self.confirmed_resume
-        target = self._handoff_target
-        payload = {
-            "resume": (
-                resume.confirmed_at.isoformat()
-                if isinstance(resume, ConfirmedResume)
-                else None
-            ),
-            "consent": self.consent_for_external_model,
-            "material": self.material_consent_for_external_model,
-            "schedule": self.schedule_consent_for_external_model,
-            "mail": self.mail_event_consent_for_external_model,
-            "application": self.application_consent_for_external_model,
-            "handoff": [target.identity, target.snapshot_hash] if target else None,
-        }
-        return json.dumps(payload, ensure_ascii=False, sort_keys=True)
+        return f"auth-gen-{self._authorization_generation}"
 
 
 class ToolSessionStore:

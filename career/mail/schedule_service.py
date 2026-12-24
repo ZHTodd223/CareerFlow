@@ -164,7 +164,7 @@ class MailScheduleService:
         return self._event_repository
 
     def configure_sync(self, sync_service, mailbox: MailboxKey, mail_repository: MailRepository, event_repository: MailEventRepository) -> None:
-        """测试/嵌入装配：显式注入真实组件的替身，由调用方拥有并关闭注入的仓储。"""
+        """测试/嵌入装配：注入仓储所有权归调用方，本服务 close() 不关闭注入对象。"""
         self._injected = True
         self._sync_service = sync_service
         self._mailbox = mailbox
@@ -319,7 +319,16 @@ class MailScheduleService:
         self._closed = False
         self._last_result = None
         self._last_error = ""
-        for repository in (old_mail_repository, old_event_repository):
+        self._close_repositories((old_mail_repository, old_event_repository))
+
+    @staticmethod
+    def _close_repositories(repositories) -> None:
+        """关闭同一批仓储时按对象身份去重，保证同一对象最多关闭一次。"""
+        seen: set[int] = set()
+        for repository in repositories:
+            if repository is None or id(repository) in seen:
+                continue
+            seen.add(id(repository))
             close = getattr(repository, "close", None)
             if callable(close):
                 try:
@@ -329,17 +338,14 @@ class MailScheduleService:
 
     @_serialized
     def close(self) -> None:
-        """由本服务统一关闭其使用的仓储（重复调用幂等，不重复关闭）。"""
+        """只关闭本服务自建的仓储；外部注入仓储由调用方负责，重复调用幂等。"""
         if self._closed:
             return
         self._closed = True
-        for repository in (self._mail_repository, self._event_repository):
-            close = getattr(repository, "close", None)
-            if callable(close):
-                try:
-                    close()
-                except Exception:
-                    pass
+        self._close_repositories((
+            self._mail_repository if self._owns_mail_repository else None,
+            self._event_repository if self._owns_event_repository else None,
+        ))
 
 
 __all__ = [

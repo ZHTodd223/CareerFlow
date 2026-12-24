@@ -12,10 +12,12 @@ from fastapi.testclient import TestClient
 
 from career.api.app import create_app
 from career.jobs.models import Job, RecruitType
-from career.mail.event_repository import SqliteMailEventRepository
+from career.mail.event_repository import MailEventRepository, SqliteMailEventRepository
 from career.mail.events import JobMailEvent, MailEventStatus, MailEventType
 from career.mail.models import MailboxKey, MailMessage
 from career.mail.repository import SqliteMailRepository
+from career.mail.schedule_service import MailScheduleService
+from career.mail.settings import MailSettings
 from career.workflows.checkpoint import default_checkpoint_path
 from config import ROOT
 
@@ -150,6 +152,151 @@ class MailLazyReadConsistencyTests(unittest.TestCase):
         self.assertEqual(schedule.status_code, 503, schedule.text)
         self.assertEqual(schedule.json()["detail"]["code"], "mail_event_storage_unavailable")
         app.state.schedule_workspace.mail.close()
+
+
+class MailServiceCloseOwnershipTests(unittest.TestCase):
+    def setUp(self) -> None:
+        runtime = ROOT / ".runtime"
+        runtime.mkdir(parents=True, exist_ok=True)
+        self.tmp = tempfile.TemporaryDirectory(dir=runtime)
+        self.addCleanup(self.tmp.cleanup)
+        self.settings = MailSettings(
+            mail_imap_host="imap.example.invalid",
+            mail_username="synthetic-user",
+            mail_password="synthetic-password",
+            mail_db_path=str(Path(self.tmp.name) / "mail.db"),
+        )
+        self.mailbox = MailboxKey(account_id="primary", mailbox="INBOX")
+        self.sync = object()
+
+    class FakeRepository:
+        def __init__(self, name: str):
+            self.name = name
+            self.close_count = 0
+
+        def list_messages(self, mailbox):
+            return []
+
+        def get_cursor(self, mailbox):
+            return None
+
+        def close(self):
+            self.close_count += 1
+
+    class FakeEventRepository(MailEventRepository):
+        def __init__(self, name: str):
+            self.name = name
+            self.close_count = 0
+
+        def list_events(self, mailbox=None, *, source_message_id=None):
+            return []
+
+        def get_message_events(self, mailbox, source_message_id):
+            return []
+
+        def save_extraction(self, message, events):
+            return []
+
+        def close(self):
+            self.close_count += 1
+
+    def build_service(self, **overrides):
+        kwargs = dict(
+            settings=self.settings,
+            sync_service=self.sync,
+            mailbox=self.mailbox,
+        )
+        kwargs.update(overrides)
+        return MailScheduleService(**kwargs)
+
+    def test_self_created_repositories_are_closed_once(self):
+        mail_repo = self.FakeRepository("mail")
+        event_repo = self.FakeEventRepository("event")
+        with patch(
+            "career.mail.schedule_service.SqliteMailRepository",
+            side_effect=lambda *a, **k: mail_repo,
+        ), patch(
+            "career.mail.schedule_service.SqliteMailEventRepository",
+            side_effect=lambda *a, **k: event_repo,
+        ):
+            service = self.build_service()
+            service.list_messages()
+            service.close()
+            service.close()
+        self.assertEqual(mail_repo.close_count, 1)
+        self.assertEqual(event_repo.close_count, 1)
+
+    def test_injected_repositories_follow_caller_ownership_and_are_not_closed(self):
+        mail_repo = self.FakeRepository("mail")
+        event_repo = self.FakeEventRepository("event")
+        service = self.build_service(
+            mail_repository=mail_repo,
+            event_repository=event_repo,
+        )
+        service.list_messages()
+        service.list_events()
+        service.close()
+        self.assertEqual(mail_repo.close_count, 0)
+        self.assertEqual(event_repo.close_count, 0)
+        mail_repo.close()
+        event_repo.close()
+        self.assertEqual(mail_repo.close_count, 1)
+        self.assertEqual(event_repo.close_count, 1)
+
+    def test_mixed_ownership_only_closes_self_created_repository(self):
+        mail_repo = self.FakeRepository("mail")
+        injected_event = self.FakeEventRepository("injected-event")
+        with patch(
+            "career.mail.schedule_service.SqliteMailRepository",
+            side_effect=lambda *a, **k: mail_repo,
+        ):
+            service = self.build_service(event_repository=injected_event)
+            service.list_messages()
+            service.close()
+        self.assertEqual(mail_repo.close_count, 1)
+        self.assertEqual(injected_event.close_count, 0)
+
+    def test_same_repository_object_is_not_closed_twice(self):
+        class SharedRepository(self.FakeRepository, MailEventRepository):
+            def list_events(self, mailbox=None, *, source_message_id=None):
+                return []
+
+            def get_message_events(self, mailbox, source_message_id):
+                return []
+
+            def save_extraction(self, message, events):
+                return []
+
+        shared = SharedRepository("shared")
+        with patch(
+            "career.mail.schedule_service.SqliteMailRepository",
+            side_effect=lambda *a, **k: shared,
+        ), patch(
+            "career.mail.schedule_service.SqliteMailEventRepository",
+            side_effect=lambda *a, **k: shared,
+        ):
+            service = self.build_service()
+            service.list_messages()
+            service.close()
+        self.assertEqual(shared.close_count, 1)
+
+    def test_lazy_event_repository_created_by_local_read_is_closed(self):
+        event_repo = self.FakeEventRepository("lazy-event")
+        unconfigured = MailSettings(
+            mail_imap_host="",
+            mail_username="",
+            mail_password="",
+            mail_db_path=str(Path(self.tmp.name) / "lazy-mail.db"),
+        )
+        Path(unconfigured.database_path).write_bytes(b"")
+        with patch(
+            "career.mail.schedule_service.SqliteMailEventRepository",
+            side_effect=lambda *a, **k: event_repo,
+        ):
+            service = MailScheduleService(settings=unconfigured)
+            self.assertEqual(service.list_events(), [])
+            service.close()
+        self.assertEqual(event_repo.close_count, 1)
 
 
 class RuntimePathIsolationTests(unittest.TestCase):
