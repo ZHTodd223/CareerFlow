@@ -30,7 +30,8 @@ class Settings(BaseSettings):
     top_k: int = Field(default=3, ge=1)
     # Job Radar 官方数据根目录（其 SDK 读取 JOBRADAR_HOME）。留空表示未配置。
     jobradar_home: str = ""
-    # 独立快照调度进程的每日执行时间（北京时间，24 小时制）。只影响调度，不改变查询。
+    # API 进程内的每日更新开关，时间使用北京时间。
+    jobradar_auto_update: bool = False
     jobradar_update_hour: int = Field(default=6, ge=0, le=23)
     jobradar_update_minute: int = Field(default=0, ge=0, le=59)
     # 进程休眠/短暂卡顿后，错过的执行允许延迟多少秒（正整数；0 会被 APScheduler 拒绝）；更大的误点不追补。

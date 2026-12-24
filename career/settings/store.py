@@ -42,7 +42,12 @@ MAIL_SETTINGS_FIELDS = {
     "password": "mail_password",
     "account_id": "mail_account_id",
 }
-JOBRADAR_SETTINGS_FIELDS = {"home": "jobradar_home"}
+JOBRADAR_SETTINGS_FIELDS = {
+    "home": "jobradar_home",
+    "auto_update": "jobradar_auto_update",
+    "hour": "jobradar_update_hour",
+    "minute": "jobradar_update_minute",
+}
 OFFERDAO_SETTINGS_FIELDS = {"api_key": "offerdao_api_key"}
 MEMORY_SETTINGS_FIELDS = {"long_term_memory_enabled": "long_term_memory_enabled"}
 DATABASE_SETTINGS_FIELDS = {
@@ -59,7 +64,7 @@ SECTION_FIELDS: dict[str, tuple[str, ...]] = {
     "ai": ("api_key", "base_url", "model_name"),
     "mail": ("host", "port", "username", "mailbox", "password", "account_id"),
     "offerdao": ("api_key",),
-    "jobradar": ("home",),
+    "jobradar": tuple(JOBRADAR_SETTINGS_FIELDS),
     "embedding": ("api_key", "base_url", "model_name"),
     "memory": ("long_term_memory_enabled",),
     "database": ("storage_backend", "host", "port", "database", "user", "password"),

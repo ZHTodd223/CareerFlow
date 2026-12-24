@@ -85,6 +85,18 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
 }
 
 export const settingsApi: SettingsTransport = {
+  indexKnowledge(revision) {
+    return requestJson('/api/settings/knowledge/index', {
+      method: 'POST',
+      body: JSON.stringify({ expected_revision: revision, consented: true }),
+    })
+  },
+  updateRadar(revision) {
+    return requestJson('/api/settings/jobradar/update', {
+      method: 'POST',
+      body: JSON.stringify({ expected_revision: revision }),
+    })
+  },
   async getOverview(): Promise<SettingsOverview> {
     return requestJson<SettingsOverview>('/api/settings')
   },

@@ -80,9 +80,11 @@ def create_app(
         assistant_service.sync_confirmed_resume()
         # 首次导入向量库较慢，放到后台，不阻塞 API 启动。
         asyncio.get_running_loop().run_in_executor(None, settings_service.preload_vector_library)
+        settings_service.start_jobradar_schedule()
         try:
             yield
         finally:
+            settings_service.stop_jobradar_schedule()
             await assistant_service.shutdown()
             # 邮件仓储由日程模块统一持有并关闭；应用关闭不重复创建或关闭同一连接。
             workspace_service.mail.close()

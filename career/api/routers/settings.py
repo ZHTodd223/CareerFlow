@@ -20,6 +20,8 @@ from career.settings.schemas import (
     EmbeddingSave,
     JobRadarCandidate,
     JobRadarSave,
+    JobRadarUpdate,
+    KnowledgeIndexRequest,
     MailCandidate,
     MailSave,
     MemorySave,
@@ -116,6 +118,11 @@ def get_settings(request: Request) -> dict:
     return _service(request).overview()
 
 
+@router.post("/knowledge/index", summary="同步知识库索引")
+def index_knowledge(payload: KnowledgeIndexRequest, request: Request) -> dict:
+    return _service(request).index_knowledge(payload)
+
+
 @router.put("/ai", summary="保存 AI 模型配置（热更新）")
 def save_ai(payload: AiSave, request: Request) -> dict:
     return _service(request).save_ai(payload)
@@ -151,7 +158,12 @@ def test_offerdao(payload: OfferDaoCandidate, request: Request) -> dict:
     return _service(request).test_offerdao(payload)
 
 
-@router.put("/jobradar", summary="保存 Job Radar 本地数据目录（热更新）")
+@router.post("/jobradar/update", summary="立即更新 Job Radar 快照")
+def update_jobradar(payload: JobRadarUpdate, request: Request) -> dict:
+    return _service(request).update_jobradar(payload.expected_revision)
+
+
+@router.put("/jobradar", summary="保存 Job Radar 目录和更新计划")
 def save_jobradar(payload: JobRadarSave, request: Request) -> dict:
     return _service(request).save_jobradar(payload)
 

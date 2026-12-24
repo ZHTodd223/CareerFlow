@@ -37,6 +37,7 @@ from career.settings.schemas import (
     EmbeddingSave,
     JobRadarCandidate,
     JobRadarSave,
+    KnowledgeIndexRequest,
     MailCandidate,
     MailSave,
     MemorySave,
@@ -149,6 +150,9 @@ class SettingsService:
         self._on_mail_changed = on_mail_configuration_changed
         self._chroma_directory = Path(chroma_directory) if chroma_directory is not None else CHROMA_DIRECTORY
         self._lock = threading.RLock()
+        self._index_lock = threading.Lock()
+        self._scheduler = None
+        self._schedule_active = False
         self._verifications: dict[str, dict[str, Any]] = {}
         self._apply_failures: set[str] = set()
         self._started_at = utc_now_iso()
@@ -200,7 +204,12 @@ class SettingsService:
             },
             "mail": mail_values,
             "offerdao": {"api_key": _secret_text(getattr(s, "offerdao_api_key", SecretStr(""))) },
-            "jobradar": {"home": str(getattr(s, "jobradar_home", "") or "").strip()},
+            "jobradar": {
+                "home": str(getattr(s, "jobradar_home", "") or "").strip(),
+                "auto_update": getattr(s, "jobradar_auto_update", False),
+                "hour": getattr(s, "jobradar_update_hour", 6),
+                "minute": getattr(s, "jobradar_update_minute", 0),
+            },
             "embedding": {
                 "base_url": str(getattr(s, "embedding_base_url", "") or "").strip(),
                 "model_name": str(getattr(s, "embedding_model_name", "") or "").strip(),
@@ -273,6 +282,9 @@ class SettingsService:
             return {
                 "configured": bool(values.get("home")),
                 "home": values.get("home", ""),
+                "auto_update": values["auto_update"],
+                "hour": values["hour"],
+                "minute": values["minute"],
             }
         if group == "memory":
             return {"long_term_memory_enabled": bool(values.get("long_term_memory_enabled", True))}
@@ -773,6 +785,54 @@ class SettingsService:
             message = "OfferDao API Key 已保存并生效，后续岗位查询使用新 Key。" if values["api_key"] else "OfferDao API Key 已清除，岗位查询不会发送请求。"
             return self._save_response("offerdao", message)
 
+    def start_jobradar_schedule(self) -> None:
+        with self._lock:
+            self._schedule_active = True
+            try:
+                self._sync_jobradar_schedule()
+            except Exception as exc:
+                self._apply_failures.add("jobradar")
+                log.warning("Job Radar schedule failed: %s", type(exc).__name__)
+
+    def stop_jobradar_schedule(self) -> None:
+        with self._lock:
+            self._schedule_active = False
+            self._sync_jobradar_schedule()
+
+    def _sync_jobradar_schedule(self) -> None:
+        if self._scheduler is not None:
+            self._scheduler.shutdown(wait=False)
+            self._scheduler = None
+        if not self._schedule_active or not self._settings.jobradar_auto_update:
+            return
+        if not self._settings.jobradar_home:
+            return
+        from career.jobs.snapshot_schedule import build_scheduler
+        from career.jobs.snapshot_update import SnapshotUpdateService
+
+        scheduler = build_scheduler(
+            hour=self._settings.jobradar_update_hour,
+            minute=self._settings.jobradar_update_minute,
+            service=SnapshotUpdateService(home=self._settings.jobradar_home, quiet=True),
+        )
+        scheduler.start()
+        self._scheduler = scheduler
+
+    def update_jobradar(self, expected_revision: int) -> dict[str, Any]:
+        from career.jobs.snapshot_update import SnapshotUpdateService
+
+        with self._lock:
+            payload = self._load_strict()
+            self._require_revision(payload, expected_revision)
+            runtime = self._runtime_values()
+            home = runtime["jobradar"]["home"]
+            if home != self._effective_saved(payload, runtime)["jobradar"]["home"]:
+                raise SettingsRevisionConflict("数据目录已更改，请刷新设置。")
+            if not home:
+                raise SettingsValidationError("请先保存数据目录。")
+        result = SnapshotUpdateService(home=home, quiet=True).update_once()
+        return {"outcome": result.outcome, "directory": self._jobradar_status(home)}
+
     def save_jobradar(self, request: JobRadarSave) -> dict[str, Any]:
         home = (request.home or "").strip()
         with self._lock:
@@ -784,17 +844,65 @@ class SettingsService:
                     directory = self._jobradar_status(home)
                     if not (directory["exists"] and directory["is_dir"] and directory["readable"]):
                         raise SettingsValidationError("Job Radar 本地数据目录不存在或不可读，请先在服务器本机准备该目录。")
-                values = {"home": home}
+                values = {**runtime["jobradar"], **request.model_dump(exclude={"expected_revision"}, exclude_none=True)}
+                values["home"] = home
+                if values["auto_update"] and not home:
+                    raise SettingsValidationError("开启自动更新前，请填写数据目录。")
                 self._write_values(payload, "jobradar", values)
             try:
                 self._settings.jobradar_home = home
+                self._settings.jobradar_auto_update = values["auto_update"]
+                self._settings.jobradar_update_hour = values["hour"]
+                self._settings.jobradar_update_minute = values["minute"]
+                self._sync_jobradar_schedule()
                 self._apply_failures.discard("jobradar")
             except Exception as exc:
                 self._apply_failures.add("jobradar")
                 log.warning("settings jobradar apply failed: %s", type(exc).__name__)
-            self._notify("jobradar")
-            message = "Job Radar 本地数据目录已保存并生效；下一次查询读取新目录，不会自动下载快照。" if home else "Job Radar 目录配置已清空；后续查询会提示未配置。"
+            message = "Job Radar 设置已保存。" if "jobradar" not in self._apply_failures else "更新计划启动失败，请重启后端。"
             return self._save_response("jobradar", message)
+
+    def index_knowledge(self, request: KnowledgeIndexRequest) -> dict[str, Any]:
+        if request.consented is not True:
+            raise SettingsValidationError("请确认将知识库资料发送到 Embedding 服务。")
+        if not self._index_lock.acquire(blocking=False):
+            raise SettingsConnectionRejected("知识库正在更新，请稍后刷新。")
+        try:
+            with self._lock:
+                payload = self._load_strict()
+                self._require_revision(payload, request.expected_revision)
+                runtime = self._runtime_values()
+                values = runtime["embedding"]
+                if values != self._effective_saved(payload, runtime)["embedding"]:
+                    raise SettingsRevisionConflict("Embedding 配置已变更，请刷新设置。")
+                _validate_embedding_complete(values)
+                if not values["api_key"]:
+                    raise SettingsValidationError("请先配置 Embedding 服务。")
+                values["base_url"] = _validate_base_url(values["base_url"])
+                check_length = self._settings.embedding_check_ctx_length
+
+            from model.factory import build_embedding_model, build_http_client
+            from rag.vector_store import index_documents, open_store
+
+            folder = ROOT / "data" / "knowledge"
+            try:
+                if not folder.is_dir() or not any(
+                    path.is_file() and path.suffix.lower() in {".txt", ".pdf"} for path in folder.iterdir()
+                ):
+                    raise SettingsValidationError("请将 TXT 或 PDF 文件放入 data/knowledge 后重试。")
+                with build_http_client(30) as client:
+                    embedding = build_embedding_model(
+                        **values, check_embedding_ctx_length=check_length, http_client=client,
+                    )
+                    store = open_store("knowledge", embedding, self._chroma_directory)
+                    count = index_documents(store, folder)
+            except SettingsValidationError:
+                raise
+            except Exception:
+                raise SettingsConnectionRejected("建库失败，请检查资料文本和 Embedding 连接后重试。") from None
+            return {"count": count, "vector": self._vector_status(values)}
+        finally:
+            self._index_lock.release()
 
     def save_embedding(self, request: EmbeddingSave) -> dict[str, Any]:
         from rag.vector_index import identity_from_values, index_status, seal_legacy_collections
@@ -831,7 +939,7 @@ class SettingsService:
             elif not values["api_key"]:
                 message = "Embedding 配置已清空并生效；知识库与长期记忆停用，既有向量与索引保留，未删除。"
             elif identity_changed and old_had_vectors:
-                message = "Embedding 配置已保存并生效。检测到旧向量索引与当前模型不兼容：已改用独立索引，旧索引保留且不会混用；请运行 `python main.py --index` 重建知识库，长期记忆偏好也需重新写入。"
+                message = "Embedding 已保存。请重建知识库并重新录入偏好，旧索引已保留。"
             elif identity_changed:
                 message = "Embedding 配置已保存并生效；后续将使用与当前模型对应的独立索引，旧索引不会被删除。"
             else:
@@ -1004,9 +1112,9 @@ class SettingsService:
         if not directory_ok:
             message = "目录不存在、不是目录或当前不可读（需在运行后端的服务器本机准备）。"
         elif snapshot.get("available"):
-            message = f"目录可用；活动快照可读，数据截至 {snapshot.get("data_as_of") or "未知时间"}。快照可读不代表招聘信息仍然有效。"
+            message = f"目录可用；活动快照可读，数据截至 {snapshot.get("data_as_of") or "未知时间"}。"
         else:
-            message = "目录可用，但未找到可读的活动快照（不会自动下载）。"
+            message = "未找到可读快照，请点击“立即更新”。"
         return {
             "ok": directory_ok,
             "message": message,

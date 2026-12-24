@@ -76,7 +76,10 @@ export function useSettingsWorkspace() {
         forms.mail.clear_secret,
       ),
       offerdao: Boolean(forms.offerdao.api_key.trim() || forms.offerdao.clear_secret),
-      jobradar: forms.jobradar.home.trim() !== overview.jobradar.saved.home,
+      jobradar: forms.jobradar.home.trim() !== overview.jobradar.saved.home
+        || forms.jobradar.auto_update !== overview.jobradar.saved.auto_update
+        || forms.jobradar.hour !== overview.jobradar.saved.hour
+        || forms.jobradar.minute !== overview.jobradar.saved.minute,
       embedding: Boolean(
         normUrl(forms.embedding.base_url) !== normUrl(overview.embedding.saved.base_url) ||
         forms.embedding.model_name.trim() !== overview.embedding.saved.model_name ||
@@ -130,7 +133,8 @@ export function useSettingsWorkspace() {
         forms.offerdao.api_key = ''
         forms.offerdao.clear_secret = false
       } else if (group === 'jobradar') {
-        forms.jobradar.home = overview.jobradar.saved.home
+        const { home, auto_update, hour, minute } = overview.jobradar.saved
+        Object.assign(forms.jobradar, { home, auto_update, hour, minute })
       } else if (group === 'embedding') {
         forms.embedding.base_url = overview.embedding.saved.base_url
         forms.embedding.model_name = overview.embedding.saved.model_name
@@ -323,7 +327,16 @@ export function useSettingsWorkspace() {
         ? await transport.checkDatabaseSchema(payload)
         : await transport.test(group, payload)
       if (state.versions[group] !== version) return
-      state.testResults[group] = result
+      if (result.ok) {
+        let message = kind === 'schema' ? '表结构检查通过。' : '连接成功。'
+        if (group === 'jobradar') {
+          const snapshot = result.details.snapshot as { available?: boolean } | undefined
+          message = snapshot?.available ? '目录和快照可用。' : '目录可用，暂无可读快照。'
+        }
+        state.testResults[group] = { ...result, message }
+      } else {
+        state.testResults[group] = result
+      }
     } catch (error) {
       if (state.versions[group] !== version) return
       state.testResults[group] = { ok: false, message: settingsErrorMessage(error), target: '', details: {} }
@@ -367,6 +380,7 @@ export function useSettingsWorkspace() {
     state.busy[group] = 'save'
     state.saveResults[group] = null
     const payload = candidatePayload(group)
+    if (group === 'jobradar') Object.assign(payload, state.forms.jobradar)
     payload.expected_revision = state.overview.revision
     if (group === 'database') payload.acknowledge_no_migration = state.forms.database.acknowledge_no_migration
     try {
@@ -378,13 +392,46 @@ export function useSettingsWorkspace() {
       state.testResults[group] = null
       state.saveResults[group] = {
         ok: true,
-        message: response.result.message,
+        message: response.result.restart_required ? '已保存，重启后生效。' : '已保存。',
       }
       if (group === 'ai') state.modelList.models = []
     } catch (error) {
       state.saveResults[group] = { ok: false, message: settingsErrorMessage(error) }
     } finally {
       if (state.busy[group] === 'save') state.busy[group] = null
+    }
+  }
+
+  async function indexKnowledge(): Promise<void> {
+    if (!state.overview || state.busy.embedding || dirtyFlags.value.embedding) return
+    state.busy.embedding = 'index'
+    state.saveResults.embedding = null
+    state.testResults.embedding = null
+    try {
+      const { count, vector } = await transport.indexKnowledge(state.overview.revision)
+      state.overview.embedding.vector = vector
+      state.saveResults.embedding = { ok: true, message: `已同步 ${count} 个知识片段。` }
+    } catch (error) {
+      state.saveResults.embedding = { ok: false, message: settingsErrorMessage(error) }
+    } finally {
+      state.busy.embedding = null
+    }
+  }
+
+  async function updateRadar(): Promise<void> {
+    if (!state.overview || state.busy.jobradar || dirtyFlags.value.jobradar) return
+    state.busy.jobradar = 'update'
+    state.saveResults.jobradar = null
+    state.testResults.jobradar = null
+    try {
+      const { outcome, directory } = await transport.updateRadar(state.overview.revision)
+      state.overview.jobradar.directory = directory
+      const labels = { success: '更新完成。', no_update: '已是最新版本。', failed: '更新失败，请稍后重试。' }
+      state.saveResults.jobradar = { ok: outcome !== 'failed', message: labels[outcome] }
+    } catch (error) {
+      state.saveResults.jobradar = { ok: false, message: settingsErrorMessage(error) }
+    } finally {
+      state.busy.jobradar = null
     }
   }
 
@@ -405,6 +452,8 @@ export function useSettingsWorkspace() {
     test,
     save,
     fetchModels,
+    indexKnowledge,
+    updateRadar,
     applySelectedModel,
   }
   return controller

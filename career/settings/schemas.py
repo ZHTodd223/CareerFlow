@@ -10,6 +10,11 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class KnowledgeIndexRequest(_Strict):
+    expected_revision: int = Field(ge=0, strict=True)
+    consented: bool = Field(strict=True)
+
+
 class AiCandidate(_Strict):
     base_url: str = Field(default="", max_length=2048)
     model_name: str = Field(default="", max_length=200)
@@ -49,7 +54,14 @@ class JobRadarCandidate(_Strict):
     home: str = Field(default="", max_length=4096)
 
 
+class JobRadarUpdate(_Strict):
+    expected_revision: int = Field(ge=0, strict=True)
+
+
 class JobRadarSave(JobRadarCandidate):
+    auto_update: bool | None = Field(default=None, strict=True)
+    hour: int | None = Field(default=None, strict=True, ge=0, le=23)
+    minute: int | None = Field(default=None, strict=True, ge=0, le=59)
     expected_revision: int = Field(ge=0)
 
 
@@ -95,6 +107,8 @@ __all__ = [
     "OfferDaoSave",
     "JobRadarCandidate",
     "JobRadarSave",
+    "JobRadarUpdate",
+    "KnowledgeIndexRequest",
     "EmbeddingCandidate",
     "EmbeddingSave",
     "MemorySave",

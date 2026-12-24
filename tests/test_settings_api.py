@@ -83,6 +83,75 @@ class SettingsApiTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.client.close()
 
+    def test_jobradar_schedule_and_manual_update(self):
+        url = "/api/settings/jobradar"
+        body = {"expected_revision": 0, "home": str(self.root), "auto_update": True, "hour": 8, "minute": 15}
+        with (
+            patch("career.jobs.snapshot_schedule.build_scheduler") as schedule,
+            patch("career.jobs.snapshot_update.SnapshotUpdateService.update_once") as update,
+        ):
+            self.service.start_jobradar_schedule()
+            self.addCleanup(self.service.stop_jobradar_schedule)
+            schedule.assert_not_called()
+            for invalid in [{"hour": 24}, {"minute": 60}, {"auto_update": 1}, {"home": ""}]:
+                self.assertEqual(self.client.put(url, headers=HEADERS, json=body | invalid).status_code, 422)
+            response = self.client.put(url, headers=HEADERS, json=body)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertTrue(response.json()["overview"]["jobradar"]["runtime"]["auto_update"])
+            self.assertEqual(schedule.call_args.kwargs["hour"], 8)
+            self.assertEqual(schedule.call_args.kwargs["minute"], 15)
+            schedule.return_value.start.assert_called_once()
+            self.assertTrue(Settings(_env_file=None).jobradar_auto_update)
+            update.assert_not_called()
+            update.return_value.outcome = "no_update"
+            self.assertEqual(self.client.post(url + "/update", headers=HEADERS, json={"expected_revision": 0}).status_code, 409)
+            result = self.client.post(url + "/update", headers=HEADERS, json={"expected_revision": 1})
+            self.assertEqual(result.json()["outcome"], "no_update")
+            update.assert_called_once()
+            off = self.client.put(url, headers=HEADERS, json=body | {"expected_revision": 1, "auto_update": False})
+            self.assertEqual(off.status_code, 200)
+            schedule.return_value.shutdown.assert_called_once()
+
+    def test_index_requires_local_access_consent_and_current_revision(self):
+        url = "/api/settings/knowledge/index"
+        body = {"expected_revision": 0, "consented": True}
+        with patch("model.factory.build_embedding_model") as build:
+            self.assertEqual(self.client.post(url, json=body).status_code, 403)
+            for changes, status in [
+                ({"consented": False}, 422), ({"consented": 1}, 422),
+                ({"expected_revision": 1}, 409), ({"folder": "other"}, 422),
+            ]:
+                response = self.client.post(url, headers=HEADERS, json=body | changes)
+                self.assertEqual(response.status_code, status, response.text)
+            build.assert_not_called()
+
+    def test_index_syncs_only_knowledge_and_redacts_failures(self):
+        folder = self.root / "data" / "knowledge"
+        folder.mkdir(parents=True)
+        url = "/api/settings/knowledge/index"
+        body = {"expected_revision": 0, "consented": True}
+        with (
+            patch("career.settings.service.ROOT", self.root),
+            patch("model.factory.build_embedding_model") as build,
+            patch("rag.vector_store.open_store") as open_store,
+        ):
+            self.assertEqual(self.client.post(url, headers=HEADERS, json=body).status_code, 422)
+            build.assert_not_called()
+            (folder / "test.txt").write_text("synthetic document", encoding="utf-8")
+            store = open_store.return_value
+            store.get.return_value = {"ids": ["old.txt:0", "test.txt:0"]}
+            response = self.client.post(url, headers=HEADERS, json=body)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["count"], 1)
+            self.assertIn("vector", response.json())
+            self.assertNotIn("embed-api-secret", response.text)
+            open_store.assert_called_once_with("knowledge", build.return_value, self.root / "chroma")
+            store.delete.assert_called_once_with(ids=["old.txt:0"])
+            store.add_texts.side_effect = RuntimeError("embed-api-secret")
+            failure = self.client.post(url, headers=HEADERS, json=body)
+            self.assertEqual(failure.status_code, 400)
+            self.assertNotIn("embed-api-secret", failure.text)
+
     def test_get_settings_is_local_header_protected_and_never_returns_secrets(self):
         response = self.client.get("/api/settings", headers=HEADERS)
         self.assertEqual(response.status_code, 200, response.text)

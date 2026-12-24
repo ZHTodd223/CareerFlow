@@ -268,10 +268,10 @@ def index_status(directory: Path | str, identity: dict[str, str] | None) -> dict
         message = "检测到尚未登记 Embedding 身份的旧索引；当前配置首次使用时会沿用该旧索引。如你曾更换过模型，请在设置页保存后使用独立索引并重建。"
     elif compatible_other:
         status = "incompatible"
-        message = "现有向量由其他 Embedding 身份生成，不会与当前模型混用；将使用独立索引，请重新运行建库命令（旧索引保留）。"
+        message = "请为当前模型重建知识库，旧索引已保留。"
     else:
         status = "not_indexed"
-        message = "当前 Embedding 尚无知识库向量；可运行 `python main.py --index` 建立索引。"
+        message = "尚未建立知识库。"
     return {
         "status": status,
         "message": message,

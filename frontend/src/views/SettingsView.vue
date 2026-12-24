@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
-import { BookOpen, CircleAlert, Globe, Mail, RefreshCw, Server, ShieldCheck, Sparkles, TriangleAlert } from 'lucide-vue-next'
+import { BookOpen, CircleAlert, Globe, Mail, RefreshCw, Server, Sparkles, TriangleAlert, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
-import { formatDateTimeCn } from '@/lib/applications'
 import SettingsAiPanel from '@/components/settings/SettingsAiPanel.vue'
 import SettingsUnsavedDialog from '@/components/settings/SettingsUnsavedDialog.vue'
 import { useSettingsWorkspace } from '@/composables/useSettingsWorkspace'
@@ -36,11 +35,11 @@ const sectionLabels: Record<SettingsGroup, string> = {
 
 const activeSection = ref<SettingsSectionKey>('ai')
 const overview = computed(() => state.overview)
+const dismissedRevision = ref<number>()
 const pendingLabels = computed(() =>
   (overview.value?.pending_restart ?? []).map((group) => sectionLabels[group]).join('、'),
 )
 const anyBusy = computed(() => Object.values(state.busy).some((value) => value !== null))
-const saving = computed(() => Object.values(state.busy).some((value) => value === 'save'))
 
 function resetSection(section: SettingsSectionKey): void {
   if (section === 'ai') controller.reset('ai')
@@ -85,7 +84,7 @@ async function selectSection(next: SettingsSectionKey): Promise<void> {
 async function reloadSettings(): Promise<void> {
   if (anyBusy.value) return
   if (controller.anyDirty.value) {
-    const discard = await askDiscard('当前设置页有尚未保存的修改。重新读取会丢弃这些修改。')
+    const discard = await askDiscard('当前设置页有尚未保存的修改。刷新会丢弃这些修改。')
     if (!discard) return
   }
   await controller.load()
@@ -112,40 +111,16 @@ onBeforeRouteLeave(async () => {
 
 <template>
   <div class="settings-page">
-    <section class="settings-intro">
-      <div>
-        <p class="settings-intro-kicker">系统设置 · Settings</p>
-        <h2 class="settings-intro-title">管理你的求职工作空间。</h2>
-        <p class="settings-intro-sub">配置 AI 服务、招聘邮箱、岗位数据源与本地存储。</p>
-      </div>
-      <div class="settings-intro-side">
-        <span class="settings-mode-pill" :class="{ 'is-real': !controller.isMock }">
-          {{ controller.isMock ? '合成演示模式' : '真实配置模式' }}
-        </span>
-        <span class="settings-intro-meta">
-          配置版本 v{{ overview?.revision ?? 0 }}
-          <template v-if="overview?.saved_at"> · 保存于 {{ formatDateTimeCn(overview.saved_at) }}</template>
-        </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          :disabled="state.loading || anyBusy"
-          data-testid="settings-reload"
-          @click="void reloadSettings()"
-        >
-          <RefreshCw :size="13" :class="{ 'sched-spin': state.loading }" />
-          {{ state.loading ? '读取中…' : '重新读取' }}
-        </Button>
-      </div>
-    </section>
-
     <div v-if="controller.isMock" class="settings-banner settings-banner--mock" role="status">
       <TriangleAlert :size="14" />
-      <span>当前为合成演示模式：表单、检测与保存都是前端内存模拟，不会请求真实业务 API，也不会发送任何真实凭据。所有数据均为合成数据。</span>
+      <span>演示模式 · 修改仅在本次会话中生效</span>
     </div>
-    <div v-if="pendingLabels" class="settings-banner settings-banner--warn" role="status" data-testid="settings-pending-banner">
+    <div v-if="pendingLabels && dismissedRevision !== overview?.revision" class="settings-banner settings-banner--warn" role="status" data-testid="settings-pending-banner">
       <TriangleAlert :size="14" />
-      <span>有配置已保存但尚未生效，等待重启后端：<strong>{{ pendingLabels }}</strong>。当前运行仍使用旧配置；重启后以“当前运行”状态为准。</span>
+      <span>重启后端后生效 · {{ pendingLabels }}</span>
+      <button class="settings-dismiss" type="button" aria-label="关闭提示" @click="dismissedRevision = overview?.revision">
+        <X :size="14" />
+      </button>
     </div>
     <div v-if="overview && !overview.store_ok" class="settings-banner settings-banner--error" role="alert">
       <CircleAlert :size="14" />
@@ -154,7 +129,7 @@ onBeforeRouteLeave(async () => {
 
     <div v-if="state.loadError && !overview" class="settings-error-state" role="alert">
       <h2>无法读取设置</h2>
-      <p>{{ state.loadError }}。真实模式不会回退到合成数据；请确认本地 FastAPI 后端可访问后重试。</p>
+      <p>{{ state.loadError }}</p>
       <Button size="sm" :disabled="state.loading" data-testid="settings-retry" @click="void controller.load()">
         <RefreshCw :size="13" /> 重试读取
       </Button>
@@ -162,7 +137,19 @@ onBeforeRouteLeave(async () => {
 
     <div v-else class="settings-layout">
       <aside class="settings-nav" aria-label="设置分类">
-        <p class="settings-nav-title">设置分类</p>
+        <div class="settings-nav-tools">
+          <p class="settings-nav-title">设置分类</p>
+          <Button
+            variant="ghost"
+            size="sm"
+            :disabled="state.loading || anyBusy"
+            data-testid="settings-reload"
+            @click="void reloadSettings()"
+          >
+            <RefreshCw :size="13" :class="{ 'sched-spin': state.loading }" />
+            {{ state.loading ? '读取中…' : '刷新' }}
+          </Button>
+        </div>
         <div class="settings-nav-list" role="tablist" aria-label="系统设置分组">
           <button
             v-for="item in sections"
@@ -183,15 +170,11 @@ onBeforeRouteLeave(async () => {
             <span v-else class="settings-nav-index">{{ item.index }}</span>
           </button>
         </div>
-        <div class="settings-nav-hint">
-          <ShieldCheck :size="13" />
-          <p>密钥只提交给本地后端；读取接口只返回“已配置 / 未配置”，不会回显明文。页面不会自动调用外部服务。</p>
-        </div>
       </aside>
 
       <div class="settings-panel">
         <div v-if="state.loading && !overview" class="settings-loading-grid" aria-live="polite">
-          <p class="settings-hint">正在读取配置与已有状态…</p>
+          <p class="settings-hint">正在加载…</p>
           <div class="settings-skeleton" />
           <div class="settings-skeleton" />
           <div class="settings-skeleton" />
@@ -216,7 +199,6 @@ onBeforeRouteLeave(async () => {
         </template>
       </div>
     </div>
-    <p v-if="saving" class="settings-hint" aria-live="polite">正在保存配置，请稍候…</p>
 
     <SettingsUnsavedDialog
       :open="unsavedOpen"

@@ -62,25 +62,22 @@ function confirmAction(): void {
   else void controller.test('ai')
 }
 
-const dialogTitle = computed(() => (confirmKind.value === 'models' ? '获取模型列表' : '确认测试 AI 模型连接'))
+const dialogTitle = computed(() => (confirmKind.value === 'models' ? '获取模型列表' : '测试 AI 模型连接'))
 const dialogTargetLabel = computed(() => 'API Base URL')
 const dialogTarget = computed(() => form.base_url.trim() || '未填写')
 const dialogNote = computed(() =>
   confirmKind.value === 'models'
-    ? '将向该服务地址请求 /models 模型列表；服务商不支持时仍可手动填写模型名称。不会保存配置。'
-    : '将向该服务地址发送 1 次最小模型文本请求，可能产生少量调用费用。仅文本生成会在成功后标记为已验证；其他能力仍为未验证。',
+    ? '从此地址获取可选模型。'
+    : '发送一次文本请求，可能产生少量费用。',
 )
 </script>
 
 <template>
   <SettingsSectionHead
-    eyebrow="AI 模型"
-    title="连接你的模型服务"
-    description="配置 OpenAI 兼容的聊天模型接口；保存后后续新请求使用新配置，正在执行的旧请求不受影响。"
+    title="AI 模型"
     :configured="section?.configured ?? false"
     show-status
     :pending="section?.pending_restart ?? false"
-    :applied="Boolean(section?.configured) && !section?.pending_restart"
   />
 
   <section class="settings-card">
@@ -89,31 +86,30 @@ const dialogNote = computed(() =>
         <span class="settings-card-icon"><Sparkles :size="16" /></span>
         <div>
           <h3 class="settings-card-title">模型服务</h3>
-          <p class="settings-card-desc">API Key 只提交给本地后端，读取接口只返回“已配置 / 未配置”，不会回显明文。</p>
         </div>
       </div>
     </div>
 
-    <div class="settings-kv-grid" style="margin-top: 0; margin-bottom: 14px">
+    <div v-if="section?.pending_restart" class="settings-kv-grid" style="margin-top: 0; margin-bottom: 14px">
       <div class="settings-kv">
-        <span class="settings-kv-label">当前运行 Base URL</span>
+        <span class="settings-kv-label">当前地址</span>
         <span class="settings-kv-value" :class="{ 'is-muted': !runtime?.base_url }">{{ runtime?.base_url || '未配置' }}</span>
       </div>
       <div class="settings-kv">
-        <span class="settings-kv-label">当前运行模型</span>
+        <span class="settings-kv-label">当前模型</span>
         <span class="settings-kv-value" :class="{ 'is-muted': !runtime?.model_name }">{{ runtime?.model_name || '未配置' }}</span>
       </div>
       <div class="settings-kv">
         <span class="settings-kv-label">API Key</span>
         <span class="settings-kv-value" :class="{ 'is-muted': !runtime?.api_key_configured }">
-          {{ runtime?.api_key_configured ? '已配置（不回显）' : '未配置' }}
+          {{ runtime?.api_key_configured ? '已配置' : '未配置' }}
         </span>
       </div>
     </div>
 
     <div class="settings-form">
       <div class="settings-field">
-        <span class="settings-label"><span>快捷预设</span><small>只填入服务地址；任何 OpenAI 兼容接口都可手动填写</small></span>
+        <span class="settings-label">快捷预设</span>
         <div class="settings-chip-row">
           <button v-for="preset in presets" :key="preset.label" type="button" class="settings-preset" :disabled="busy" @click="applyPreset(preset.url)">
             {{ preset.label }}
@@ -135,7 +131,6 @@ const dialogNote = computed(() =>
             :disabled="busy"
             data-testid="settings-ai-base-url"
           />
-          <span class="settings-hint">仅支持 http/https；不会跟随重定向。更改地址且留空 Key 时，需要明确确认后才复用已保存的密钥。</span>
         </label>
 
         <label class="settings-field">
@@ -186,12 +181,12 @@ const dialogNote = computed(() =>
             autocomplete="new-password"
             spellcheck="false"
             :disabled="busy || form.clear_secret"
-            :placeholder="section?.saved.api_key_configured ? '已配置，留空保持不变；输入新值表示替换' : '请输入 API Key'"
+            :placeholder="section?.saved.api_key_configured ? '留空保留原值' : '请输入 API Key'"
             data-testid="settings-ai-api-key"
           />
           <label v-if="section?.saved.api_key_configured" class="settings-check">
             <input v-model="form.clear_secret" type="checkbox" :disabled="busy" data-testid="settings-ai-clear-secret" />
-            <span>清除已保存的 API Key（不清除 Base URL 与模型名称，保存前会校验完整性）</span>
+            <span>清除已保存的 API Key</span>
           </label>
         </label>
       </div>
@@ -199,7 +194,6 @@ const dialogNote = computed(() =>
       <div v-if="needsReuseConfirm" class="settings-callout is-warn">
         <KeyRound :size="14" />
         <div>
-          <p>服务地址已变更，但 API Key 仍留空。继续使用已保存的密钥会把它发送到新的服务地址：</p>
           <label class="settings-check" style="margin-top: 6px">
             <input v-model="form.confirm_secret_reuse" type="checkbox" :disabled="busy" data-testid="settings-ai-confirm-reuse" />
             <span>我确认把已保存的 API Key 发送到 {{ form.base_url.trim() || '新地址' }}。</span>
@@ -207,11 +201,10 @@ const dialogNote = computed(() =>
         </div>
       </div>
 
-      <SettingsResultBox v-if="saveResult" :ok="saveResult.ok" :message="saveResult.message" />
-      <SettingsResultBox v-if="testResult" :ok="testResult.ok" :message="testResult.message" />
+      <SettingsResultBox v-if="saveResult" :ok="saveResult.ok" :message="saveResult.message" @close="state.saveResults.ai = null" />
+      <SettingsResultBox v-if="testResult" :ok="testResult.ok" :message="testResult.message" @close="state.testResults.ai = null" />
 
       <div class="settings-actions">
-        <span v-if="keyBlocked" class="settings-hint">请先确认密钥复用，才能测试或保存。</span>
         <span class="settings-actions-spacer" />
         <Button variant="outline" size="sm" :disabled="busy || !controller.dirtyFlags.value.ai" data-testid="settings-ai-cancel" @click="controller.reset('ai')">
           取消修改
@@ -230,7 +223,6 @@ const dialogNote = computed(() =>
     <div class="settings-card-head">
       <div>
         <h3 class="settings-card-title">模型能力</h3>
-        <p class="settings-card-desc">仅展示已由真实配置或实际检测确认的能力；不会仅凭模型名称做推断。普通连接测试只验证文本生成。</p>
       </div>
     </div>
     <div class="settings-capabilities">
@@ -241,7 +233,6 @@ const dialogNote = computed(() =>
             {{ section?.capabilities[capability.key].status === 'verified' ? '已验证' : '未验证' }}
           </span>
         </div>
-        <p class="settings-capability-detail">{{ section?.capabilities[capability.key].detail || '尚未检测。' }}</p>
       </div>
     </div>
   </section>
@@ -253,7 +244,7 @@ const dialogNote = computed(() =>
     :target="dialogTarget"
     :note="dialogNote"
     :busy="busy"
-    :confirm-label="confirmKind === 'models' ? '确认获取' : '确认测试'"
+    :confirm-label="confirmKind === 'models' ? '确认获取' : '测试'"
     @update:open="confirmOpen = $event"
     @confirm="confirmAction"
   />

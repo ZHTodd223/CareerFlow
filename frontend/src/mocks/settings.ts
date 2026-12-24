@@ -15,7 +15,7 @@ interface MockSaved {
   ai: { base_url: string; model_name: string; api_key: string }
   mail: { username: string; host: string; port: number; mailbox: string; password: string; account_id: string }
   offerdao: { api_key: string }
-  jobradar: { home: string }
+  jobradar: { home: string; auto_update: boolean; hour: number; minute: number }
   embedding: { base_url: string; model_name: string; api_key: string }
   memory: { long_term_memory_enabled: boolean }
   database: { storage_backend: 'memory' | 'mysql'; host: string; port: number; database: string; user: string; password: string }
@@ -25,7 +25,7 @@ const INITIAL_SAVED: MockSaved = {
   ai: { base_url: 'https://api.demo.invalid/v1', model_name: 'offerpilot-demo-chat', api_key: 'mock-chat-key' },
   mail: { username: 'demo@example.invalid', host: 'imap.example.invalid', port: 993, mailbox: 'INBOX', password: 'mock-mail-password', account_id: 'mail-demo' },
   offerdao: { api_key: 'mock-offerdao-key' },
-  jobradar: { home: '.runtime/jobradar-demo' },
+  jobradar: { home: '.runtime/jobradar-demo', auto_update: false, hour: 6, minute: 0 },
   embedding: { base_url: 'https://embed.demo.invalid/v1', model_name: 'offerpilot-demo-embed', api_key: 'mock-embed-key' },
   memory: { long_term_memory_enabled: true },
   database: { storage_backend: 'memory', host: '127.0.0.1', port: 3306, database: 'careerflow_demo', user: 'root', password: 'mock-db-password' },
@@ -51,7 +51,7 @@ export function createMockSettingsTransport(): SettingsTransport {
   let revision = 0
   let updatedAt: string | null = null
   const verifications = new Set<string>()
-  const vectorIdentity = identityOf(INITIAL_SAVED.embedding)
+  const indexed = new Set([identityOf(INITIAL_SAVED.embedding)])
   const vectorCounts = { knowledge: 6, preferences: 2 }
   const startedAt = new Date().toISOString()
 
@@ -72,7 +72,7 @@ export function createMockSettingsTransport(): SettingsTransport {
       }
     }
     const identity = identityOf(current)
-    const incompatible = identity !== vectorIdentity && vectorCounts.knowledge > 0
+    const incompatible = !indexed.has(identity) && vectorCounts.knowledge > 0
     if (incompatible) {
       return {
         status: 'incompatible' as const,
@@ -171,7 +171,7 @@ export function createMockSettingsTransport(): SettingsTransport {
     const publicOfferdao = (value: MockSaved['offerdao']) => ({
       configured: Boolean(value.api_key), api_key_configured: Boolean(value.api_key),
     })
-    const publicJobradar = (value: MockSaved['jobradar']) => ({ configured: Boolean(value.home), home: value.home })
+    const publicJobradar = (value: MockSaved['jobradar']) => ({ configured: Boolean(value.home), ...value })
     const publicDatabase = (value: MockSaved['database']) => ({
       configured: Boolean(value.host && value.database && value.user),
       storage_backend: value.storage_backend, host: value.host, port: value.port,
@@ -309,7 +309,8 @@ export function createMockSettingsTransport(): SettingsTransport {
     if (group === 'jobradar') {
       const home = String(payload.home ?? '').trim()
       if (home && jobradarDirectory(home).exists === false) failed(422, 'settings_invalid', '合成演示：该本地目录不存在或不可读。')
-      return { values: { home }, target: home || '未填写' }
+      if (payload.auto_update && !home) failed(422, 'settings_invalid', '请填写数据目录。')
+      return { values: { home, auto_update: Boolean(payload.auto_update), hour: Number(payload.hour), minute: Number(payload.minute) }, target: home || '未填写' }
     }
     if (group === 'database') {
       const current = saved.database
@@ -349,6 +350,17 @@ export function createMockSettingsTransport(): SettingsTransport {
   }
 
   return {
+    async indexKnowledge(version) {
+      if (version !== revision) failed(409, 'settings_revision_conflict', '请刷新设置。')
+      indexed.add(identityOf(saved.embedding))
+      return { count: vectorCounts.knowledge, vector: vectorStatus() }
+    },
+    async updateRadar(version) {
+      if (version !== revision) failed(409, 'settings_revision_conflict', '请刷新设置。')
+      const directory = jobradarDirectory(runtime.jobradar.home)
+      directory.snapshot.last_run_finished_at = new Date().toISOString()
+      return { outcome: 'success', directory }
+    },
     async getOverview(): Promise<SettingsOverview> {
       return clone(buildOverview())
     },
@@ -411,7 +423,7 @@ export function createMockSettingsTransport(): SettingsTransport {
         const snapshot = directory.snapshot
         return {
           ok: true,
-          message: `目录可用（合成演示）；活动快照可读，数据截至 ${snapshot.data_as_of ?? '未知时间'}。快照可读不代表招聘信息仍然有效。`,
+          message: `目录可用（合成演示）；活动快照可读，数据截至 ${snapshot.data_as_of ?? '未知时间'}。`,
           target: directory.resolved_path ?? home,
           details: directory as unknown as Record<string, unknown>,
         }

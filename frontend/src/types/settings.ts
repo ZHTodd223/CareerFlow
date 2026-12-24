@@ -34,9 +34,8 @@ export interface OfferDaoSection {
   endpoint: string
 }
 
-export interface JobRadarSettingsPublic {
+export interface JobRadarSettingsPublic extends JobRadarForm {
   configured: boolean
-  home: string
 }
 
 export interface EmbeddingSettingsPublic {
@@ -211,6 +210,8 @@ export interface SettingsSaveResponse {
 }
 
 export interface SettingsTransport {
+  indexKnowledge(revision: number): Promise<{ count: number; vector: VectorIndexStatus }>
+  updateRadar(revision: number): Promise<{ outcome: 'success' | 'failed' | 'no_update'; directory: JobRadarDirectory }>
   getOverview(): Promise<SettingsOverview>
   save(group: SettingsGroup, payload: Record<string, unknown>): Promise<SettingsSaveResponse>
   test(group: SettingsTestGroup, payload: Record<string, unknown>): Promise<SettingsTestResult>
@@ -241,7 +242,7 @@ export interface OfferDaoForm {
   clear_secret: boolean
 }
 
-export interface JobRadarForm { home: string }
+export interface JobRadarForm { home: string; auto_update: boolean; hour: number; minute: number }
 
 export interface EmbeddingForm {
   base_url: string
@@ -275,14 +276,14 @@ export interface SettingsForms {
   database: DatabaseForm
 }
 
-export type SettingsBusyKind = 'test' | 'save' | 'models' | 'schema' | null
+export type SettingsBusyKind = 'test' | 'save' | 'models' | 'schema' | 'index' | 'update' | null
 
 export function emptySettingsForms(): SettingsForms {
   return {
     ai: { base_url: '', model_name: '', api_key: '', clear_secret: false, confirm_secret_reuse: false },
     mail: { username: '', host: '', port: '993', mailbox: 'INBOX', password: '', clear_secret: false, confirm_secret_reuse: false },
     offerdao: { api_key: '', clear_secret: false },
-    jobradar: { home: '' },
+    jobradar: { home: '', auto_update: false, hour: 6, minute: 0 },
     embedding: { base_url: '', model_name: '', api_key: '', clear_secret: false, confirm_secret_reuse: false },
     memory: { long_term_memory_enabled: true },
     database: {

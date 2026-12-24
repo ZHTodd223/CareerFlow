@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { BookOpen, Brain, CircleAlert, KeyRound, Search, ShieldCheck } from 'lucide-vue-next'
+import { BookOpen, Brain, CircleAlert, KeyRound, Search, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import SettingsResultBox from './SettingsResultBox.vue'
 import SettingsSectionHead from './SettingsSectionHead.vue'
@@ -35,8 +35,8 @@ const vectorStatusLabel = computed(() => {
   switch (vector.value?.status) {
     case 'ready': return '可用'
     case 'not_indexed': return '尚未建库'
-    case 'incompatible': return '需重建 / 独立索引'
-    case 'legacy_unverified': return '旧索引身份未验证'
+    case 'incompatible': return '需重建'
+    case 'legacy_unverified': return '旧索引待确认'
     default: return '未配置'
   }
 })
@@ -55,6 +55,9 @@ const embeddingIdentityChanged = computed(() => {
   return currentIdentity !== savedIdentity && (knowledgeCount.value > 0 || preferencesCount.value > 0)
 })
 
+const hideIndexHint = ref(false)
+const indexOpen = ref(false)
+const indexLabel = computed(() => vector.value?.status === 'not_indexed' ? '建立知识库' : '重建知识库')
 const confirmOpen = ref(false)
 function openConfirm(): void {
   if (!embedCanTest.value) return
@@ -68,13 +71,10 @@ function confirmAction(): void {
 
 <template>
   <SettingsSectionHead
-    eyebrow="知识库与记忆"
-    title="配置 Embedding 与长期记忆"
-    description="Embedding 连接用于知识库与偏好记忆；长期记忆开关真实影响 Agent 的记忆读写工具，而不只是前端显示。"
+    title="知识库与记忆"
     :configured="embedSection?.configured ?? false"
     show-status
     :pending="embedSection?.pending_restart ?? false"
-    :applied="Boolean(embedSection?.configured) && !embedSection?.pending_restart"
   />
 
   <section class="settings-card">
@@ -83,42 +83,31 @@ function confirmAction(): void {
         <span class="settings-card-icon"><BookOpen :size="16" /></span>
         <div class="min-w-0">
           <h3 class="settings-card-title">Embedding 服务</h3>
-          <p class="settings-card-desc">向量知识库与长期偏好使用同一个 Embedding 身份。连接测试只使用固定、无敏感信息的测试文本。</p>
         </div>
       </div>
+      <Button v-if="embedSection?.configured" size="sm" variant="outline" data-testid="settings-knowledge-index"
+        :disabled="embedBusy || embedSection.pending_restart || controller.dirtyFlags.value.embedding"
+        @click="indexOpen = true">
+        {{ state.busy.embedding === 'index' ? '建库中…' : indexLabel }}
+      </Button>
     </div>
 
     <div class="settings-kv-grid" style="margin-top: 0; margin-bottom: 14px">
       <div class="settings-kv">
-        <span class="settings-kv-label">当前运行 Embedding</span>
+        <span class="settings-kv-label">当前模型</span>
         <span class="settings-kv-value" :class="{ 'is-muted': !embedSection?.runtime.model_name }">
           {{ embedSection?.runtime.model_name || '未配置' }}
         </span>
       </div>
       <div class="settings-kv">
-        <span class="settings-kv-label">向量知识库状态</span>
+        <span class="settings-kv-label">知识库</span>
         <span class="settings-kv-value">
           <span class="settings-status" :class="vectorStatusClass">{{ vectorStatusLabel }}</span>
         </span>
       </div>
       <div class="settings-kv">
-        <span class="settings-kv-label">向量数量（知识 / 偏好）</span>
+        <span class="settings-kv-label">向量数（知识 / 偏好）</span>
         <span class="settings-kv-value" :class="{ 'is-muted': knowledgeCount + preferencesCount === 0 }">{{ knowledgeCount }} / {{ preferencesCount }}</span>
-      </div>
-    </div>
-
-    <div class="settings-callout" :class="{ 'is-warn': vector?.status === 'incompatible' || vector?.status === 'legacy_unverified' }">
-      <CircleAlert :size="14" />
-      <div>
-        <p>{{ vector?.message || '尚未读取向量状态。' }}</p>
-        <p v-if="vector?.status === 'incompatible'" style="margin-top: 4px">
-          不同 Embedding 模型即使向量维度相同，也不默认处于同一向量空间。旧索引已保留且不会被自动删除；当前模型使用独立索引，请运行
-          <code class="settings-code" style="display: inline; padding: 2px 5px">python main.py --index</code>
-          重新构建知识库。
-        </p>
-        <p v-if="vector?.status === 'legacy_unverified'" style="margin-top: 4px">
-          旧索引尚未登记 Embedding 身份；若你曾更换模型，请重新构建或使用独立索引。
-        </p>
       </div>
     </div>
 
@@ -150,7 +139,6 @@ function confirmAction(): void {
             :disabled="embedBusy"
             data-testid="settings-embedding-model-name"
           />
-          <span class="settings-hint">模型名称会参与向量索引身份隔离；更改后旧索引不会与新模型混用。</span>
         </label>
         <label class="settings-field">
           <span class="settings-label">
@@ -166,7 +154,7 @@ function confirmAction(): void {
             autocomplete="new-password"
             spellcheck="false"
             :disabled="embedBusy || embedForm.clear_secret"
-            :placeholder="embedSection?.saved.api_key_configured ? '已配置，留空保持不变；输入新值表示替换' : '请输入 Embedding API Key'"
+            :placeholder="embedSection?.saved.api_key_configured ? '留空保留原值' : '请输入 Embedding API Key'"
             data-testid="settings-embedding-api-key"
           />
           <label v-if="embedSection?.saved.api_key_configured" class="settings-check">
@@ -176,18 +164,16 @@ function confirmAction(): void {
         </label>
       </div>
 
-      <div v-if="embeddingIdentityChanged" class="settings-callout is-warn">
-        <CircleAlert :size="14" />
-        <p>
-          Embedding 模型或服务地址已变更。保存后当前模型会使用<strong>独立向量索引</strong>，不会与旧向量混用，也不会自动删除旧索引；
-          需要重建知识库（<code class="settings-code" style="display: inline; padding: 2px 5px">python main.py --index</code>）。
-        </p>
+      <div v-if="embeddingIdentityChanged && !hideIndexHint" class="settings-callout is-warn">
+        <CircleAlert :size="14" /><p>切换模型或地址后，请重建知识库。旧索引将保留。</p>
+        <button class="settings-dismiss" type="button" aria-label="关闭提示" @click="hideIndexHint = true">
+          <X :size="14" />
+        </button>
       </div>
 
       <div v-if="needsReuseConfirm" class="settings-callout is-warn">
         <KeyRound :size="14" />
         <div>
-          <p>Embedding 服务地址已变更，但 API Key 仍留空。继续使用已保存的密钥会把它发送到新的服务地址：</p>
           <label class="settings-check" style="margin-top: 6px">
             <input v-model="embedForm.confirm_secret_reuse" type="checkbox" :disabled="embedBusy" data-testid="settings-embedding-confirm-reuse" />
             <span>我确认把已保存的 Embedding API Key 发送到 {{ embedForm.base_url.trim() || '新地址' }}。</span>
@@ -195,11 +181,10 @@ function confirmAction(): void {
         </div>
       </div>
 
-      <SettingsResultBox v-if="embedSave" :ok="embedSave.ok" :message="embedSave.message" />
-      <SettingsResultBox v-if="embedTest" :ok="embedTest.ok" :message="embedTest.message" />
+      <SettingsResultBox v-if="embedSave" :ok="embedSave.ok" :message="embedSave.message" @close="state.saveResults.embedding = null" />
+      <SettingsResultBox v-if="embedTest" :ok="embedTest.ok" :message="embedTest.message" @close="state.testResults.embedding = null" />
 
       <div class="settings-actions">
-        <span v-if="keyBlocked" class="settings-hint">请先确认密钥复用，才能测试或保存。</span>
         <span class="settings-actions-spacer" />
         <Button variant="outline" size="sm" :disabled="embedBusy || !controller.dirtyFlags.value.embedding" data-testid="settings-embedding-cancel" @click="controller.reset('embedding')">
           取消修改
@@ -220,12 +205,11 @@ function confirmAction(): void {
         <span class="settings-card-icon"><Brain :size="16" /></span>
         <div class="min-w-0">
           <h3 class="settings-card-title">长期记忆</h3>
-          <p class="settings-card-desc">控制偏好保存与召回工具（save_memory / recall_memory）是否可用。关闭不会删除已有偏好或向量。</p>
         </div>
       </div>
       <div class="settings-section-status" style="padding-top: 0">
         <span class="settings-status" :class="memorySection?.runtime.long_term_memory_enabled ? 'is-ok' : 'is-off'">
-          {{ memorySection?.runtime.long_term_memory_enabled ? '运行中已启用' : '运行中已停用' }}
+          {{ memorySection?.runtime.long_term_memory_enabled ? '已启用' : '已停用' }}
         </span>
         <span v-if="memorySection?.pending_restart" class="settings-status is-warn">待重启</span>
       </div>
@@ -233,8 +217,7 @@ function confirmAction(): void {
 
     <div class="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[#e8eaf3] bg-[#fafbfe] px-3.5 py-3">
       <div>
-        <p class="m-0 text-[12px] font-semibold text-[#2f3350]">启用长期记忆</p>
-        <p class="settings-hint mt-1">保存后立即影响后续新请求；长驻 Agent 在下一次保存/召回前也会重新检查开关。</p>
+        <p class="m-0 text-[12px] font-semibold text-[#2f3350]">记住我的偏好</p>
       </div>
       <button
         type="button"
@@ -251,15 +234,11 @@ function confirmAction(): void {
       </button>
     </div>
     <p v-if="!embedSection?.configured" class="settings-hint" style="margin-top: 8px">
-      当前 Embedding 未配置：即使长期记忆开关启用，记忆工具也不会注册；请先完成上方 Embedding 配置。
+      请先配置 Embedding 服务。
     </p>
-    <div class="settings-callout" style="margin-top: 12px">
-      <ShieldCheck :size="14" />
-      <p>关闭长期记忆只停用后续记忆读写，不删除已有偏好集合或向量；重新启用后可继续使用已有记忆。</p>
-    </div>
 
     <div style="margin-top: 12px">
-      <SettingsResultBox v-if="memorySave" :ok="memorySave.ok" :message="memorySave.message" />
+      <SettingsResultBox v-if="memorySave" :ok="memorySave.ok" :message="memorySave.message" @close="state.saveResults.memory = null" />
     </div>
 
     <div class="settings-actions">
@@ -268,17 +247,28 @@ function confirmAction(): void {
         取消修改
       </Button>
       <Button size="sm" :disabled="!memoryCanSave" data-testid="settings-memory-save" @click="void controller.save('memory')">
-        {{ state.busy.memory === 'save' ? '保存中…' : '保存长期记忆开关' }}
+        {{ state.busy.memory === 'save' ? '保存中…' : '保存配置' }}
       </Button>
     </div>
   </section>
 
   <SettingsTestDialog
+    v-model:open="indexOpen"
+    :title="indexLabel"
+    target-label="Embedding 服务"
+    :target="embedSection?.runtime.base_url || ''"
+    note="将 data/knowledge 中的 TXT、PDF 文本发送到以下服务，可能产生费用。已移除资料的索引片段将同步删除。"
+    :busy="embedBusy"
+    confirm-label="同意并开始"
+    @confirm="indexOpen = false; controller.indexKnowledge()"
+  />
+
+  <SettingsTestDialog
     :open="confirmOpen"
-    title="确认测试 Embedding 连接"
+    title="测试 Embedding 连接"
     target-label="Embedding API Base URL"
     :target="embedForm.base_url.trim() || '未填写'"
-    note="将使用固定、无敏感信息的测试文本向该服务地址发送 1 次 Embedding 请求，可能产生少量调用费用；不会使用真实简历、邮件、投递记录或用户记忆。"
+    note="发送一段示例文本，可能产生少量费用。"
     :busy="embedBusy"
     @update:open="confirmOpen = $event"
     @confirm="confirmAction"

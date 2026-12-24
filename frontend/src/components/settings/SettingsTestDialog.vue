@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { LoaderCircle, PlugZap, ShieldCheck } from 'lucide-vue-next'
+import { LoaderCircle, PlugZap } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 
@@ -33,7 +33,7 @@ function setOpen(open: boolean): void {
         <div class="min-w-0">
           <DialogTitle class="m-0 text-[16px] font-semibold leading-snug tracking-[-0.015em] text-[#242438]">{{ title }}</DialogTitle>
           <DialogDescription class="mt-1 text-[11.5px] leading-relaxed text-[#73778e]">
-            检测只使用当前表单中的候选配置，不要求先保存；成功也不会自动保存。
+            {{ note }}
           </DialogDescription>
         </div>
       </div>
@@ -42,10 +42,6 @@ function setOpen(open: boolean): void {
           <span class="settings-kv-label">{{ targetLabel }}</span>
           <strong class="settings-kv-value">{{ target || '未填写' }}</strong>
         </div>
-        <p class="settings-callout m-0">
-          <ShieldCheck :size="14" />
-          <span>{{ note }}</span>
-        </p>
         <slot />
       </div>
       <div class="flex flex-wrap justify-end gap-2 border-t border-[#eef0f6] px-5 py-3.5">

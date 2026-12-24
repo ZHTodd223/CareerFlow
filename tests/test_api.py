@@ -309,6 +309,8 @@ class ApiDocsAndHealthTests(ApiTestBase):
             "/api/settings/offerdao/test": {"post"},
             "/api/settings/jobradar": {"put"},
             "/api/settings/jobradar/test": {"post"},
+            "/api/settings/jobradar/update": {"post"},
+            "/api/settings/knowledge/index": {"post"},
             "/api/settings/embedding": {"put"},
             "/api/settings/embedding/test": {"post"},
             "/api/settings/memory": {"put"},
