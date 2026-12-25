@@ -195,20 +195,22 @@ def _validate_database_files(directory: Path) -> None:
         raise ValueError("快照缺少有效的 UTC 数据截至时间")
 
 
-def _snapshot_readable(directory: Path) -> bool:
+def _readable_snapshot_time(directory: Path) -> str | None:
     """页面读状态的轻量检查：文件可打开、主库能读到截至时间；不做全库扫描。"""
     try:
         for kind, name in local.DB_FILES.items():
+            if kind == "jobs":
+                continue  # _data_as_of 同时验证主库并读取采集时间。
             path = directory / name
             if path.is_symlink() or not path.is_file():
-                return False
+                return None
             with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as conn:
                 conn.execute("PRAGMA query_only=ON")
                 if conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone() is None:
-                    return False
-        return _data_as_of(directory) is not None
+                    return None
+        return _data_as_of(directory)
     except (sqlite3.DatabaseError, OSError, ValueError):
-        return False
+        return None
 
 
 def _metadata_matches(metadata: object, remote: dict) -> bool:
@@ -300,10 +302,10 @@ def read_snapshot_status(home: str | Path | None = None) -> SnapshotStatus:
             # 旧目录被清理而读到半份数据；租约由官方 snapshot 退出时释放。
             with local.snapshot():
                 active = local.data_dir()
-                if not _snapshot_readable(active):
+                stamp = _readable_snapshot_time(active)
+                if stamp is None:
                     return SnapshotStatus(str(path), False, _version(active), None,
                                           "Job Radar 活动快照不可读或缺少有效的数据截至时间。", last)
-                stamp = _data_as_of(active)
                 return SnapshotStatus(str(path), True, _version(active), stamp, "活动快照可读。", last)
     except (local.NoData, sqlite3.DatabaseError, OSError, ValueError):
         return SnapshotStatus(str(path), False, None, None,

@@ -279,6 +279,13 @@ class UpdateServiceTests(unittest.TestCase):
         holder.wait(timeout=5)
         self.assertEqual(holder.returncode, 0)
 
+    def test_status_reads_collection_time_only_once(self):
+        from career.jobs import snapshot_update
+
+        with patch.object(snapshot_update, "_data_as_of", wraps=snapshot_update._data_as_of) as read:
+            self.assertEqual(read_snapshot_status(self.home).data_as_of, OLD_TIME)
+            read.assert_called_once()
+
     def test_status_and_json_safe_io_do_not_fetch_network(self):
         with patch("jobradar.local.remote_digests", side_effect=AssertionError("must not query remote")):
             status = read_snapshot_status(self.home)

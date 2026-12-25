@@ -425,11 +425,11 @@ class TrustedJobRegistry:
         with self._lock:
             self._ensure_usable()
             records = sorted(
-                (record.model_copy(deep=True) for record in self._records.values()),
+                self._records.values(),
                 key=lambda item: (item.recorded_at, item.identity),
                 reverse=True,
             )
-            return records[:limit]
+            return [record.model_copy(deep=True) for record in records[:limit]]
 
     def require(self, identity: str, snapshot_hash: str) -> TrustedJobRecord:
         record = self.get(identity)

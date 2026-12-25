@@ -7,6 +7,7 @@ MemoryPlanningStore 供离线/单测使用；MySQLPlanningStore 复用 I2 的 My
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import threading
@@ -107,6 +108,16 @@ def _registration_from_row(row: dict) -> PlanningRegistration:
     )
 
 
+EventKey = tuple[str, str, str]
+
+
+@dataclass
+class PlanningEventLinks:
+    direct: set[EventKey] = field(default_factory=set)
+    tasks: dict[EventKey, PlanningTaskRecord] = field(default_factory=dict)
+    replies: set[EventKey] = field(default_factory=set)
+
+
 class PlanningStore(ABC):
     """规划业务事实仓储接口；Memory 与 MySQL 同语义。"""
 
@@ -119,10 +130,16 @@ class PlanningStore(ABC):
     def get_task(self, task_id: str) -> PlanningTask | None: ...
 
     @abstractmethod
+    def get_task_record(self, task_id: str) -> PlanningTaskRecord | None: ...
+
+    @abstractmethod
     def get_task_link(self, task_id: str) -> PlanningTaskLink | None: ...
 
     @abstractmethod
     def list_task_records(self, *, limit: int = 50) -> list[PlanningTaskRecord]: ...
+
+    @abstractmethod
+    def event_links(self, keys: set[EventKey]) -> PlanningEventLinks: ...
 
     @abstractmethod
     def find_task_by_event(self, account_id: str, mailbox: str, event_id: str) -> str | None: ...
@@ -213,6 +230,11 @@ class MemoryPlanningStore(PlanningStore):
             record = self._records.get(task_id)
             return None if record is None else self._copy(record.task)
 
+    def get_task_record(self, task_id: str) -> PlanningTaskRecord | None:
+        with self._lock:
+            record = self._records.get(task_id)
+            return self._copy(record) if record is not None else None
+
     def get_task_link(self, task_id: str) -> PlanningTaskLink | None:
         with self._lock:
             record = self._records.get(task_id)
@@ -222,6 +244,21 @@ class MemoryPlanningStore(PlanningStore):
         with self._lock:
             ordered = sorted(self._records.values(), key=lambda r: (r.updated_at, r.task.task_id), reverse=True)
             return [self._copy(record) for record in ordered[:limit]]
+
+    def event_links(self, keys: set[EventKey]) -> PlanningEventLinks:
+        result = PlanningEventLinks()
+        if not keys:
+            return result
+        with self._lock:
+            result.direct = keys.intersection(self._direct_by_event)
+            result.replies = keys.intersection(reply.event_key for reply in self._replies.values())
+            for record in self._records.values():
+                link = record.link
+                if link:
+                    key = (link.account_id, link.mailbox, link.event_id)
+                    if key in keys:
+                        result.tasks[key] = self._copy(record)
+        return result
 
     def find_task_by_event(self, account_id: str, mailbox: str, event_id: str) -> str | None:
         with self._lock:
@@ -442,6 +479,12 @@ class MySQLPlanningStore(PlanningStore):
             row = cursor.fetchone()
             return None if row is None else _task_from_json(row["task_json"])
 
+    def get_task_record(self, task_id: str) -> PlanningTaskRecord | None:
+        with self._db.transaction() as cursor:
+            cursor.execute(f"SELECT {_TASK_COLUMNS} FROM planning_tasks WHERE task_id = %s", (task_id,))
+            row = cursor.fetchone()
+            return None if row is None else _task_record_from_row(row)
+
     def get_task_link(self, task_id: str) -> PlanningTaskLink | None:
         with self._db.transaction() as cursor:
             cursor.execute(f"SELECT {_TASK_COLUMNS} FROM planning_tasks WHERE task_id = %s", (task_id,))
@@ -452,6 +495,35 @@ class MySQLPlanningStore(PlanningStore):
         with self._db.transaction() as cursor:
             cursor.execute(f"SELECT {_TASK_COLUMNS} FROM planning_tasks ORDER BY updated_at DESC, task_id ASC LIMIT %s", (limit,))
             return [_task_record_from_row(row) for row in cursor.fetchall()]
+
+    def event_links(self, keys: set[EventKey]) -> PlanningEventLinks:
+        """按完整来源键分批查询，同一事务内读取登记、任务和回复。"""
+        result = PlanningEventLinks()
+        if not keys:
+            return result
+        columns = "source_account_id, source_mailbox, source_event_id"
+        ordered = sorted(keys)
+        with self._db.transaction() as cursor:
+            for offset in range(0, len(ordered), 300):
+                batch = ordered[offset:offset + 300]
+                placeholders = ", ".join(["(%s, %s, %s)"] * len(batch))
+                where = f" WHERE ({columns}) IN ({placeholders})"
+                params = tuple(value for key in batch for value in key)
+                for table, target in (
+                    ("schedule_mail_sources", result.direct),
+                    ("planning_reply_consumptions", result.replies),
+                ):
+                    cursor.execute(f"SELECT {columns} FROM {table}" + where, params)
+                    for row in cursor.fetchall():
+                        key = (row["source_account_id"], row["source_mailbox"], row["source_event_id"])
+                        if key in keys:
+                            target.add(key)
+                cursor.execute(f"SELECT {_TASK_COLUMNS} FROM planning_tasks" + where, params)
+                for row in cursor.fetchall():
+                    key = (row["source_account_id"], row["source_mailbox"], row["source_event_id"])
+                    if key in keys:
+                        result.tasks[key] = _task_record_from_row(row)
+        return result
 
     def find_task_by_event(self, account_id: str, mailbox: str, event_id: str) -> str | None:
         with self._db.transaction() as cursor:

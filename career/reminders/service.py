@@ -31,6 +31,7 @@ from career.reminders.models import (
     ReminderSummary,
 )
 from career.schedule.models import ScheduleKind, TimeRange
+from career.workflows.planning_service import inspect_planning_tasks
 from career.workflows.planning_state import PlanningOutcome, WaitingType
 from career.workflows.state import RunStage
 
@@ -222,14 +223,12 @@ def _planning_groups(planning_store, planning_workflow) -> list[ReminderGroup]:
     recruiter: list[ReminderItem] = []
     manual: list[ReminderItem] = []
     inspect_failures = 0
+    runs = inspect_planning_tasks(planning_workflow, [record.task.task_id for record in records])
     for record in records:
         task = record.task
-        try:
-            run = planning_workflow.inspect(task.task_id)
-        except Exception:
-            log.warning(
-                "Reminder planning task inspect failed: task_id=%s", task.task_id, exc_info=True
-            )
+        run = runs[task.task_id]
+        if isinstance(run, Exception):
+            log.warning("Reminder planning task inspect failed: task_id=%s", task.task_id, exc_info=run)
             # 单个任务读不到进度时跳过它，但整组仍标记为"部分不可用"。
             inspect_failures += 1
             continue

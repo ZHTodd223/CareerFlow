@@ -17,13 +17,14 @@ from career.schedule.models import ScheduleKind, TimeRange
 from career.schedule.repository import ScheduleRepository
 from career.workflows.checkpoint import default_checkpoint_path, memory_checkpointer
 from career.workflows.planning_ids import planning_task_id_for_event
-from career.workflows.planning_service import PlanningWorkflowService
+from career.workflows.planning_service import PlanningWorkflowService, inspect_planning_tasks
 from career.workflows.planning_state import (
     ConfirmationDecision,
     PlanningRun,
     PlanningStage,
     PlanningTask,
     PlanningTaskLink,
+    PlanningTaskRecord,
     RecruiterReply,
     RecruiterReplyType,
     WaitingType,
@@ -128,36 +129,41 @@ class SchedulePlanningWorkspaceService:
         """提醒聚合等只读协作者复用的同一规划工作流门面。"""
         return self._workflow
 
-    def _view(self, task_id: str) -> PlanningTaskView:
-        task = self._require_task(task_id)
-        record = next((item for item in self._store.list_task_records(limit=500) if item.task.task_id == task_id), None)
-        created_at = record.created_at if record is not None else task.target.time_range.start
-        updated_at = record.updated_at if record is not None else created_at
-        error = ""
-        try:
-            run = self._workflow.inspect(task_id)
-        except Exception:
-            run = None
-            error = "工作流状态暂时无法读取，请稍后重试。"
+    @staticmethod
+    def _task_view(record: PlanningTaskRecord, result: PlanningRun | Exception) -> PlanningTaskView:
+        failed = isinstance(result, Exception)
         return PlanningTaskView(
-            task_id=task.task_id,
-            target=task.target,
-            candidate_windows=task.candidate_windows,
-            created_at=created_at,
-            updated_at=updated_at,
-            link=self._store.get_task_link(task_id),
-            run=run,
-            error=error,
+            task_id=record.task.task_id,
+            target=record.task.target,
+            candidate_windows=record.task.candidate_windows,
+            created_at=record.created_at,
+            updated_at=record.updated_at,
+            link=record.link,
+            run=None if failed else result,
+            error="工作流状态暂时无法读取，请稍后重试。" if failed else "",
         )
+
+    def _view(self, task_id: str) -> PlanningTaskView:
+        record = self._store.get_task_record(task_id)
+        if record is None:
+            raise PlanningTaskNotFoundError("规划任务不存在。")
+        try:
+            result = self._workflow.inspect(task_id)
+        except Exception as exc:
+            result = exc
+        return self._task_view(record, result)
 
     def list_tasks(self, *, limit: int = 100) -> list[PlanningTaskView]:
         records = self._store.list_task_records(limit=max(1, min(limit, 500)))
-        views = [self._view(record.task.task_id) for record in records]
+        return self.views_for_records(records)
+
+    def views_for_records(self, records: list[PlanningTaskRecord]) -> list[PlanningTaskView]:
+        runs = inspect_planning_tasks(self._workflow, [record.task.task_id for record in records])
+        views = [self._task_view(record, runs[record.task.task_id]) for record in records]
         views.sort(key=lambda view: view.updated_at, reverse=True)
         return views
 
     def get_task(self, task_id: str) -> PlanningTaskView:
-        self._require_task(task_id)
         return self._view(task_id)
 
     def _event(self, event_id: str) -> JobMailEvent:

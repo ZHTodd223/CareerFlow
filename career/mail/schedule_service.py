@@ -195,6 +195,9 @@ class MailScheduleService:
 
     @_serialized
     def status(self) -> MailStatusView:
+        return self._status()
+
+    def _status(self, message_count: int | None = None) -> MailStatusView:
         self._ensure()
         settings = self._settings
         configured = self._configured()
@@ -205,7 +208,8 @@ class MailScheduleService:
                 message="尚未配置只读邮箱。请在本地环境变量或未提交的 .env 中配置 MAIL_* 后重试。",
             )
         assert self._mailbox is not None
-        messages = self._mail_repository.list_messages(self._mailbox) if self._mail_repository is not None else []
+        if message_count is None:
+            message_count = len(self._mail_repository.list_messages(self._mailbox)) if self._mail_repository is not None else 0
         cursor = None
         if self._mail_repository is not None:
             try:
@@ -232,7 +236,7 @@ class MailScheduleService:
             account_id=self._mailbox.account_id,
             mailbox=self._mailbox.mailbox,
             source_version=source_version,
-            message_count=len(messages),
+            message_count=message_count,
             last_sync_at=cursor.updated_at if cursor is not None else None,
             message=message,
         )
@@ -289,7 +293,7 @@ class MailScheduleService:
         for event in events:
             key = (event.mailbox.account_id, event.mailbox.mailbox, event.source_message_id)
             counts[key] = counts.get(key, 0) + 1
-        _, _, source_version = self._source_binding()
+        status = self._status(len(messages))
         views = [
             MailMessageView(
                 message_id=message.message_id,
@@ -300,12 +304,12 @@ class MailScheduleService:
                 event_count=counts.get((message.mailbox.account_id, message.mailbox.mailbox, message.message_id), 0),
                 account_id=message.mailbox.account_id,
                 mailbox=message.mailbox.mailbox,
-                source_version=source_version,
+                source_version=status.source_version,
             )
             for message in messages
         ]
         views.sort(key=lambda item: item.received_at, reverse=True)
-        return MailWorkspaceView(status=self.status(), messages=views, events=events)
+        return MailWorkspaceView(status=status, messages=views, events=events)
 
     @_serialized
     def sync(self) -> MailSyncResult:

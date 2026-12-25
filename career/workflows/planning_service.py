@@ -6,7 +6,9 @@ L5-B2 SchedulePlanningWorkflow，thread_id 保持 ``planning:{task_id}``。
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Callable, Iterator
 import threading
 
 from career.workflows.checkpoint import default_checkpoint_path, sqlite_checkpointer
@@ -54,17 +56,21 @@ class PlanningWorkflowService:
         self._clock = clock
         self._max_replans = max_replans
 
+    @contextmanager
+    def _open_workflow(self) -> Iterator[SchedulePlanningWorkflow]:
+        with sqlite_checkpointer(self._checkpoint_path) as saver:
+            yield SchedulePlanningWorkflow(
+                self._store,
+                self._schedules,
+                checkpointer=saver,
+                clock=self._clock,
+                max_replans=self._max_replans,
+                registrations=self._store,
+            )
+
     def _call(self, task_id: str, operation):
         with _planning_task_lock(self._checkpoint_path, task_id):
-            with sqlite_checkpointer(self._checkpoint_path) as saver:
-                workflow = SchedulePlanningWorkflow(
-                    self._store,
-                    self._schedules,
-                    checkpointer=saver,
-                    clock=self._clock,
-                    max_replans=self._max_replans,
-                    registrations=self._store,
-                )
+            with self._open_workflow() as workflow:
                 return operation(workflow)
 
     def inspect(self, task_id: str) -> PlanningRun:
@@ -155,4 +161,34 @@ def recover_confirmed_reply_with(store, workflow, operation_id: str) -> Planning
     return updated
 
 
-__all__ = ["PlanningWorkflowService", "recover_confirmed_reply_with"]
+def inspect_planning_tasks(
+    workflow: PlanningWorkflowService | SchedulePlanningWorkflow, task_ids: list[str]
+) -> dict[str, PlanningRun | Exception]:
+    """同一批只读请求共用检查点连接，各任务单独加锁、单独报告失败。"""
+    if not task_ids:
+        return {}
+    results: dict[str, PlanningRun | Exception] = {}
+
+    def read(inspect: Callable[[str], PlanningRun]) -> None:
+        for task_id in task_ids:
+            try:
+                results[task_id] = inspect(task_id)
+            except Exception as exc:
+                results[task_id] = exc
+
+    if isinstance(workflow, PlanningWorkflowService):
+        try:
+            with workflow._open_workflow() as reader:
+                def locked_inspect(task_id: str) -> PlanningRun:
+                    with _planning_task_lock(workflow._checkpoint_path, task_id):
+                        return reader.inspect(task_id)
+
+                read(locked_inspect)
+        except Exception as exc:
+            return {task_id: exc for task_id in task_ids}
+    else:
+        read(workflow.inspect)
+    return results
+
+
+__all__ = ["PlanningWorkflowService", "recover_confirmed_reply_with", "inspect_planning_tasks"]

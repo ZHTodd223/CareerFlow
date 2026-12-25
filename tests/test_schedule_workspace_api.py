@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
@@ -23,13 +23,14 @@ from career.mail.repository import SqliteMailRepository
 from career.mail.schedule_service import MailScheduleService
 from career.mail.settings import MailSettings
 from career.mail.sync import MailSyncService
-from career.db.planning_repository import MemoryPlanningStore
+from career.db.planning_repository import MemoryPlanningStore, MySQLPlanningStore
 from career.planning.models import TargetSchedule
 from career.schedule.mail_models import ScheduleMailSource
 from career.schedule.models import ScheduleConcurrencyError, ScheduleKind, TimeRange
 from career.workflows.planning_state import (
     PlanningReplyConsumption,
     PlanningTask,
+    PlanningTaskLink,
     RecruiterReplyType,
 )
 from career.mail.recognition_service import MailRecognitionConsentRequired, MailEventRecognitionService
@@ -230,6 +231,66 @@ class ScheduleWorkspaceApiTests(unittest.TestCase):
         self.client = TestClient(self.h.app)
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
+
+    def test_event_links_are_scoped_and_batched(self):
+        key = (ACCOUNT, MAILBOX, "shared-id")
+        other = ("other", MAILBOX, "shared-id")
+        folder = (ACCOUNT, "other-folder", "shared-id")
+        window = TimeRange(start=NOW, end=NOW + timedelta(hours=1))
+        for i, (account, mailbox, event_id) in enumerate([key, other, folder]):
+            self.h.planning_store.add_task(
+                PlanningTask(task_id=f"task-{i}", target=TargetSchedule(
+                    title="面试", kind=ScheduleKind.INTERVIEW, time_range=window,
+                ), candidate_windows=[window]),
+                link=PlanningTaskLink(account_id=account, mailbox=mailbox, event_id=event_id),
+            )
+        links = self.h.planning_store.event_links({key})
+        self.assertEqual(list(links.tasks), [key])
+        self.assertEqual(links.tasks[key].task.task_id, "task-0")
+
+        database = MagicMock()
+        cursor = database.transaction.return_value.__enter__.return_value
+        def source_row(source):
+            return dict(zip(("source_account_id", "source_mailbox", "source_event_id"), source))
+        cursor.fetchall.side_effect = [[source_row(key), source_row(other)], [source_row(folder)], []]
+        mysql = MySQLPlanningStore(database)
+        mysql.event_links(set())
+        database.transaction.assert_not_called()
+        result = mysql.event_links({key, folder})
+        self.assertEqual(result.direct, {key})
+        self.assertEqual(result.replies, {folder})
+        database.transaction.assert_called_once()
+        self.assertEqual(cursor.execute.call_count, 3)
+        for query, params in (call.args for call in cursor.execute.call_args_list):
+            self.assertNotIn("shared-id", query)
+            self.assertEqual(len(params), 6)
+
+    def test_workspace_reads_calendar_mail_and_task_records_once(self):
+        start = datetime(2026, 12, 31, 10, tzinfo=BEIJING)
+        window = TimeRange(start=start, end=start + timedelta(hours=1))
+        store = self.h.planning_store
+        for i in range(4):
+            store.add_task(PlanningTask(
+                task_id=f"history-{i}",
+                target=TargetSchedule(title="面试", kind=ScheduleKind.INTERVIEW, time_range=window),
+                candidate_windows=[window],
+                buffer_minutes=0,
+            ))
+        with (
+            patch.object(store, "list_task_records", wraps=store.list_task_records) as records,
+            patch.object(store, "get_task_link", wraps=store.get_task_link) as links,
+            patch.object(self.h.schedules, "list_all", wraps=self.h.schedules.list_all) as calendar,
+            patch.object(self.h.mail_repository, "list_messages", wraps=self.h.mail_repository.list_messages) as mail,
+        ):
+            response = self.client.get("/api/schedule/workspace", params=self.h.range_params())
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(len(response.json()["planning"]), 4)
+            detail = self.h.planning_service.get_task("history-0")
+            self.assertEqual(detail.task_id, "history-0")
+            records.assert_called_once()
+            links.assert_not_called()
+            calendar.assert_called_once()
+            mail.assert_called_once()
 
     def test_mail_sync_partial_failure_is_reported_and_new_mail_continues(self):
         second = make_message(

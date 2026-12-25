@@ -91,17 +91,8 @@ def _error_text(exc: Exception) -> str:
     return message or type(exc).__name__
 
 
-def _same_text(left: str, right: str) -> bool:
-    left_value = left.strip().casefold()
-    right_value = right.strip().casefold()
-    return bool(left_value and right_value and left_value == right_value)
-
-
-def _matches_application(event: JobMailEvent, application: Application) -> bool:
-    """只按公司与岗位原文精确匹配；缺任一字段不猜测归属，也绝不视为已确认关联。"""
-    return _same_text(event.company, application.job.company) and _same_text(
-        event.position, application.job.title
-    )
+def _job_key(company: str, position: str) -> tuple[str, str]:
+    return company.strip().casefold(), position.strip().casefold()
 
 
 def _action_sort_key(action: ApplicationActionResponse):
@@ -116,9 +107,13 @@ def _action_sort_key(action: ApplicationActionResponse):
 @dataclass
 class _AuxiliaryContext:
     approvals: list[dict]
-    schedules: list[ScheduleItem]
-    mail_events: list[JobMailEvent]
+    approvals_by_application: dict[str, list[dict]]
+    schedules_by_application: dict[str, list[ScheduleItem]]
+    events_by_job: dict[tuple[str, str], list[JobMailEvent]]
     warnings: list[str]
+
+    def events_for(self, application: Application) -> list[JobMailEvent]:
+        return self.events_by_job.get(_job_key(application.job.company, application.job.title), [])
 
 
 class ApplicationManagementService:
@@ -214,10 +209,25 @@ class ApplicationManagementService:
                 mail_events = self._mail_events_reader()
             except Exception as exc:
                 warnings.append(f"读取招聘事件失败：{_error_text(exc)}")
+        approvals_by_application: dict[str, list[dict]] = {}
+        schedules_by_application: dict[str, list[ScheduleItem]] = {}
+        events_by_job: dict[tuple[str, str], list[JobMailEvent]] = {}
+        for view in approvals:
+            if application_key := view.get("applicationId"):
+                approvals_by_application.setdefault(application_key, []).append(view)
+        for item in schedules:
+            if item.linked_application_id:
+                schedules_by_application.setdefault(item.linked_application_id, []).append(item)
+        for event in mail_events:
+            # 公司和岗位都齐全才参与精确匹配，邮件只作为候选。
+            key = _job_key(event.company, event.position)
+            if all(key):
+                events_by_job.setdefault(key, []).append(event)
         return _AuxiliaryContext(
             approvals=approvals,
-            schedules=schedules,
-            mail_events=mail_events,
+            approvals_by_application=approvals_by_application,
+            schedules_by_application=schedules_by_application,
+            events_by_job=events_by_job,
             warnings=warnings,
         )
 
@@ -311,15 +321,11 @@ class ApplicationManagementService:
         now: datetime,
     ) -> list[ApplicationActionResponse]:
         actions: list[ApplicationActionResponse] = []
-        for view in auxiliary.approvals:
-            if view.get("applicationId") != application.application_id:
-                continue
+        for view in auxiliary.approvals_by_application.get(application.application_id, []):
             action = cls._approval_action(view)
             if action is not None:
                 actions.append(action)
-        for item in auxiliary.schedules:
-            if item.linked_application_id != application.application_id:
-                continue
+        for item in auxiliary.schedules_by_application.get(application.application_id, []):
             if item.time_range.end.astimezone(timezone.utc) <= now:
                 continue
             actions.append(cls._schedule_action(item))
@@ -334,9 +340,7 @@ class ApplicationManagementService:
         now: datetime,
     ) -> list[ApplicationActionResponse]:
         candidates: list[ApplicationActionResponse] = []
-        for event in auxiliary.mail_events:
-            if not _matches_application(event, application):
-                continue
+        for event in auxiliary.events_for(application):
             action = cls._mail_candidate_action(event, now)
             if action is not None:
                 candidates.append(action)
@@ -422,10 +426,7 @@ class ApplicationManagementService:
             MaterialResponse.model_validate(item)
             for item in self._materials.list_by_application(application_id)
         ]
-        related_events = [
-            event for event in auxiliary.mail_events
-            if _matches_application(event, application)
-        ]
+        related_events = list(auxiliary.events_for(application))
         related_events.sort(
             key=lambda item: (
                 item.event_time or item.deadline or item.extracted_at,

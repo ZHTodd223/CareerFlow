@@ -57,6 +57,7 @@ from config import ROOT
 log = logging.getLogger("careerflow")
 
 GROUPS = ("ai", "mail", "offerdao", "jobradar", "embedding", "memory", "database")
+_MAIL_UNSET = object()
 CHROMA_DIRECTORY = ROOT / ".runtime" / "chroma"
 
 
@@ -175,10 +176,16 @@ class SettingsService:
         except (SettingsFileError, ValueError, OSError):
             raise SettingsStoreError("本地设置文件无法读取或已损坏；原文件保留。请修复或移走该文件后再保存。") from None
 
-    def _runtime_values(self) -> dict[str, dict[str, Any]]:
+    def _read_mail_settings(self) -> Any:
+        try:
+            return self._mail_factory()
+        except Exception:
+            return None
+
+    def _runtime_values(self, *, mail_settings: Any = _MAIL_UNSET) -> dict[str, dict[str, Any]]:
         s = self._settings
         try:
-            mail = self._mail_factory()
+            mail = self._read_mail_settings() if mail_settings is _MAIL_UNSET else mail_settings
             mail_values = {
                 "host": str(getattr(mail, "mail_imap_host", "") or ""),
                 "port": int(getattr(mail, "mail_imap_port", 993) or 993),
@@ -300,7 +307,7 @@ class SettingsService:
             }
         return {}
 
-    def _sqlite_status(self) -> list[dict[str, Any]]:
+    def _sqlite_status(self, mail_settings: Any) -> list[dict[str, Any]]:
         s = self._settings
         entries: list[tuple[str, str, Path | None]] = []
         assistant_raw = str(getattr(s, "careerflow_assistant_db", "") or "").strip()
@@ -314,7 +321,7 @@ class SettingsService:
         entries.append(("assistant", "助手会话与授权", assistant_path))
         entries.append(("resume", "简历草稿与确认快照", resume_path))
         try:
-            mail_path_raw = str(self._mail_factory().database_path)
+            mail_path_raw = str(mail_settings.database_path)
             mail_path = None if mail_path_raw == ":memory:" else Path(mail_path_raw)
         except Exception:
             mail_path = None
@@ -451,7 +458,8 @@ class SettingsService:
             except SettingsStoreError as exc:
                 payload = empty_payload()
                 store_error = str(exc)
-            runtime = self._runtime_values()
+            mail_settings = self._read_mail_settings()
+            runtime = self._runtime_values(mail_settings=mail_settings)
             saved = self._effective_saved(payload, runtime)
             pending_groups = [
                 group
@@ -522,7 +530,7 @@ class SettingsService:
                             "user": runtime["database"].get("user", ""),
                             "password_configured": bool(runtime["database"].get("password")),
                         },
-                        "sqlite": self._sqlite_status(),
+                        "sqlite": self._sqlite_status(mail_settings),
                     },
                     "long_term_memory_enabled": bool(runtime["memory"].get("long_term_memory_enabled", True)),
                 },

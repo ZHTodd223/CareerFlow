@@ -120,6 +120,11 @@ class ScheduleService:
         与 window 时区不一致的日期时间或非整秒精度输入抛出 ScheduleValidationError。
         """
         normalized_window, entries = self._normalized_snapshot(window)
+        return self._select_range(normalized_window, entries)
+
+    def _select_range(
+        self, normalized_window: _NormalizedRange, entries: list[tuple[_NormalizedRange, ScheduleItem]]
+    ) -> list[ScheduleItem]:
         selected = [
             pair
             for pair in entries
@@ -149,13 +154,24 @@ class ScheduleService:
         一条，结果仍按 item_id 对稳定排序。
         checked_at 来自可注入时钟，默认是当前 UTC 时间。
         """
-        padding = _buffer_padding(buffer_minutes)
         normalized_window, entries = self._normalized_snapshot(window)
-        in_window_ids = {
-            item.item_id
-            for item_range, item in entries
-            if self._is_overlapping(item_range, normalized_window)
-        }
+        selected = self._select_range(normalized_window, entries)
+        return self._window_conflicts(window, entries, selected, buffer_minutes)
+
+    def window_snapshot(
+        self, window: TimeRange
+    ) -> tuple[list[ScheduleItem], list[ScheduleItem], ConflictCheckResult]:
+        """周/月视图、汇总和冲突检查使用同一次仓储读取。"""
+        normalized_window, entries = self._normalized_snapshot(window)
+        selected = self._select_range(normalized_window, entries)
+        return selected, [item for _, item in entries], self._window_conflicts(window, entries, selected, 0)
+
+    def _window_conflicts(
+        self, window: TimeRange, entries: list[tuple[_NormalizedRange, ScheduleItem]],
+        selected: list[ScheduleItem], buffer_minutes: int,
+    ) -> ConflictCheckResult:
+        padding = _buffer_padding(buffer_minutes)
+        in_window_ids = {item.item_id for item in selected}
 
         in_window_ranges = [
             item_range

@@ -112,6 +112,12 @@ class SettingsServiceTestBase(unittest.TestCase):
 
 
 class OverviewAndSecretTests(SettingsServiceTestBase):
+    def test_overview_loads_mail_settings_once(self):
+        service = self.make_service()
+        with patch.object(service, "_mail_factory", wraps=service._mail_factory) as load:
+            service.overview()
+            load.assert_called_once()
+
     def test_vector_preload_only_imports_for_existing_index(self):
         service = self.make_service()
         with patch("career.settings.service.import_module") as load:

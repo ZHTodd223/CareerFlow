@@ -25,7 +25,6 @@ from career.schedule.models import (
     TimeRange,
 )
 from career.schedule.planning_workspace_service import (
-    PlanningTaskNotFoundError,
     PlanningTaskView,
     SchedulePlanningWorkspaceService,
 )
@@ -324,7 +323,17 @@ class ScheduleWorkspaceService:
         planning: list[PlanningTaskView],
         now: datetime,
     ) -> list[MailEventDispositionView]:
+        if not events:
+            return []
         by_task_id = {view.task_id: view for view in planning}
+        keys = {(e.mailbox.account_id, e.mailbox.mailbox, e.event_id) for e in events}
+        links = self.planning.store.event_links(keys)
+        missing = [
+            record for key, record in links.tasks.items()
+            if key not in links.direct and record.task.task_id not in by_task_id
+        ]
+        for view in self.planning.views_for_records(missing):
+            by_task_id[view.task_id] = view
         plannable = (MailEventType.INTERVIEW, MailEventType.WRITTEN_TEST)
         states: list[MailEventDispositionView] = []
         for event in events:
@@ -340,17 +349,13 @@ class ScheduleWorkspaceService:
                     )
                 )
 
-            if self.planning.event_has_direct_schedule(event):
+            key = (event.mailbox.account_id, event.mailbox.mailbox, event.event_id)
+            if key in links.direct:
                 add(MailEventCategory.COMPLETED, "已完成", "该招聘事件已直接登记为日程，不重复计入待处理。")
                 continue
-            task_id = self.planning.event_task_id(event)
-            if task_id is not None:
+            if key in links.tasks:
+                task_id = links.tasks[key].task.task_id
                 view = by_task_id.get(task_id)
-                if view is None:
-                    try:
-                        view = self.planning.get_task(task_id)
-                    except PlanningTaskNotFoundError:
-                        view = None
                 if view is None or view.error or view.run is None:
                     add(
                         MailEventCategory.UNAVAILABLE,
@@ -385,7 +390,7 @@ class ScheduleWorkspaceService:
             if event.status is MailEventStatus.LINKED:
                 add(MailEventCategory.COMPLETED, "已完成", "该招聘事件已标记为关联，不重复计入待处理。")
                 continue
-            if self.planning.event_reply_consumed(event):
+            if key in links.replies:
                 add(MailEventCategory.COMPLETED, "已完成", "该招聘事件已作为规划任务的模拟回复消费。")
                 continue
             if self.planning.event_expired(event, now):
@@ -427,9 +432,8 @@ class ScheduleWorkspaceService:
         window, zone = self._window(start, end, tz)
         now = self.now()
         now_local = now.astimezone(zone)
-        items = self.schedule.list_between(window)
-        all_items = self.schedule.list_all()
-        conflicts = self.schedule.check_conflicts(window).conflicts
+        items, all_items, conflict_check = self.schedule.window_snapshot(window)
+        conflicts = conflict_check.conflicts
         today_start = datetime.combine(now_local.date(), time.min, tzinfo=zone)
         today_end = today_start + timedelta(days=1)
         week_start = today_start - timedelta(days=now_local.weekday())

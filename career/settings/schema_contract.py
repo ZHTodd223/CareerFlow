@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 import re
 from pathlib import Path
 from typing import Any
@@ -182,14 +183,25 @@ def _parse_table(statement: str) -> TableContract:
 
 def load_schema_contract() -> dict[str, TableContract]:
     """从真实 DDL 文件读取完整结构约定；任何文件失败都抛 SchemaContractError。"""
+    return _parse_schema(_schema_sources())
+
+
+def _schema_sources() -> tuple[str, ...]:
     if not SCHEMA_FILES:
         raise SchemaContractError("数据库结构约定文件清单为空，无法验证必要结构。")
-    tables: dict[str, TableContract] = {}
+    sources = []
     for path in SCHEMA_FILES:
         try:
             sql = Path(path).read_text(encoding="utf-8")
         except (OSError, UnicodeError) as exc:
             raise SchemaContractError("无法读取数据库结构约定文件，不能验证必要表结构。") from exc
+        sources.append(sql)
+    return tuple(sources)
+
+
+def _parse_schema(sources: tuple[str, ...]) -> dict[str, TableContract]:
+    tables: dict[str, TableContract] = {}
+    for sql in sources:
         try:
             statements = _sql_statements(sql)
         except Exception as exc:
@@ -207,7 +219,13 @@ def load_schema_contract() -> dict[str, TableContract]:
 
 
 def required_mysql_tables() -> tuple[str, ...]:
-    return tuple(sorted(load_schema_contract()))
+    return _table_names(_schema_sources())
+
+
+@lru_cache(maxsize=1)
+def _table_names(sources: tuple[str, ...]) -> tuple[str, ...]:
+    # 只缓存不可变表名，每次重新读取文件，内容变化时重新解析。
+    return tuple(sorted(_parse_schema(sources)))
 
 
 def _normalize_actual_columns(rows: list[Any]) -> dict[tuple[str, str], tuple[str, bool]]:
