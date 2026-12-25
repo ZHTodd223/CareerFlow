@@ -132,4 +132,4 @@ Streamlit 的页面代码集中在 [career/pages](career/pages)，与 Web 后端
 
 </details>
 
-[架构说明](docs/ARCHITECTURE.md) · [开发与数据库配置](docs/DEVELOPMENT.md) · [验收记录](docs/ACCEPTANCE.md) · [Agent 学习路线](AGENT_LEARNING_ROADMAP.md) · [第三方依赖与数据来源](docs/THIRD_PARTY_NOTICES.md)
+[项目背景与上下文](docs/PROJECT_CONTEXT.md) · [架构说明](docs/ARCHITECTURE.md) · [开发与数据库配置](docs/DEVELOPMENT.md) · [验收记录](docs/ACCEPTANCE.md) · [Agent 学习路线](AGENT_LEARNING_ROADMAP.md) · [第三方依赖与数据来源](docs/THIRD_PARTY_NOTICES.md)
